@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>원점 궤도 · 우주 정보상</title>
+<link rel="stylesheet" href="prototype.css?v=materials-1">
+<body>
+<main class="cockpit" id="game">
+<header class="bridge-header"><div class="brand"><i class="logo" aria-hidden="true">◒</i><strong>원점 궤도</strong></div><h1 id="title">정보상 항해 일지</h1><div class="tools"><button id="sound" aria-pressed="false">음향 꺼짐</button><button id="pause">Ⅱ 일시정지</button></div></header>
+<div id="helm" class="helm">
+<section class="viewport" aria-label="탐사 조종 화면"><canvas id="view" tabindex="0" aria-label="WASD로 이동하고 E로 상호작용"></canvas><div class="screen-label"><span class="live"></span> <span id="mode">궤도 비행</span></div><span class="sector">SECTOR <b>07</b></span><div class="hull-status" id="hullStatus"><span>외부 선체 <b id="integrity">100%</b></span><progress id="plating" max="100" value="100" aria-label="외부 선체 건전성"></progress><small id="hullCondition">정상</small></div><div id="gearStatus" hidden role="img" aria-label="착륙 다리 하중"><i></i><i></i><i></i><i></i><span id="gearText"></span></div><section id="fieldLab" hidden aria-label="선내 시료실">
+<div class="lab-inner"><header><h2>선내 시료실</h2><small>착륙 전 점검</small></header>
+<label>탐사지 <select id="labSite"><option value="slo">슬로 · 온대 강변</option><option value="neve">네브 · 극저온 수로</option><option value="tal">탈 · 고압 분지</option></select></label>
+<p id="labEnvironment"></p><fieldset><legend>선내 장비 개조</legend><label><input type="checkbox" id="modThermal"> 극저온 단열·가열층</label><label><input type="checkbox" id="modPressure"> 내압 관절·보강 외피</label><label><input type="checkbox" id="modCryo"> 단열 호스·극저온 용기</label></fieldset>
+<p id="labLimits"></p><strong id="labRisk" role="status"></strong>
+<h3>하역한 시료</h3><p id="labStock"></p><div id="labProcesses"></div><p id="labResults" aria-live="polite"></p>
+<button id="labDepart">장비를 착용하고 탐사</button></div></section><section id="surveyHUD" hidden aria-label="현장 조사 수첩">
+<div class="survey-client"><span id="fieldContract"></span><b id="fieldProof"></b></div>
+<strong id="fieldTask">급수선의 새 취수지</strong>
+<div class="survey-proof" id="surveyEvidence"><span id="proofwreck">옛 기록</span><span id="proofwater">현재 좌표</span></div>
+<div class="survey-route"><i id="routeArrow" aria-hidden="true">↑</i><span id="routeSite"></span></div>
+</section><section id="suitHud" hidden aria-label="우주복 생존 계기">
+<div id="suitWarning" role="status" hidden></div>
+<div id="suitDetails" hidden><strong>우주복 진단</strong><dl>
+<dt>체력</dt><dd id="hpValue"></dd><dt>보호막</dt><dd id="shieldValue"></dd><dt>기력</dt><dd id="staminaValue"></dd>
+<dt>호흡용 산소</dt><dd id="airValue"></dd><dt>호흡 가능 시간</dt><dd id="airTime"></dd><dt>우주복 내압</dt><dd id="suitPressure"></dd></dl></div>
+<button id="suitToggle" aria-controls="suitDetails" aria-expanded="false" aria-label="우주복 진단 열기 또는 닫기 (I)" title="우주복 진단 · I">
+<span class="dial" id="hpDial" style="--ink:#f6a18d" title="체력"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l2-6 4 12 3-9 2 3h3"/></svg></span>
+<span class="dial" id="shieldDial" style="--ink:#a8c5ec" title="보호막"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 3v6c0 4-4 7-8 9-4-2-8-5-8-9V6z M12 7v9"/></svg></span>
+<span class="dial" id="staminaDial" style="--ink:#f1ca80" title="기력"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2L5 14h6l-1 8 9-13h-6z"/></svg></span>
+<span class="dial" id="airDial" style="--ink:#98e6cf" title="산소"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v8m0-4L8 12m4-5 4 5 M8 8c-2-2-5 6-5 10 0 3 6 1 7-1v-5 M16 8c2-2 5 6 5 10 0 3-6 1-7-1v-5"/></svg></span>
+<span class="dial" id="pressureDial" style="--ink:#cfb9e5" title="내압"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 17a9 9 0 1 1 16 0 M12 14l5-6 M10 18h4"/></svg></span>
+</button>
+</section><section id="fieldMap" hidden aria-label="지표 지도">
+<div class="map-controls"><button id="mapToggle" aria-expanded="true" aria-controls="mapCanvas"><span id="mapPlanet"></span> <kbd>M</kbd><span id="mapFoldIcon" aria-hidden="true">▴</span></button><button id="mapZoom" aria-label="지도 범위 확대 또는 축소" aria-pressed="false">확대</button></div>
+<canvas id="mapCanvas" width="360" height="234" aria-label="탐사 지도. 밝은 영역은 방문한 곳, 어두운 영역은 미탐사 지역"></canvas>
+<small>▲ 나　■ 함선　◆ 확인한 목표<br>어두운 영역 · 미탐사</small>
+</section><div class="readout"><small id="motionName">상대 속도</small><b id="speed">0 m/s</b></div><div id="targetInfo" class="target-info" hidden></div><div id="attitude" class="attitude"></div><button id="collectorGauge" hidden aria-label="채집기 작동 · 길게 누르기"><em class="collectorDial" aria-hidden="true"></em><span id="collectorModule"></span><b id="collectorValue"></b><i></i><small id="collectorSample"></small><small id="collectorHint"></small></button><div class="field-feedback" id="fieldFeedback" hidden></div><div class="scale">┝━━━━┥ <span id="scaleText">궤도 기준</span></div><output id="orbitNav" aria-label="항로 계기"></output></section>
+<aside id="instrumentDeck" class="deck" aria-label="함선 계기"><nav class="deck-tabs" aria-label="계기 선택"><button data-page="nav" aria-pressed="true">항법</button><button data-page="gear" aria-pressed="false">장비</button><button data-page="radio" aria-pressed="false">통신</button></nav><section class="mission"><div class="eyebrow"><i></i> MISSION</div><h2 id="objective"></h2><p id="hint"></p><button id="act"></button><button id="track" hidden></button></section>
+<section id="equipment" hidden><div class="panel-title">탐사 장비 <small id="suitStatus"></small></div><div class="field-tools" role="group" aria-label="탐사 장비 선택"><button data-tool="0">1 충격봉</button><button data-tool="1">2 펄스</button><button data-tool="2">3 드릴</button><button data-tool="3">4 채집기</button></div><div id="supply"></div><div id="collectorStores"></div><button id="useTool">F · 장비 사용</button><button id="refill">광석 1 → 전지 4발</button><div class="field-tools"><button id="upgradeBaton">광석 3개 · 충격봉 공진 코일 장착</button><button id="swapLauncher" hidden></button></div><small id="weaponHint">탐사선 잔해에서 발사기 회수 가능</small></section>
+<section class="surface-guide" id="surfaceGuide" hidden><div class="panel-title">지표 항법</div><div id="chartPanel" hidden><canvas id="landingChart" width="268" height="180" tabindex="0" aria-label="착륙점 지도. 클릭 또는 방향키로 목표 이동"></canvas><small>△ 기체　○ 목표　× 예상 접지<br>클릭 또는 방향키로 착륙점 지정 · 갈색은 위험 지형</small><div id="approachData"></div></div><div id="landmarks"></div></section><section class="drive" id="drivePanel"><div class="panel-title">추진기 <small id="driveLevel"></small></div><div class="driveStats"><span>최대 가속 <b id="accel"></b></span><span>최고속도 <b id="limit"></b></span></div><div class="meter-label"><span>회수 자원</span></div><div id="cargo" class="manifest"></div><div class="driveControls"><button id="pulse">파쇄 펄스 · Space</button><button id="boost">추진기 개량 · U</button><button id="buyDrive">100 Cr · 추진기 개량</button></div></section>
+<section class="instrument" id="signalPanel"><div class="panel-title">신호 수신기 <small id="level">MK. I</small></div><canvas id="wave" width="480" height="80" aria-hidden="true"></canvas><div class="meter-label"><span id="signalLabel">신호 강도</span><strong id="strength"></strong></div></section>
+<section class="log"><div class="panel-title">선내 통신 <small>COMMS</small></div><div id="logs" role="log"></div></section>
+<div class="scene-tools"><button id="openDesk">선내 기록</button><button id="board" hidden>B · 재탑승</button><button id="cameraMode" hidden></button></div></aside>
+<div class="control-strip"><button id="labOpen" hidden>선내 시료실</button><button id="fieldDeck" aria-controls="instrumentDeck" aria-expanded="false">선내 계기</button><button id="helpToggle" aria-expanded="false" aria-controls="pilotKeys">조작키</button><div id="viewModes" class="view-modes" role="group" aria-label="비행 시안 선택">
+<span>비행 시안</span>
+<button data-view="1" aria-pressed="true">1 · 2D 탑다운</button>
+<button data-view="2" aria-pressed="false">2 · 2.5D 사선</button>
+<button data-view="3" aria-pressed="false">3 · 3D 추적</button>
+</div><div class="touch"><button data-key="ArrowLeft" aria-label="좌측">◀</button><button data-key="ArrowUp" aria-label="전진">▲</button><button data-key="ArrowDown" aria-label="감속 또는 후진">▼</button><button data-key="ArrowRight" aria-label="우측">▶</button></div></div>
+<footer id="pilotKeys" hidden><div><kbd>W</kbd><kbd>S</kbd> <span id="ws">추진 / 역추진</span></div><div><kbd>A</kbd><kbd>D</kbd> <span id="ad">기수 회전</span></div><div class="lateral" id="strafeControls"><button data-key="z" aria-label="좌현 횡추진">Z</button><button data-key="x" aria-label="우현 횡추진">X</button> 횡추진</div><div class="lateral" id="pitchControls"><button data-key="r" aria-label="기수 올리기">R</button><button data-key="v" aria-label="기수 내리기">V</button> 피치 · 화면 드래그로도 조종 <button id="levelFlight">C · 항로면 복귀</button></div><button id="afterburner"><kbd>Shift</kbd> <span id="boostState">부스터 준비</span></button><div id="laserKey"><kbd>Space</kbd> 파쇄 레이저</div><div id="groundKeys" hidden></div><div id="landingKeys" class="lateral" hidden><button data-key=" ">Space · 주엔진</button><button data-key="x">X · 감속 / 수평</button><button data-key="Shift">Shift · 미세 조종</button><button data-key="r">R · 상승</button><button data-key="v">V · 하강</button></div><div><kbd>E</kbd> 상호작용</div><div><kbd>Esc</kbd> 일시정지</div></footer></div>
+<section id="brokerDesk" aria-labelledby="deskTitle" hidden>
+<div class="desk-head"><div><p class="desk-kicker" id="deskLocation">원점 궤도　/　선내 단말</p><h2 id="deskTitle">선내 기록 보관함</h2></div><button id="leaveDesk" type="button">조종석으로 돌아가기</button></div>
+<div class="desk-layout"><figure class="plate" id="routePlate"><div class="plate-head"><span id="plateLabel"></span><span id="plateFormat"></span></div><canvas id="observationPlate" width="720" height="420" aria-label="별 세 개와 희미한 푸른 점이 담긴 관측판"></canvas><figcaption id="plateCaption"></figcaption><div id="plateTools" hidden><button id="plateA">내 원본</button><button id="plateB">후속 기록</button><button id="plateBoth">겹쳐 보기</button></div></figure>
+<section class="desk-offer"><small id="deskFrom"></small><h3 id="offerTitle"></h3><p id="offerText"></p><dl id="offerMeta"></dl><div id="offerActions"></div></section></div>
+<div class="desk-ledger"><div><small>사용 가능 잔액</small><strong id="wallet"></strong></div><div><small>선내 기록 보관함</small><span id="archiveList"></span></div></div><p id="deskNotice" role="status"></p>
+<details id="otherContracts"><summary>현장 조사 후보</summary><p id="contractBrief"></p><div id="contractActions"></div></details>
+</section>
+<section id="overlay" hidden aria-label="게임 메뉴"><div class="pause-console"><h2>일시정지</h2><button id="resume">조종 재개</button><button id="restart">처음부터 다시</button><fieldset><legend>플레이테스트 시작점</legend><button data-scene="broker">정보상 첫 항로</button><button data-scene="orbit">궤도 비행</button><button data-scene="landing">착륙 접근</button><button data-scene="environment">우주복·시료 시험</button><button data-scene="collector">물·기체 채집</button><button data-scene="surface">지표 탐사</button><button data-scene="takeoff">이륙</button></fieldset></div></section>
+</main><script src="world.js?v=viewport-1"></script><script src="debris.js"></script><script src="graphics.js?v=ore-strata-1"></script><script src="vessel.js?v=surface-3"></script><script src="spatial.js?v=viewport-1"></script><script src="surveyor.js?v=materials-1"></script><script src="field-environment.js?v=materials-1"></script><script src="field-kit.js?v=materials-1"></script><script src="navigation.js"></script><script src="atmosphere.js?v=cockpit-1"></script><script src="lander.js?v=pilot-3"></script><script src="planet.js?v=materials-1"></script><script src="approach-chart.js?v=pilot-3"></script><script src="route-survey.js"></script><script src="broker.js?v=field-upgrades-1"></script><script src="surface-chart.js?v=1"></script><script src="flight.js?v=materials-1"></script></body></html>
