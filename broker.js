@@ -1,28 +1,76 @@
 /* A tab keeps its brokerage ledger when the pilot changes playtest scenes. */
 const BrokerDesk=(()=>{
   const $=id=>document.getElementById(id);
-  const storageKey='origin-orbit.broker.v1';
-  const fresh=()=>({samples:[],sold:false,contact:false,source:'',compared:false,reportSold:false,field:false,fieldSold:false,drive:false,coil:false,wreck:false,water:false});
+  const practice=typeof location!=='undefined'&&new URLSearchParams(location.search).get('scene')==='slo-run';
+  const surveyRun=typeof location!=='undefined'&&new URLSearchParams(location.search).get('scene')==='slo-survey';
+  const voyage=typeof location!=='undefined'&&[null,'voyage'].includes(new URLSearchParams(location.search).get('scene'));
+  const storageKey=voyage?'origin-orbit.voyage.v1':surveyRun?'origin-orbit.slo-survey.v1':'origin-orbit.broker.v1';
+  const storage=()=>(voyage||surveyRun)&&typeof localStorage!=='undefined'?localStorage:sessionStorage;
+  const fresh=()=>({samples:[],assays:[],radio:[],deliveryTime:0,signatureReader:false,sold:false,contact:false,source:'',compared:false,reportSold:false,field:false,fieldSold:false,drive:false,shipLaser:false,coil:false,wreck:false,water:false});
+  const laserCost=70;
+  const readerCost=40;
   let state=fresh();
+  function surveyLedger(){return {fix:false,track:false,lane:false,fixSold:false,trackSold:false,laneSold:false,surveyHull:false,observations:{}}}
+  if(voyage)Object.assign(state,{voyage:Voyage.fresh(),convoySold:false});
+  if(surveyRun)Object.assign(state,surveyLedger());
   try{
-    const saved=JSON.parse(sessionStorage.getItem(storageKey));
+    const saved=!practice&&JSON.parse(storage().getItem(storageKey));
     if(saved){
+      if(voyage)state.voyage=Voyage.restore(saved.voyage);
       for(const key of Object.keys(state))if(typeof state[key]==='boolean')state[key]=saved[key]===true;
+      if(surveyRun)for(const {id} of SloSurvey.receipts){
+        const r=saved.observations?.[id];
+        if(r?.id===id&&[r.x,r.y,...(id==='lane'?[r.left,r.right]:[])].every(Number.isFinite))state.observations[id]=r;
+      }
       state.samples=RouteSurvey.restore(saved.samples);
       state.source=['merchant','relay'].includes(saved.source)?saved.source:'';
+      for(const id of ['sold','fieldSold','reportSold']){
+        const paid=saved.payments?.[id];
+        if(state[id]&&Number.isSafeInteger(paid)&&paid>=0)(state.payments??={})[id]=paid;
+      }
+      for(const event of Array.isArray(saved.radio)?saved.radio:[]){
+        if(event&&Object.hasOwn(Markets.messages,event.id)&&Number.isFinite(event.time)&&!state.radio.some(e=>e.id===event.id))
+          state.radio.push({id:event.id,time:event.time});
+      }
+      state.deliveryTime=Math.max(0,Number(saved.deliveryTime)||0);
+      for(const r of Array.isArray(saved.assays)?saved.assays:[]){
+        if(r&&FieldEnvironment.byKey.has(r.key)&&Number.isFinite(r.x)&&Number.isFinite(r.y)&&!state.assays.some(a=>a.key===r.key))
+          state.assays.push({key:r.key,x:r.x,y:r.y,sold:r.sold===true,paid:Number.isSafeInteger(r.paid)&&r.paid>=0?r.paid:undefined,buyer:Object.hasOwn(Markets.ports,r.buyer)?r.buyer:undefined});
+      }
     }
   }catch{/* A private session still supports the complete trade. */}
-  const credits=()=>15+120*state.sold-80*(state.source==='merchant')+95*state.reportSold+65*state.fieldSold-100*state.drive;
+  const assayPrice=r=>FieldEnvironment.prices[FieldEnvironment.byKey.get(r.key).id];
+  const credits=()=>15+(state.convoySold?60:0)+(state.payments?.sold??120)*state.sold-80*(state.source==='merchant')+(state.payments?.reportSold??95)*state.reportSold+(state.payments?.fieldSold??65)*state.fieldSold-100*state.drive-readerCost*state.signatureReader-laserCost*state.shipLaser+
+    state.assays.reduce((sum,r)=>sum+(r.sold?(r.paid??assayPrice(r)):0),0)+
+    (surveyRun?SloSurvey.receipts.reduce((sum,r)=>sum+(state[r.id+'Sold']?r.price:0),0)-(state.surveyHull?SloSurvey.price:0):0);
   const desk=$('brokerDesk'),canvas=$('observationPlate');
   let mode='a',notice='',hooks,atCounter=false,offered=null;
   const routeReady=()=>state.sold||state.samples.length===RouteSurvey.sites.length;
   const surveyRows=()=>state.samples.map((s,i)=>[RouteSurvey.sites[i].label,RouteSurvey.reading(s)]);
   const goods=[
-    {name:'슬로 항로 파편대 관측 기록',price:120,sold:'sold',ready:routeReady,reply:'입구와 바깥길을 모두 재셨군요. 다음 화물선이 어느 쪽으로 갈지 정하는 데 쓰겠습니다.'},
-    {name:'푸른 점의 관측 구역',price:95,sold:'reportSold',ready:()=>state.compared,reply:'측량선이 이 구역에서 다시 촬영할 수 있겠어요.'},
-    {name:'지표 수계 보고서',price:65,sold:'fieldSold',ready:()=>state.field,reply:'바뀐 물길을 확인하셨군요. 급수선에 필요한 좌표예요.'}
+    {name:'슬로 항로 입구와 바깥길의 파편 수',price:120,sold:'sold',ready:routeReady,reply:'입구와 바깥길을 모두 재셨군요. 다음 화물선이 어느 쪽으로 갈지 정하는 데 쓰겠습니다.'},
+    {name:'갈대자리 서쪽에서 푸른 점을 다시 찾을 구역',price:95,sold:'reportSold',ready:()=>state.compared,reply:'측량선이 이 구역에서 다시 촬영할 수 있겠어요.'},
+    {name:'슬로 동쪽 하천의 새 취수 지점',price:65,sold:'fieldSold',ready:()=>state.field,reply:'바뀐 물길을 확인하셨군요. 급수선에 필요한 좌표예요.'}
   ];
-  const available=()=>goods.filter(item=>item.ready()&&!state[item.sold]);
+  if(voyage)goods.push({name:'세 행성의 군집 출현 구역과 수송선 통과 시점',price:60,sold:'convoySold',
+    ready:()=>state.voyage.fights.length===4,reply:'귀항길까지 확인하셨군요. 수송선이 군집을 피해서 출항할 수 있겠어요.'});
+  function assayTitle(r){
+    const s=FieldEnvironment.byKey.get(r.key),material=FieldEnvironment.materials[s.id];
+    const place=s.origin.replace(' · ',' ');
+    if(s.key.endsWith('/ambient'))return place+'의 조성 · '+material.formula;
+    return place+'의 '+material.name+' 채취 지점';
+  }
+  const assayUses={
+    liquidNitrogen:'검출기 냉각재를 구하는 배에 이 수로를 안내할 수 있겠군요.',
+    nitrogen:'시료관 세척용 질소를 어디서 채울지 알겠군요.',
+    water:'급수선이 이 좌표에서 원수를 받아 정수할 수 있겠군요.',
+    carbon:'재배실에 쓸 이산화탄소를 여기서 모을 수 있겠군요.',
+    air:'산소 분리기를 실은 보급선에 이곳을 알려줘야겠군요.'
+  };
+  const surveyGoods=()=>SloSurvey.receipts.filter(r=>state[r.id]&&!state[r.id+'Sold']).map(r=>({...r,sold:r.id+'Sold',ready:()=>state[r.id]}));
+  const available=()=>(surveyRun?surveyGoods():goods.filter(item=>item.ready()&&!state[item.sold])).concat(state.assays.filter(r=>!r.sold).map(r=>({
+    assay:r,name:assayTitle(r),price:assayPrice(r),reply:assayUses[FieldEnvironment.byKey.get(r.key).id]
+  })));
   const points=[{x:209,y:121},{x:348,y:153},{x:263,y:231}];
   const records={
     a:{label:'항로 관측판 A',region:'갈대자리 서쪽',date:'첫 항로 조사',station:'내 우주선 · 슬로 파편대',dot:[462,242]},
@@ -30,7 +78,25 @@ const BrokerDesk=(()=>{
     relay:{label:'중계기 관측판 C',region:'갈대자리 서쪽',date:'항해력 218.07',station:'서쪽 관측 중계기',dot:[490,232]}
   };
   function store(){
-    try{sessionStorage.setItem(storageKey,JSON.stringify(state))}catch{/* Memory-only play is available. */}
+    if(practice)return;
+    try{storage().setItem(storageKey,JSON.stringify(state));return true}catch{/* Memory-only play is available. */}
+  }
+  function received(id){return state.radio.some(event=>event.id===id)}
+  function broadcast(id){
+    if(received(id))return;
+    state.radio.push({id,time:Date.now()});store();hooks.radio?.(id);
+  }
+  function radioTick(dt){
+    if(surveyRun){if(!received('surveyTow'))broadcast('surveyTow');return}
+    if(practice){
+      if(!received('riverWater'))broadcast('riverWater');
+      return;
+    }
+    if(!received('shortage'))broadcast('shortage');
+    if(!received('dispatched')||received('supplied'))return;
+    const previous=state.deliveryTime;state.deliveryTime+=dt;
+    if(state.deliveryTime>=90)broadcast('supplied');
+    else if(Math.floor(previous/5)!==Math.floor(state.deliveryTime/5))store();
   }
   function star(c,x,y,r,color){
     c.fillStyle=color;c.beginPath();c.arc(x,y,r,0,Math.PI*2);c.fill();
@@ -86,40 +152,111 @@ const BrokerDesk=(()=>{
   function commit(update,text){
     Object.assign(state,update);notice=text;store();hooks.message(text);render();hooks.refresh();
   }
-  function counter(){
-    $('deskTitle').textContent='보급처 상인과 거래';
-    $('deskFrom').textContent='슬로 보급처 · 기록 매입상';
-    $('offerTitle').textContent=offered?offered.name:'어떤 정보를 보여줄까?';
-    $('offerText').textContent=offered?'“'+offered.reply+' '+offered.price+' Cr에 사겠습니다.”':
-      available().length?'가져온 기록 중 상인에게 제시할 정보를 고르세요.':'지금 팔 수 있는 새 기록이 없습니다.';
-    meta(offered?[...(offered===goods[0]?surveyRows():[]),['매입가',offered.price+' Cr'],['거래 후','원본은 내 보관함에 유지']]:[]);
-    if(!offered){
-      for(const item of available())button(item.name+' 제시',()=>{offered=item;notice='';render()});
-      return;
+  function reply(text){const buyer=Markets.ports[atCounter];return {name:buyer.name,role:buyer.port+' · '+buyer.role,text}}
+  function pilot(text){return {name:'나',text,pilot:true}}
+  function topics(){
+    const needs={
+      slo:'요즘 급수선이 자주 들어와요. 원수를 뜰 곳을 아시면 값을 더 드리죠.',
+      neve:'저기 보이는 수로에서도 질소가 나요. 여긴 질소 좌표에 큰돈을 쓰는 배가 드물어요.',
+      tal:received('supplied')?'냉각통은 도착했어요. 이제 액체질소 좌표는 통상가로 삽니다.':'관측소 냉각통이 비었어요. 수송선은 준비됐는데, 어디로 보낼지를 모르겠네요.'
+    };
+    const ask='요즘 어떤 정보가 필요한가요?';
+    const options=[[ask,()=>Conversation.say([pilot(ask),reply(needs[atCounter])],topics)]];
+    for(const item of available())options.push([item.name+' 제시',()=>propose(item)]);
+    if(surveyRun&&atCounter==='slo'&&(state.fixSold||state.trackSold)&&!state.surveyHull&&credits()>=SloSurvey.price){
+      const order='쌍수신기 관측선 개조 · '+SloSurvey.price+' 아크';
+      options.push([order,()=>Conversation.say([pilot('선수 양쪽을 독립 수신기로 개조하려고요.'),reply('정박 중인 배에 작업할 수 있어요. 다음엔 외곽을 옆으로 가로지르며 양쪽 신호를 비교해 보세요.')],()=>{
+        Conversation.choices([['개조 의뢰 확정',()=>{
+          if(hooks.canTrade()!=='slo'||state.surveyHull||credits()<SloSurvey.price)return;
+          state.surveyHull=true;store();hooks.refit?.();hooks.refresh();
+          Conversation.say([reply('두 수신기의 기준선을 맞췄어요. 배로 돌아가 확인해 보세요.')],topics);
+        }],['다음에 할게요',topics]]);
+      })]);
     }
-    const item=offered;
-    button(item.price+' Cr에 판매',()=>{
-      if(!atCounter||!hooks.canTrade()||offered!==item||!available().includes(item))return;
-      offered=null;commit({[item.sold]:true},item.name+' 판매 완료 · +'+item.price+' Cr');
+    if(atCounter==='slo'&&!state.shipLaser){
+      options.push(['함선 파쇄 레이저 장착 · '+laserCost+' 아크',()=>{
+        const balance=credits();
+        if(balance<laserCost){
+          Conversation.say([reply('레이저 장착에는 '+laserCost+'아크가 들어요. 지금은 '+(laserCost-balance)+'아크가 더 필요하겠네요.')],topics);
+          return;
+        }
+        Conversation.say([reply('단발포 자리에 파쇄 레이저를 달아 드릴까요? 빔이 더 멀리 닿고, 발사 키를 누른 채로 파편을 계속 깰 수 있어요.')],()=>{
+          Conversation.choices([['레이저 장착 확정 · '+laserCost+' 아크',()=>{
+            if(state.shipLaser||hooks.canTrade()!=='slo'||credits()<laserCost)return;
+            state.shipLaser=true;store();hooks.refresh();
+            hooks.message('함선 파쇄 레이저 장착 · 잔액 '+credits()+' 아크');
+            Conversation.say([reply('정비가 끝났어요. 다음 항해에서 시험해 보세요.')],topics);
+          }],['단발포를 더 쓸게요',topics]]);
+        });
+      }]);
+    }
+    options.push(['그럼 이만 갈게요.',()=>Conversation.say([pilot('그럼 이만 갈게요.'),reply('안전한 항해 되세요.')],close)]);
+    Conversation.choices(options);
+  }
+  function propose(item){
+    const sample=item.assay&&FieldEnvironment.byKey.get(item.assay.key);
+    const quote=Markets.quote(atCounter,sample?.id||item.sold,item.price,received('supplied'));
+    offered={...item,...quote};
+    const surveyed=sample&&voyage&&state.voyage.fights.some(f=>f.reports?.includes(sample.key));
+    const line=sample?sample.origin.replace(' · ',' ')+(surveyed?'의 군집 시료와 관측값을 대조했어요. ':'에서 직접 시료를 가져왔어요. ')+FieldEnvironment.materials[sample.id].name+' 성분을 확인했고, 채취 좌표도 있습니다.':
+      {convoySold:'네 번의 방어전에서 확인한 출현 시각과 구역입니다. 지금이 출항할 기회예요.',fixSold:'파편 사이에서 폐측량선의 발신 위치를 직접 쟀어요.',trackSold:'다른 방위에서 한 번 더 쟀어요. 표류 방향도 알 수 있어요.',laneSold:'두 수신기로 바깥쪽을 훑었어요. 노출을 줄일 수 있는 통과 방위입니다.',sold:'슬로 항로를 지나왔어요. 입구와 바깥길에서 파편이 얼마나 잡혔는지 확인해 보세요.',reportSold:'푸른 점이 두 사진에서 움직였어요. 다음에 망원경을 겨눌 구역을 좁혔습니다.',fieldSold:'슬로 동쪽 하천을 따라가 봤어요. 지금 물을 뜰 수 있는 지점을 찾았습니다.'}[item.sold];
+    $('talkEvidence').textContent=sample?FieldEnvironment.coordinates(item.assay)+' · '+FieldEnvironment.materials[sample.id].formula+' · '+sample.temperature+' K':
+      item.sold==='sold'?surveyRows().map(row=>row.join(' · ')).join(' / '):item.name;
+    if(surveyRun&&item.id)$('talkEvidence').textContent=SloSurvey.describe(state.observations[item.id],state.observations.fix)||item.name;
+    const accept=offered.price+' 아크에 넘기죠.',decline='다른 항구도 알아볼게요.';
+    Conversation.say([{...pilot(line),cue:'read'},{...reply(offered.reply),cue:'assess'},
+      {...reply('그 정보라면 '+offered.price+' 아크에 사겠습니다.'),cue:'bid'}],()=>{
+      const current=offered;
+      Conversation.choices([[accept,()=>sell(current,accept)],[decline,()=>{
+        offered=null;$('talkEvidence').textContent='';
+        Conversation.say([pilot(decline),reply('그러세요. 마음이 바뀌면 다시 들러요.')],topics);
+      }]]);
     });
-    button('이번에는 보관하기',()=>{offered=null;render()});
+  }
+  function sell(item,answer){
+    if(!item||offered!==item||hooks.canTrade()!==atCounter)return;
+    if(item.assay?item.assay.sold:state[item.sold]||!item.ready())return;
+    offered=null;
+    if(item.assay){
+      Object.assign(item.assay,{sold:true,paid:item.price,buyer:atCounter});
+      if(atCounter==='tal'&&FieldEnvironment.byKey.get(item.assay.key).id==='liquidNitrogen'&&!received('supplied'))broadcast('dispatched');
+    }else{
+      state[item.sold]=true;(state.payments??={})[item.sold]=item.price;
+    }
+    store();hooks.message(item.name+' 판매 완료 · +'+item.price+' 아크');
+    $('talkEvidence').textContent='+'+item.price+' 아크 입금 · 잔액 '+credits()+' 아크';
+    hooks.refresh();
+    Conversation.say([pilot(answer),reply('대금을 보냈습니다. 다음 탐사에서도 좋은 소식 기다릴게요.')],()=>{
+      $('talkEvidence').textContent='';topics();
+    });
   }
   function render(){
-    $('offerActions').replaceChildren();$('wallet').textContent=credits()+' Cr';
+    $('offerActions').replaceChildren();$('wallet').textContent=credits()+' 아크';
     const archive=[];
     if(routeReady())archive.push(goods[0].name+(state.sold?' · 판매 완료':''));
     else if(state.samples.length)archive.push('슬로 항로 조사 중 · 1/2');
+    if(voyage&&state.voyage.fights.length===4)archive.push('수송선 통과 시점'+(state.convoySold?' · 판매 완료':''));
     if(state.source)archive.push(records[state.source].label);
-    if(state.compared)archive.push('푸른 점의 관측 구역'+(state.reportSold?' · 판매 완료':''));
-    if(state.field)archive.push('지표 수계 보고서'+(state.fieldSold?' · 판매 완료':''));
+    if(state.compared)archive.push('갈대자리 서쪽에서 푸른 점을 다시 찾을 구역'+(state.reportSold?' · 판매 완료':''));
+    if(state.field)archive.push('슬로 동쪽 하천의 새 취수 지점'+(state.fieldSold?' · 판매 완료':''));
+    for(const r of state.assays)archive.push(assayTitle(r)+' ('+FieldEnvironment.coordinates(r)+')'+(r.sold?' · '+(r.buyer?Markets.ports[r.buyer].port+' '+r.paid+' 아크 판매 완료':'판매 완료'):''));
     $('archiveList').textContent=archive.join('　/　')||'아직 수집한 기록이 없습니다.';$('deskNotice').textContent=notice;
-    desk.classList.toggle('counter',atCounter);
-    $('deskLocation').textContent=atCounter?'슬로 보급처　/　상인 앞':'원점 궤도　/　선내 단말';
-    $('leaveDesk').textContent=atCounter?'대화 마치기':'조종석으로 돌아가기';
-    $('otherContracts').hidden=atCounter||state.field;
+    $('deskLocation').textContent='원점 궤도　/　선내 단말';
+    $('leaveDesk').textContent='조종석으로 돌아가기';
+    $('otherContracts').hidden=voyage||state.field;
     $('routePlate').hidden=!routeReady();
-    if(atCounter){counter();return}
+
     $('plateTools').hidden=!state.source||!state.sold;
+    if(surveyRun){
+      const flights=SloSurvey.receipts.filter(r=>state[r.id]);
+      $('routePlate').hidden=$('otherContracts').hidden=true;
+      $('deskFrom').textContent=state.surveyHull?'쌍수신기 관측선':'기본 탐사선';
+      $('offerTitle').textContent='슬로 항로 관측 일지';
+      $('offerText').textContent=flights.length?'루안에게 제시한 정보와 원본 관측값을 확인할 수 있습니다.':'파편대에서 측량선의 신호에 접근하면 첫 좌표를 남길 수 있습니다.';
+      $('archiveList').textContent=flights.map(r=>r.name+(state[r.id+'Sold']?' · 판매 완료':' · 미판매')).join('　/　')||'관측 대기';
+      meta(flights.map(r=>[r.name,SloSurvey.describe(state.observations[r.id],state.observations.fix)]));
+      return;
+    }
     let from,title,body,rows;
     if(!routeReady()){
       from='첫 항로 · 현장 조사';title=state.samples.length?'입구 측정 완료 · 바깥길 조사 남음':'첫 항로에서 무엇을 알아낼까?';
@@ -127,16 +264,16 @@ const BrokerDesk=(()=>{
       rows=surveyRows();
     }else if(!state.sold){
       from='내 기록 · 슬로 항로';title=goods[0].name;
-      body='두 구역에서 직접 측정한 결과와 촬영 원본입니다. 첫 행성에 착륙해 슬로 보급처 상인에게 이 기록을 제시할 수 있습니다.';
+      body='두 구역에서 직접 측정한 결과와 촬영 원본입니다. 첫 행성에 착륙해 슬로 보급처 상인에게 두 구간의 파편 수를 알려줄 수 있습니다.';
       rows=surveyRows();
     }else if(!state.source){
       from=state.contact?'송신 연결 · 정보상 미라':'선내 보관함 · 슬로 항로';
       title=state.contact?'미라의 사진에도 같은 별 셋이 있다':'사진 오른쪽의 푸른 점은 뭘까?';
-      body=state.contact?'“같은 별 무리를 다른 자리에서 찍었어요. 견본부터 보세요.” 원본을 사면 두 사진 속 푸른 점의 위치를 비교할 수 있습니다.':'항로 기록을 팔고 남겨 둔 사진에 희미한 점이 보입니다. 다른 곳에서 찍은 사진에도 보일까요? 미라에게 사진을 사거나 중계기로 날아가 기록을 받아 보세요.';
-      rows=state.contact?[['관측 구역',records.merchant.region],['촬영 시점',records.merchant.date],['원본 가격','80 Cr']]:[...surveyRows(),['자료 보유처','정보상 미라 / 서쪽 관측 중계기']];
+      body=state.contact?'“같은 별 무리를 다른 자리에서 찍었어요. 견본부터 보세요.” 원본을 사면 두 사진 속 푸른 점의 위치를 비교할 수 있습니다.':'파편대 정보를 팔고 남겨 둔 사진에 희미한 점이 보입니다. 다른 곳에서 찍은 사진에도 보일까요? 미라에게 사진을 사거나 중계기로 날아가 기록을 받아 보세요.';
+      rows=state.contact?[['관측 구역',records.merchant.region],['촬영 시점',records.merchant.date],['원본 가격','80 아크']]:[...surveyRows(),['자료 보유처','정보상 미라 / 서쪽 관측 중계기']];
       if(!state.contact)button('미라에게 후속 기록 문의',()=>{mode='preview';commit({contact:true},'미라가 촬영 목록과 미리보기를 보냈습니다.')});
       else{
-        button(credits()<80?'잔액 부족 · 원본 80 Cr':'관측 원본 구매 · −80 Cr',()=>{
+        button(credits()<80?'잔액 부족 · 원본 80 아크':'관측 원본 구매 · −80 아크',()=>{
           if(!state.source&&credits()>=80){mode='b';commit({source:'merchant'},'원본과 촬영 위치를 수신했습니다.')}
         },credits()<80);
         button(mode==='a'?'판매자 미리보기':'내가 보관한 원본 보기',()=>{mode=mode==='a'?'preview':'a';render()});
@@ -156,16 +293,34 @@ const BrokerDesk=(()=>{
     }
     const jobs=$('contractActions');jobs.replaceChildren();
     $('contractBrief').textContent='첫 행성의 옛 물길과 현재 좌표를 대조하면 새 수계 보고서를 만들 수 있습니다.';
-    if(!state.field)button('취수지 조사 항로 설정',()=>{close();hooks.fieldRoute()},false,jobs);
-    if(available().length)button('슬로 보급처 길 안내',()=>{close();hooks.portRoute()});
+    if(!voyage&&!state.field)button('취수지 조사 항로 설정',()=>{close();hooks.fieldRoute()},false,jobs);
+    if(!voyage&&available().length)button('슬로 보급처 길 안내',()=>{close();hooks.portRoute()});
     $('deskTitle').textContent=state.reportSold?'푸른 점 조사 완료':state.source&&state.sold&&!state.compared?'사진 대조':state.sold&&!state.source?'푸른 점 추적':'선내 기록 보관함';
     $('deskFrom').textContent=from;$('offerTitle').textContent=title;$('offerText').textContent=body;meta(rows);if(routeReady())drawPlate();
   }
   function select(value){mode=value;render()}
+  function beginTalk(){
+    $('fieldTalk').hidden=false;$('talkEvidence').textContent='';
+    $('helm').classList.toggle('talking',true);hooks.dialogue?.(true);
+  }
+  function greetResident(){
+    if(atCounter||!desk.hidden||!hooks.nearResident?.())return;
+    atCounter='resident';beginTalk();
+    const heru=text=>({name:'헤루',role:'나루 마을 · 물지게꾼',text});
+    Conversation.say([heru('물통을 좀 내려놓을게요. 시장을 찾으세요?')],()=>{
+      const question='여기서 탐사 정보를 사는 사람이 있나요?';
+      Conversation.choices([[question,()=>Conversation.say([pilot(question),heru('저기 황토색 차양 아래, 한쪽 눈에 황동 테를 낀 이가 루안이에요. 급수선이 올 때면 나한테도 물길이 바뀌었느냐고 꼭 물어요.')],close)],['고마워요. 둘러볼게요.',close]]);
+    });
+  }
   function open(merchant=false){
-    if(!desk.hidden)return;
-    if(merchant&&!hooks.canTrade())return;
-    atCounter=merchant;offered=null;notice='';
+    if(atCounter||!desk.hidden)return;
+    const port=merchant&&hooks.canTrade();
+    if(merchant&&!Object.hasOwn(Markets.ports,port))return;
+    atCounter=port;offered=null;notice='';
+    if(port){
+      beginTalk();
+      Conversation.say([reply(Markets.ports[port].hello)],topics);return;
+    }
     mode=!state.sold?'a':state.source?(state.compared?'both':'b'):state.contact?'preview':'a';
     render();$('helm').hidden=true;desk.hidden=false;
     $('otherContracts').open=false;
@@ -173,17 +328,21 @@ const BrokerDesk=(()=>{
     if($('otherContracts').open)$('contractActions').querySelector('button')?.focus();
   }
   function close(){
+    if(atCounter){
+      Conversation.clear();$('fieldTalk').hidden=true;$('helm').classList.toggle('talking',false);
+      atCounter=false;offered=null;hooks.dialogue?.(false);hooks.resume();return;
+    }
     if(desk.hidden)return;
     desk.hidden=true;atCounter=false;offered=null;$('helm').hidden=false;hooks.resume();
   }
   function init(callbacks){
-    hooks=callbacks;$('leaveDesk').onclick=close;
+    hooks=callbacks;$('talkNext').onclick=Conversation.next;$('talkExit').onclick=close;$('leaveDesk').onclick=close;
     for(const [id,value] of [['plateA','a'],['plateB','b'],['plateBoth','both']])$(id).onclick=()=>select(value);
   }
   function receiveRelay(){
     if(!state.source){mode='b';commit({source:'relay'},'중계기에서 촬영 위치와 관측 원본을 직접 회수했습니다.')}
   }
-  function buyDrive(){if(!state.drive&&credits()>=100){commit({drive:true},'정비 대금 100 Cr 지급. 추진기 MK. II 장착 완료.');return true}return false}
+  function buyDrive(){if(!state.drive&&credits()>=100){commit({drive:true},'정비 대금 100 아크 지급. 추진기 MK. II 장착 완료.');return true}return false}
   function fieldReport(){if(!state.field)commit({field:true},'지표 조사 자료를 통합해 판매 가능한 수계 보고서를 작성했습니다.')}
   function recordSite(id){if(id==='wreck'||id==='water'){state[id]=true;store()}}
   function surveyRoute(ship,rocks){
@@ -194,6 +353,24 @@ const BrokerDesk=(()=>{
     hooks.message(site.label+' · '+RouteSurvey.reading(sample)+(routeReady()?' · 두 측정값과 관측 사진을 보관했습니다.':' · 입구 측정값을 보관했습니다.'));
     return true;
   }
-  function reset(){state=fresh();mode='a';notice='';store()}
-  return {init,open,close,reset,receiveRelay,buyDrive,fieldReport,recordSite,recordCoil(){state.coil=true;store()},surveyRoute,credits,get routeReady(){return routeReady()},get hasStock(){return available().length>0},get state(){return state},get active(){return !desk.hidden}};
+  function recordFlight(id,observation){
+    if(!surveyRun||state[id]||!SloSurvey.receipts.some(r=>r.id===id))return false;
+    if(id==='track'&&!state.fix||id==='lane'&&!state.surveyHull)return false;
+    state[id]=true;state.observations[id]=observation;store();return true;
+  }
+  function reset(){state=fresh();if(voyage)Object.assign(state,{voyage:Voyage.fresh(),convoySold:false});if(surveyRun)Object.assign(state,surveyLedger());mode='a';notice='';store()}
+  function recordAssay(sample){
+    if(!FieldEnvironment.byKey.has(sample.key)||!Number.isFinite(sample.x)||!Number.isFinite(sample.y)||state.assays.some(r=>r.key===sample.key))return false;
+    if(voyage){
+      const fight=state.voyage.fights[state.voyage.leg];
+      // Older saves without reports still need to finish their manual surveys.
+      if(!fight||fight.reports&&!fight.reports.includes(sample.key))return false;
+    }
+    state.assays.push({key:sample.key,x:sample.x,y:sample.y,sold:false});store();return true;
+  }
+  function installReader(){
+    if(state.signatureReader||credits()<readerCost)return false;
+    state.signatureReader=true;store();return true;
+  }
+  return {init,open,close,reset,checkpoint:store,greetResident,radioTick,recordFlight,recordAssay,installReader,readerCost,receiveRelay,buyDrive,fieldReport,recordSite,recordCoil(){state.coil=true;store()},surveyRoute,credits,get routeReady(){return routeReady()},get hasStock(){return available().length>0},get state(){return state},get visitingResident(){return atCounter==='resident'},get talking(){return Boolean(atCounter)},get active(){return Boolean(atCounter)||!desk.hidden}};
 })();

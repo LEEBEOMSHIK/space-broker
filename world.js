@@ -63,9 +63,10 @@ const Art = (() => {
     c.fillStyle=glow;c.fillRect(-1,-1,1.06,2);c.restore();
   }
   function ship(c,x,y,angle,thrust,t,size=1,turn=0,strafe=0,pitch=0,bank=0){
-    c.save();c.translate(x,y);c.rotate(angle);c.scale(size*Math.cos(pitch),size*Math.cos(bank));
-    if(hull.complete && hull.naturalWidth){
-      const width=92,height=width*hull.naturalHeight/hull.naturalWidth;
+    const replacement=WorldAssets.get('ship','hull')||ExpeditionVessel.fitting||ExpeditionVessel.weapon;
+    c.save();c.translate(x,y);c.rotate(angle);c.scale(size*(replacement?1:Math.cos(pitch)),size*(replacement?1:Math.cos(bank)));
+    if(replacement||hull.complete && hull.naturalWidth){
+      const width=replacement?104:92,height=replacement?width:width*hull.naturalHeight/hull.naturalWidth;
       for(const side of [-1,1]){
         if(thrust>0)exhaust(c,-44,side*14.8,32*thrust,thrust>3?9:5,t);
         if(thrust>3){
@@ -89,7 +90,8 @@ const Art = (() => {
         }
       }
       c.imageSmoothingEnabled=true;c.imageSmoothingQuality='high';
-      c.drawImage(hull,-width/2,-height/2,width,height);
+      const image=replacement?ExpeditionVessel.render(-Math.PI/2,Math.PI/2,pitch,bank,192):hull;
+      c.drawImage(image,-width/2,-height/2,width,height);
       c.restore();return;
     }
     for(const side of [-1,1]){

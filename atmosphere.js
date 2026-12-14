@@ -48,6 +48,8 @@ const Atmosphere=(()=>{
           float ridge=1.-abs(2.*fold-1.);
           float detail=relief(p*2.7);
           vec3 soil=mix(vec3(.30,.17,.16),vec3(.78,.48,.32),smoothstep(.13,.9,swell*.54+ridge*.33+detail*.13));
+          float slope=relief((p+vec2(.55,.36))*.18+vec2(swell*8.,swell*3.))-fold;
+          soil*=clamp(1.+slope*2.7,.64,1.32);
           float strata=sin(p.y*15.+relief(p*3.)*11.+p.x*2.);
           soil+=vec3(.073,.047,.034)*(detail-.5+strata*.41)*exp(-land*.09);
           float channel=abs(p.y-.020-.6*sin(p.x*.41)-1.2*sin(p.x*.104));
@@ -57,14 +59,24 @@ const Atmosphere=(()=>{
           rgb=mix(rgb,vec3(.69,.55,.51),min(.78,(1.-exp(-land*.013))*(.12+.64*air)));
         }
         for(int i=0;i<2;i++){
-          float level=(i==0)==(h<4.45)?6.6:2.3,reach=shell(o,d,radius+level);
-          if(reach>0.&&(land<0.||reach<land)){
-            vec2 p=(o+d*reach).xy+eye.xy; p.x+=time*.011;
-            p=vec2(p.x*.42+p.y*.12,p.y*.78);
-            float n=relief(p*.25+float(i)*37.+vec2(12.,19.));
-            float cover=smoothstep(.48,.72,n)*(.42+.27*float(i))*exp(-reach*.0025);
-            rgb=mix(rgb,mix(vec3(.69,.63,.62),vec3(.99,.88,.76),n),cover);
+          bool high=(i==0)==(h<4.45);
+          float level=high?6.6:2.3,thick=high?.44:.29;
+          for(int j=0;j<3;j++){
+            float slice=level+(float(j)-1.)*thick*(h<level?-1.:1.);
+            float reach=shell(o,d,radius+slice);
+            if(reach>0.&&(land<0.||reach<land)){
+              vec2 p=(o+d*reach).xy+eye.xy;p.x+=time*(high?.018:.009);
+              p=vec2(p.x*.42+p.y*.12,p.y*.78)*.25+vec2(high?49.:12.,19.);
+              float n=relief(p),edge=relief(p+vec2(.085,.050))-n;
+              float cover=smoothstep(.45,.68,n)*exp(-reach*.0025)*(high?.27:.41);
+              vec3 cloud=mix(vec3(.53,.55,.60),vec3(1.,.92,.81),clamp(.48+edge*3.+(n-.49)*2.,0.,1.));
+              rgb=mix(rgb,cloud,cover);
+            }
           }
+          float immersion=1.-smoothstep(0.,thick*1.8,abs(h-level));
+          vec2 at=eye.xy+vec2(time*(high?.018:.009),0.);
+          float localCover=relief(vec2(at.x*.42+at.y*.12,at.y*.78)*.25+vec2(high?49.:12.,19.));
+          rgb=mix(rgb,vec3(.82,.81,.78),immersion*smoothstep(.46,.67,localCover)*.57);
         }
         gl_FragColor=vec4(rgb,1.);
       }`;
@@ -82,15 +94,15 @@ const Atmosphere=(()=>{
       gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
     }
   }
-  function draw(ctx,w,h,eye,cy,sy,ct,st,focus,time,frame){
+  function draw(ctx,w,h,eye,cy,sy,ct,st,focus,time,frame,axes){
     if(eye[2]<45)return;
-    ctx.save();ctx.globalAlpha=Math.min(1,(eye[2]-45)/180);
+    ctx.save();ctx.globalAlpha*=Math.min(1,(eye[2]-45)/180);
     if(uniforms&&!gl.isContextLost()){
       const width=Math.min(900,Math.ceil(w)),height=Math.ceil(width*h/w);
       if(canvas.width!==width||canvas.height!==height){canvas.width=width;canvas.height=height}
       gl.viewport(0,0,width,height);
       gl.uniform3f(uniforms.eye,eye[0]/1000,eye[1]/1000,eye[2]/1000);
-      gl.uniform3f(uniforms.front,cy*ct,sy*ct,-st);gl.uniform3f(uniforms.right,-sy,cy,0);gl.uniform3f(uniforms.up,cy*st,sy*st,ct);
+      gl.uniform3fv(uniforms.front,axes?.front||[cy*ct,sy*ct,-st]);gl.uniform3fv(uniforms.right,axes?.right||[-sy,cy,0]);gl.uniform3fv(uniforms.up,axes?.up||[cy*st,sy*st,ct]);
       gl.uniform2f(uniforms.lens,2*focus/w,2*focus/h);gl.uniform1f(uniforms.time,time);
       if(frame){
         const distance=OrbitNav.radiusKm*Math.hypot(1,focus/Math.max(1,frame.r));
@@ -110,5 +122,5 @@ const Atmosphere=(()=>{
     }
     ctx.restore();
   }
-  return {draw};
+  return {draw,get available(){return !!uniforms&&!gl.isContextLost()}};
 })();

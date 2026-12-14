@@ -14,8 +14,14 @@ class DebrisField {
     this.chunks = [];
     this.cargo = Object.fromEntries(salvageTypes.map(type=>[type.resource,0]));
     this.damageFlash=0;
+    this.elapsed=0;
     this.cooldown = 0;
     this.beam = null;
+    this.laserInstalled=false;
+    this.pellets=[];
+    this.missile=null;
+    this.missileReload=0;
+    this.shock=null;
     this.impact = 0;
     this.pickupTime = 0;
     this.pickupCount = 0;
@@ -23,35 +29,62 @@ class DebrisField {
     for(const [x,y,r,type] of [[290,0,44,0],[-185,-116,30,3],[99,174,27,2],[-356,100,30,1],[411,-188,31,4],[680,72,19,0]]){
       this.addRock(x,y,r,type);
     }
-    for (const start of [1380, 4600]) {
-      for (let i = 0; i < 8; i++) {
-        for (let lane = -1; lane <= 1; lane++) {
-          const x = start + i * 145 + Math.random() * 48;
-          const y = lane * 120 + (Math.random() - .5) * (i % 2 ? 96 : 24);
-          const r = 18 + Math.random() * 19;
-          this.addRock(x,y,r,Math.floor(Math.random()*salvageTypes.length));
-        }
-      }
-    }
+    for (const start of [1380,4600]) this.populateBelt(start);
   }
-  addRock(x,y,r,type){
+  populateBelt(start){
+    const between=(low,high)=>low+(high-low)*Math.random();
+    const uniform=()=>[start+between(0,1110),between(-310,310),between(-150,150)];
+    // The route skims the first pocket. Others may sit beside or above one another.
+    const centers=[[start+between(55,170),between(-70,95),between(-50,50)]];
+    const pockets=Math.floor(between(3,6));
+    for(let attempt=0;centers.length<pockets&&attempt<64;attempt++){
+      const p=uniform();
+      if(centers.every(q=>Math.hypot(p[0]-q[0],p[1]-q[1],p[2]-q[2])>260))centers.push(p);
+    }
+    const scatter=(count,sample)=>{
+      let placed=0;
+      for(let attempt=0;placed<count&&attempt<count*24;attempt++){
+        const [x,y,z]=sample(),r=between(14,40);
+        if(x<start-55||x>start+1180||Math.abs(y)>360||Math.abs(z)>170)continue;
+        if(this.rocks.some(o=>Math.hypot(o.x-x,o.y-y,o.z-z)<o.r+r+15))continue;
+        this.addRock(x,y,r,Math.floor(Math.random()*salvageTypes.length),z);placed++;
+      }
+    };
+    for(const [cx,cy,cz] of centers){
+      const angle=between(0,Math.PI*2),ca=Math.cos(angle),sa=Math.sin(angle);
+      const long=between(95,175),short=between(60,105),height=between(45,100);
+      scatter(Math.floor(between(4,8)),()=>{
+        const a=between(0,Math.PI*2),u=between(-1,1),rad=Math.cbrt(Math.random());
+        const span=rad*Math.sqrt(1-u*u),dx=long*span*Math.cos(a),dy=short*span*Math.sin(a);
+        return [cx+dx*ca-dy*sa,cy+dx*sa+dy*ca,cz+height*rad*u];
+      });
+    }
+    scatter(Math.floor(between(5,10)),uniform);
+  }
+  addRock(x,y,r,type,z=0){
     const angle=Math.random()*Math.PI*2;
     const material=salvageTypes[type],hp=r>=30?3:2;
-    const rock={x,y,r,type,hp,maxHp:hp,flash:0,angle,
+    const rock={x,y,z,r,type,hp,maxHp:hp,flash:0,angle,
       spin:(Math.random()>.5?1:-1)*(.1+Math.random()*.28),
       originX:x-32*Math.sin(angle),originY:y-21*Math.cos(angle),orbit:angle,rate:.09+Math.random()*.1,
       vx:0,vy:0,texture:material.sprite+(material.mineral?Math.floor(Math.random()*8):0)};
     this.rocks.push(rock);return rock;
   }
-  burst(x,y,count,color){
+  burst(x,y,count,color,z=0){
     for(let i=0;i<count;i++){
       const a=Math.random()*Math.PI*2,s=30+Math.random()*125;
-      this.sparks.push({x,y,vx:Math.cos(a)*s,vy:Math.sin(a)*s,life:.18+Math.random()*.24,color});
+      this.sparks.push({x,y,z,vx:Math.cos(a)*s,vy:Math.sin(a)*s,life:.18+Math.random()*.24,color});
     }
   }
   aim(ship){
+    const origin=ShipModules.muzzle(ship,this.laserInstalled?'laser':'popgun');
+    const hit=this.trace({...origin,a:ship.a,pitch:ship.pitch},this.laserInstalled?416:250);
+    const horizontal=hit.range*Math.cos(ship.pitch);
+    return {...hit,origin,endX:origin.x+Math.cos(ship.a)*horizontal,endY:origin.y+Math.sin(ship.a)*horizontal,endZ:origin.z+Math.sin(ship.pitch)*hit.range};
+  }
+  trace(ship,reach){
     const nx=Math.cos(ship.a),ny=Math.sin(ship.a);
-    let range=462,target=null;
+    let range=reach,target=null;
     for(const rock of this.rocks){
       const dx=rock.x-ship.x,dy=rock.y-ship.y,dz=(rock.z||0)-ship.z;
       const along=(dx*nx+dy*ny)*Math.cos(ship.pitch)+dz*Math.sin(ship.pitch);
@@ -67,17 +100,39 @@ class DebrisField {
   fire(ship,sound){
     if(this.cooldown>0)return;
     const nx=Math.cos(ship.a),ny=Math.sin(ship.a);
-    const {range,target}=this.aim(ship);
-    const horizontal=range*Math.cos(ship.pitch);
-    const endX=ship.x+nx*horizontal,endY=ship.y+ny*horizontal,endZ=ship.z+Math.sin(ship.pitch)*range;
+    if(!this.laserInstalled){
+      const cp=Math.cos(ship.pitch),sp=Math.sin(ship.pitch);
+      const vx=(ship.vx||0)+620*nx*cp,vy=(ship.vy||0)+620*ny*cp,vz=(ship.vz||0)+620*sp;
+      this.pellets.push({...ShipModules.muzzle(ship,'popgun'),
+        vx,vy,vz,a:Math.atan2(vy,vx),pitch:Math.atan2(vz,Math.hypot(vx,vy)),life:250/620});
+      this.cooldown=.38;sound('pop');return;
+    }
+    const {endX,endY,endZ,target}=this.aim(ship);
     this.beam={endX,endY,endZ,life:.17,hit:!!target};this.cooldown=.25;
     sound('pulse');
     if(!target)return;
-    target.hp--;target.flash=.22;
-    if(target.hp>0){this.burst(endX,endY,8,'#ffe6aa');sound('hit');return}
+    this.damageRock(target,2,nx,ny,sound,{x:endX,y:endY,z:endZ});
+  }
+  advancePellets(dt,sound){
+    for(const shot of this.pellets){
+      const step=Math.min(dt,shot.life),speed=Math.hypot(shot.vx,shot.vy,shot.vz);
+      const hit=this.trace(shot,step*speed);
+      const travel=hit.target?hit.range/speed:step;
+      shot.x+=shot.vx*travel;shot.y+=shot.vy*travel;shot.z+=shot.vz*travel;
+      shot.life-=step;
+      if(hit.target){
+        shot.life=0;
+        this.damageRock(hit.target,1,Math.cos(shot.a),Math.sin(shot.a),sound,shot);
+      }
+    }
+    this.pellets=this.pellets.filter(s=>s.life>0);
+  }
+  damageRock(target,damage,nx,ny,sound,contact=target){
+    target.hp-=damage;target.flash=.22;
+    if(target.hp>0){this.burst(contact.x,contact.y,8,'#ffe6aa',contact.z);sound('hit');return}
     this.rocks.splice(this.rocks.indexOf(target),1);
     this.impact=Math.max(this.impact,.19);
-    this.burst(target.x,target.y,30,'#ffbf79');sound('break');
+    this.burst(target.x,target.y,30,'#ffbf79',target.z);sound('break');
     if(target.r>=30&&salvageTypes[target.type].mineral){
       for(let i=0;i<3;i++){
         const dir=target.angle+i*Math.PI*2/3,dx=Math.cos(dir),dy=Math.sin(dir);
@@ -90,7 +145,7 @@ class DebrisField {
     // Small pieces and scrap crumble into collectible material.
     for(let i=0;i<3;i++){
       const start=i*Math.PI*2/3,dir=target.angle+start+Math.PI/3;
-      this.chunks.push({x:target.x,y:target.y,r:target.r*1.15,start,angle:target.angle,
+      this.chunks.push({x:target.x,y:target.y,z:target.z,r:target.r*1.15,start,angle:target.angle,
         texture:target.texture,vx:Math.cos(dir)*80+nx*20,vy:Math.sin(dir)*80+ny*20,
         spin:Math.sin(dir)*2,life:.78});
     }
@@ -99,7 +154,56 @@ class DebrisField {
       this.fragments.push({type:target.type,x:target.x+Math.cos(a)*12,y:target.y+Math.sin(a)*12,z:target.z||0,vz:0,vx:Math.cos(a)*29,vy:Math.sin(a)*29});
     }
   }
+  static blastRadius=90;
+  static inBlast(rock,point){
+    return Math.hypot(rock.x-point.x,rock.y-point.y,rock.z-point.z)<DebrisField.blastRadius+rock.r;
+  }
+  static canLaunchAt(ship,point){
+    if(!point)return false;
+    const distance=Math.hypot(point.x-ship.x,point.y-ship.y,point.z-ship.z);
+    return distance>=65&&distance<=640;
+  }
+  launch(ship,point,sound){
+    if(this.missileReload>0||!DebrisField.canLaunchAt(ship,point))return false;
+    const side=[-Math.sin(ship.a),Math.cos(ship.a)];
+    const start={x:ship.x+12*Math.cos(ship.a)+18*side[0],y:ship.y+12*Math.sin(ship.a)+18*side[1],z:ship.z+4};
+    const eject={x:start.x+side[0]*24,y:start.y+side[1]*24,z:start.z+5};
+    const dx=point.x-eject.x,dy=point.y-eject.y,dz=point.z-eject.z;
+    const span=Math.hypot(dx,dy,dz),flat=Math.hypot(dx,dy);
+    let nx=flat>1?-dy/flat:side[0],ny=flat>1?dx/flat:side[1];
+    if(nx*side[0]+ny*side[1]<0){nx=-nx;ny=-ny}
+    const arc=Math.min(145,span*.46);
+    // The first handle continues the ejection animation; the second bows
+    // the trail away from the chord even for a broadside designation.
+    const first={x:eject.x+arc*side[0],y:eject.y+arc*side[1],z:eject.z+arc*5/24};
+    const second={x:eject.x+.63*dx+arc*nx,y:eject.y+.63*dy+arc*ny,z:eject.z+.63*dz+arc*.35};
+    this.missile={...start,start,eject,first,second,trail:[start],age:0,target:{x:point.x,y:point.y,z:point.z},yaw:ship.a,pitch:ship.pitch,
+      duration:.53+span/465};
+    this.missileReload=3.5;sound('missile');return true;
+  }
+  advanceMissile(dt,sound){
+    this.missileReload=Math.max(0,this.missileReload-dt);
+    if(this.shock){this.shock.age+=dt;if(this.shock.age>=.62)this.shock=null}
+    const m=this.missile;if(!m)return;
+    m.age+=dt;
+    const separating=m.age<.2;
+    const t=separating?m.age/.2:Math.min(1,(m.age-.2)/(m.duration-.2));
+    const u=t*(.45+.55*t),v=1-u;
+    for(const axis of ['x','y','z']){
+      m[axis]=separating?m.start[axis]+(m.eject[axis]-m.start[axis])*t:
+        v**3*m.eject[axis]+3*v*v*u*m.first[axis]+3*v*u*u*m.second[axis]+u**3*m.target[axis];
+    }
+    m.trail=m.trail.filter(p=>m.age-(p.age||0)<.38);
+    m.trail.push({x:m.x,y:m.y,z:m.z,age:m.age});
+    if(separating||t<1)return;
+    this.missile=null;
+    this.shock={x:m.x,y:m.y,z:m.z,age:0};
+    const victims=this.rocks.filter(r=>DebrisField.inBlast(r,m));
+    for(const rock of victims)this.damageRock(rock,Math.hypot(rock.x-m.x,rock.y-m.y,rock.z-m.z)<=rock.r+20?3:2,Math.cos(m.yaw),Math.sin(m.yaw),()=>{});
+    this.burst(m.x,m.y,28,'#c8a5ff',m.z);this.impact=Math.max(this.impact,.32);sound('shock');
+  }
   update(dt,ship,firing,sound){
+    this.elapsed+=dt;
     this.cooldown=Math.max(0,this.cooldown-dt);this.impact=Math.max(0,this.impact-dt);
     this.damageFlash=Math.max(0,this.damageFlash-dt);
     this.pickupTime=Math.max(0,this.pickupTime-dt);
@@ -107,7 +211,8 @@ class DebrisField {
     for(const rock of this.rocks){
       const prevX=rock.x,prevY=rock.y;
       rock.angle+=rock.spin*dt;
-      if(rock.drifting){rock.x+=rock.vx*dt;rock.y+=rock.vy*dt}
+      if(rock.trajectory)Object.assign(rock,rock.trajectory(this.elapsed));
+      else if(rock.drifting){rock.x+=rock.vx*dt;rock.y+=rock.vy*dt}
       else{
         rock.orbit+=rock.rate*dt;
         rock.x=rock.originX+32*Math.sin(rock.orbit);
@@ -127,10 +232,12 @@ class DebrisField {
       if(inward< -15&&this.damageFlash===0){
         const damage=Math.max(1,Math.min(60,Math.round((-inward/17)*(rock.r/28))));
         ship.hull=Math.max(0,ship.hull-damage);this.damageFlash=.52;
-        this.impact=.24;this.burst(rock.x+nx*rock.r,rock.y+ny*rock.r,14,'#ff9a71');sound('impact');
+        this.impact=.24;this.burst(rock.x+nx*rock.r,rock.y+ny*rock.r,14,'#ff9a71',rock.z+nz*rock.r);sound('impact');
       }
     }
-    if(firing)this.fire(ship,sound);
+    this.advanceMissile(dt,sound);
+    this.advancePellets(dt,sound);
+    if(firing&&this.laserInstalled)this.fire(ship,sound);
     for(let i=this.fragments.length-1;i>=0;i--){
       const shard=this.fragments[i],dx=ship.x-shard.x,dy=ship.y-shard.y,dz=ship.z-shard.z,d=Math.hypot(dx,dy,dz);
       if(d<27){
@@ -149,10 +256,105 @@ class DebrisField {
     for(const p of this.chunks){p.x+=p.vx*dt;p.y+=p.vy*dt;p.angle+=p.spin*dt;p.life-=dt}
     this.chunks=this.chunks.filter(p=>p.life>0);
   }
+  drawBeam(c,ship){
+    if(!this.beam)return;
+    const b=this.beam,fade=b.life/.17;c.save();c.lineCap='round';c.globalCompositeOperation='lighter';c.globalAlpha=fade;
+    const {x:muzzleX,y:muzzleY}=ShipModules.muzzle(ship,'laser');
+    c.beginPath();c.moveTo(muzzleX,muzzleY);c.lineTo(b.endX,b.endY);
+    for(const [width,color] of [[21,'#ff651524'],[10,'#ff872f99'],[4,'#fff6b6']]){
+      c.lineWidth=width*(.45+.55*fade);c.strokeStyle=color;c.stroke();
+    }
+    for(const [x,y,r] of [[muzzleX,muzzleY,13],[b.endX,b.endY,b.hit?32:4]]){
+      const glow=c.createRadialGradient(x,y,0,x,y,r);glow.addColorStop(0,'#ffffe9');glow.addColorStop(.22,'#ffd386');glow.addColorStop(1,'#ff722800');
+      c.fillStyle=glow;c.fillRect(x-r,y-r,r*2,r*2);
+    }
+    c.restore();
+  }
+  drawFlightCues(c,ship,project,overhead,native=false){
+    c.save();
+    if(!native)for(const shot of this.pellets){
+      const p=project(shot.x,shot.y,shot.z);
+      const tail=project(shot.x-shot.vx*.012,shot.y-shot.vy*.012,shot.z-shot.vz*.012);
+      if(!p||!tail)continue;
+      c.strokeStyle='#edba7b';c.lineWidth=Math.max(2,3*p.k);c.beginPath();c.moveTo(tail.x,tail.y);c.lineTo(p.x,p.y);c.stroke();
+      c.fillStyle='#fff2c9';c.beginPath();c.arc(p.x,p.y,Math.max(1.7,2.4*p.k),0,Math.PI*2);c.fill();
+    }
+    const threat=SloSurvey.approachingDebris(ship,this.rocks);
+    if(threat){
+      const r=threat.rock,p=project(r.x,r.y,r.z),v=project(r.x+(r.vx-ship.vx)*.85,r.y+(r.vy-ship.vy)*.85,r.z-ship.vz*.85);
+      if(p){
+        const radius=Math.max(10,p.k*r.r*1.22);
+        c.strokeStyle='#ff9f77';c.lineWidth=2;
+        c.beginPath();c.arc(p.x,p.y,radius,-2.8,-.35);c.stroke();
+        if(overhead&&v){c.setLineDash([5,5]);c.beginPath();c.moveTo(p.x,p.y);c.lineTo(v.x,v.y);c.stroke();c.setLineDash([])}
+        if(!overhead){
+          c.fillStyle='#ffbe91';c.font='bold 12px sans-serif';c.textAlign='center';
+          c.fillText('접근 '+threat.seconds.toFixed(1)+'초',p.x,p.y-radius-6);
+        }
+      }
+    }
+    const mark=this.aimPoint||this.missile?.target;
+    if(mark){
+      const p=project(mark.x,mark.y,mark.z);
+      if(p){
+        const valid=DebrisField.canLaunchAt(ship,mark),armed=!!this.aimPoint;
+        const r=p.k*DebrisField.blastRadius;
+        const color=!armed?'#ffc782':valid?'#b2f6e8':'#ffa4a0';
+        let count=0;
+        if(armed&&valid)for(const rock of this.rocks){
+          if(!DebrisField.inBlast(rock,mark))continue;
+          count++;
+          const q=project(rock.x,rock.y,rock.z);if(!q)continue;
+          c.strokeStyle='#adf1e0';c.lineWidth=1.4;
+          for(let i=0;i<4;i++){
+            c.beginPath();c.arc(q.x,q.y,Math.max(4,q.k*rock.r+3),i*Math.PI/2+.14,i*Math.PI/2+.53);c.stroke();
+          }
+        }
+        c.fillStyle=armed?'#6adac812':'#f0a14e12';c.strokeStyle=color;c.lineWidth=1.6;
+        c.beginPath();c.arc(p.x,p.y,r,0,Math.PI*2);c.fill();c.setLineDash([8,5]);c.stroke();c.setLineDash([]);
+        c.beginPath();c.moveTo(p.x-8,p.y);c.lineTo(p.x+8,p.y);c.moveTo(p.x,p.y-8);c.lineTo(p.x,p.y+8);c.stroke();
+        c.fillStyle=color;c.font='bold 12px sans-serif';c.textAlign='center';
+        c.fillText(!armed?'지정 지점':valid?'파쇄 범위 · 파편 '+count+'개':'발사 범위 밖',p.x,p.y-r-6);
+      }
+    }
+    const m=this.missile;
+    if(m&&!native){
+      let prev=null;
+      for(const sample of m.trail){
+        const p=project(sample.x,sample.y,sample.z);
+        if(p&&prev&&m.age>=.2){
+          c.strokeStyle='#ffbb77';c.lineWidth=Math.max(2,3.6*p.k);c.beginPath();c.moveTo(prev.x,prev.y);c.lineTo(p.x,p.y);c.stroke();
+        }
+        prev=p;
+      }
+      const last=m.age<.2?{x:m.x-3*Math.cos(m.yaw),y:m.y-3*Math.sin(m.yaw),z:m.z-3*Math.sin(m.pitch)}:m.trail.at(-2);
+      const tip=project(m.x,m.y,m.z),back=last&&project(last.x,last.y,last.z);
+      if(tip){
+        c.save();c.translate(tip.x,tip.y);c.rotate(back?Math.atan2(tip.y-back.y,tip.x-back.x):m.yaw);
+        const k=Math.max(.52,Math.min(2,tip.k));c.scale(k,k);
+        if(m.age>=.2)Art.poly(c,[[-14,-4],[-30,0],[-14,4]],'#ffc091');
+        Art.poly(c,[[-15,-5],[-5,-3],[5,-3],[11,0],[5,3],[-5,3],[-15,5],[-12,0]],'#e4e3ee');
+        Art.poly(c,[[-4,-3],[2,-3],[2,3],[-4,3]],'#c9663a');c.restore();
+      }
+    }
+    if(this.shock){
+      const b=this.shock,p=project(b.x,b.y,b.z);
+      if(p){
+        const t=b.age/.62,radius=Math.max(3,p.k*(12+93*Math.sqrt(t)));
+        c.globalAlpha=1-t;c.globalCompositeOperation='lighter';
+        const glow=c.createRadialGradient(p.x,p.y,0,p.x,p.y,radius);
+        glow.addColorStop(0,'#ffe9ffbb');glow.addColorStop(.26,'#d08aff88');glow.addColorStop(1,'#835cff00');
+        c.fillStyle=glow;c.fillRect(p.x-radius,p.y-radius,radius*2,radius*2);
+        c.strokeStyle='#d7abff';c.lineWidth=1.5+3*(1-t);c.beginPath();c.arc(p.x,p.y,radius,0,Math.PI*2);c.stroke();
+      }
+    }
+    c.restore();
+  }
   draw(c,ship,t){
     for(const rock of this.rocks){
       if(Math.abs(rock.x-ship.x)>570||Math.abs(rock.y-ship.y)>370)continue;
       c.save();c.translate(rock.x,rock.y);c.rotate(rock.angle);
+      c.globalAlpha=Math.max(.40,1-Math.abs(rock.z-ship.z)/240);
       const r=rock.r*1.15;c.drawImage(Art.rockSprites[rock.texture],-r,-r,r*2,r*2);
       if(rock.flash>0){c.globalAlpha=rock.flash*4;c.globalCompositeOperation='lighter';c.drawImage(Art.rockSprites[rock.texture],-r,-r,r*2,r*2)}
       if(rock.hp<rock.maxHp){
@@ -173,19 +375,6 @@ class DebrisField {
       c.beginPath();c.moveTo(0,0);c.arc(0,0,p.r,p.start,p.start+Math.PI*2/3);c.closePath();c.clip();
       c.drawImage(Art.rockSprites[p.texture],-p.r,-p.r,2*p.r,2*p.r);c.restore();
     }
-    if(this.beam){
-      const b=this.beam,fade=b.life/.17;c.save();c.globalCompositeOperation='lighter';c.globalAlpha=fade;
-      const reach=48*Math.cos(ship.pitch),muzzleX=ship.x+Math.cos(ship.a)*reach,muzzleY=ship.y+Math.sin(ship.a)*reach;
-      c.beginPath();c.moveTo(muzzleX,muzzleY);c.lineTo(b.endX,b.endY);
-      for(const [width,color] of [[21,'#ff651524'],[10,'#ff872f99'],[4,'#fff6b6']]){
-        c.lineWidth=width*(.45+.55*fade);c.strokeStyle=color;c.stroke();
-      }
-      for(const [x,y,r] of [[muzzleX,muzzleY,13],[b.endX,b.endY,b.hit?32:4]]){
-        const glow=c.createRadialGradient(x,y,0,x,y,r);glow.addColorStop(0,'#ffffe9');glow.addColorStop(.22,'#ffd386');glow.addColorStop(1,'#ff722800');
-        c.fillStyle=glow;c.fillRect(x-r,y-r,r*2,r*2);
-      }
-      c.restore();
-    }
     for(const p of this.sparks){
       c.globalAlpha=Math.min(1,p.life*5);c.strokeStyle=p.color;c.lineWidth=2;
       c.beginPath();c.moveTo(p.x,p.y);c.lineTo(p.x-p.vx*.035,p.y-p.vy*.035);c.stroke();
@@ -195,5 +384,6 @@ class DebrisField {
       c.textAlign='center';c.fillText(this.pickupResource+' +'+this.pickupCount,ship.x,ship.y-40);
     }
     c.restore();
+    this.drawFlightCues(c,ship,(x,y)=>({x,y,k:1}),true);
   }
 }

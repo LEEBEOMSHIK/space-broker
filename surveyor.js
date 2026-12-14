@@ -1,8 +1,9 @@
 // Suit and hand tools share one articulated model in both surface cameras.
 const Surveyor=(()=>{
-  const tau=Math.PI*2, chalk=[201,194,171],shell=[149,150,133],seal=[48,53,52],
-    metal=[112,120,117],orange=[154,86,54], brass=[163,133,86],lit=[142,201,181],
-    fabric=8,alloy=9,leather=10,fold=[91,94,86],palm=[75,72,62];
+  const tau=Math.PI*2, chalk=[220,212,187],shell=[176,183,169],seal=[24,34,43],
+    metal=[107,128,137],orange=[220,84,38],brass=[215,152,78],lit=[112,233,232],
+    fabric=8,alloy=8.7,leather=8.8,fold=[58,71,78],palm=[43,49,53],
+    enamel=8.6,visor=8.9,midnight=[35,59,75],ice=[216,239,231],cyan=[37,149,165];
   const plus=(a,b)=>a.map((v,i)=>v+b[i]);
   const between=(a,b,t)=>a.map((v,i)=>v+(b[i]-v)*t);
   const cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
@@ -13,61 +14,517 @@ const Surveyor=(()=>{
   function loadCurve(t,release,finish){
     return ease(t/.29)-1.95*ease((t-release)/(finish-release))+.95*ease((t-.69)/.31);
   }
+  // Authored channels are normalised to a whole swing, including the return to guard.
+  // Each joint can lead or trail the contact without moving the damage window.
+  function motion(t,id){
+    const pulse=(a,b,c,d)=>ease((t-a)/(b-a))*(1-ease((t-c)/(d-c)));
+    const moon=id==='moon',slam=id==='gravity',coil=id==='coil';
+    if(slam){
+      const raise=pulse(0,.35,.39,.57),plant=pulse(.12,.38,.75,1);
+      const drop=pulse(.39,.585,.63,.94),sink=pulse(.46,.60,.68,.94);
+      const recoil=pulse(.57,.64,.65,.77);
+      return {hips:.4*raise-.43*drop,shoulders:.48*raise-.22*drop,drive:drop,plant,
+        shift:[-.062*raise+.148*drop,.04*raise-.048*drop,-.072+.047*raise-.156*sink+.024*recoil],
+        tilt:.13-.26*raise+.54*drop-.09*recoil,raise,slam};
+    }
+    const hips=moon?
+      .65*pulse(0,.115,.115,.30)-.89*pulse(.115,.345,.385,.61)+.65*pulse(.41,.685,.7,1):
+      pulse(0,.25,.25,.53)-.95*pulse(.28,.52,.63,.98);
+    const shoulders=moon?
+      .78*pulse(0,.152,.152,.365)-.96*pulse(.17,.39,.445,.69)+.72*pulse(.48,.72,.736,1):
+      pulse(0,.32,.32,.59)-.94*pulse(.345,.615,.675,1);
+    const drive=moon?pulse(.10,.309,.35,.535)+.83*pulse(.48,.666,.72,.965):
+      pulse(.282,.53,.635,.95);
+    const plant=moon?pulse(.035,.228,.73,.985):pulse(.09,.375,.685,.986);
+    const load=moon?.60:coil?1.1:1;
+    return {hips,shoulders,drive,plant,slam:false,raise:0,
+      shift:[-.083*load*hips+.077*drive,.082*hips,-.066-.047*load*hips*hips-.032*drive],
+      tilt:.125+.18*drive-.056*hips};
+  }
+  // Build the boot around a contact point on its sole, not the ankle.
+  // The trailing foot can roll and pivot while its toe stays put.
+  function footPose(g,pose,sign){
+    const lead=sign<0,{plant,raise}=pose.action;
+    const pace=Math.min(1,(g.speed||0)/4.8),stride=g.stride||0;
+    const liftPhase=Math.sin(Math.PI*plant),roll=pose.drive*(1-pace);
+    const distance={baton:.18,moon:.12,coil:.21,gravity:.20}[pose.variant]??.18;
+    const baseYaw=lead?-.11:.33;
+    const yaw=(1-pace)*baseYaw-(lead?0:.24*roll);
+    const pivot=lead?.06:.19;
+    const x=-.035-sign*.16*1.13+(lead?distance*plant+(pose.track?.travel||0):0)+pivot*Math.cos(baseYaw);
+    const y=sign*.23+pivot*Math.sin(baseYaw);
+    const p=g.gasBattle?.p,c=Math.cos(g.facing||0),s=Math.sin(g.facing||0);
+    const terrain=p&&typeof PlanetSurface!=='undefined'?PlanetSurface.height:null;
+    const ground=(u,v)=>terrain?terrain(p.x+u*c-v*s,p.y+u*s+v*c):0;
+    const level=ground(x,y)-ground(0,0);
+    const slope=Math.atan2(ground(x-.16*Math.cos(yaw),y-.16*Math.sin(yaw))-ground(x+.16*Math.cos(yaw),y+.16*Math.sin(yaw)),.32);
+    const lift=lead?.074*liftPhase:0;
+    const stepUp=lead&&pose.take ? .034*liftPhase*pose.take.fade : 0;
+    const pitch=(1-pace)*(slope+(lead?-.22*liftPhase*(2*plant-1):.37*roll+.044*raise));
+    const u=[Math.cos(yaw),Math.sin(yaw),0],v=[-u[1],u[0],0];
+    const forward=[u[0]*Math.cos(pitch),u[1]*Math.cos(pitch),-Math.sin(pitch)];
+    const normal=cross(forward,v);
+    const ankle=offset(offset([x,y,level+lift+stepUp],forward,-pivot),normal,.116);
+    const walk=[-.035+.26*sign*Math.sin(stride),sign*.157,.12+.13*Math.max(0,sign*Math.cos(stride))];
+    const heel=between(ankle,walk,pace);
+    pose.catchStep(sign,heel,[0,0,0]);
+    const point=([a,b,h])=>offset(offset(offset(heel,forward,a),v,b),normal,h);
+    return {heel,point,yaw,weight:Math.max(.12,1-7*Math.max(0,point([.07,0,-.116])[2]-level))};
+  }
+  function bootShadows(g,k){
+    const pose=bodyPose(g,k),p=g.gasBattle.p;
+    const a=k.fx?.yaw??g.facing,c=Math.cos(a),s=Math.sin(a);
+    return [-1,1].flatMap(sign=>{
+      const foot=footPose(g,pose,sign),[x,y]=foot.point([.08,0,-.116]);
+      return [p.x+x*c-y*s,p.y+x*s+y*c,a+foot.yaw,foot.weight];
+    });
+  }
+  // The suit has bulky shoulders and short arms. Retarget the captured
+  // spine and limb directions, leaving contact constraints to the rig below.
+  function capture(id,t){
+    const rows=typeof SloTakes!=='undefined'&&SloTakes[id];
+    if(!rows||t<=0||t>=1)return null;
+    const f=t*(rows.length-1),i=Math.floor(f),j=Math.min(i+1,rows.length-1);
+    const v=between(rows[i],rows[j],f-i).map(n=>n*.001);
+    const slam=id==='gravity',low=id==='coil',moon=id==='moon';
+    const fade=ease(t/(moon?.126:.226))*(1-ease((t-(moon?.785:.74))/(moon?.215:.26)));
+    const [pelvis,chest,bank,bend,gaze,x,y,z]=v;
+    const facing=moon?.31:low?.59:slam?.16:.075;
+    const turn=chest-facing;
+    return {fade,hip:(pelvis-facing)*(slam?.47:.64),chest:turn*(slam?.62:moon?.79:1.07),
+      bank:bank*.64,bend,gaze,root:[x,y,z],wrist:v.slice(8,11),
+      elbow:unit(v.slice(11,14)),off:unit(v.slice(14,17)),fore:unit(v.slice(17,20)),
+      knee:[v[20],v[21]]};
+  }
+  function fieldCarry(g,k){
+    const step=g.surfaceStep;
+    if(!step||k?.tool!==1||k.fx||g.first||g.gasBattle?.swarm)return 0;
+    return ease(step.gait)*(.32+.68*step.run);
+  }
   function bodyPose(g,k){
     const fx=k?.fx,baton=fx?.tool===0,rifle=k?.tool===1;
-    const t=baton?Math.max(0,1-fx.life/FieldKit.tools[0].interval):0;
-    const hips=loadCurve(t,.28,.54),shoulders=loadCurve(t,.37,.62);
-    const drive=ease((t-.29)/.28)*(1-ease((t-.69)/.31));
-    const age=fx?.tool===1?Math.max(0,.24-fx.life):0;
-    const impulse=fx?.enhanced?1.4:1;
-    const kick=rifle&&fx?.tool===1?impulse*ease(age/.042)*(1-ease((age-.042)/.195)):0;
-    const absorb=rifle&&fx?.tool===1?impulse*ease(age/.083)*(1-ease((age-.083)/.157)):0;
+    const t=baton?Math.max(0,1-fx.life/(fx.duration||FieldKit.tools[0].interval)):0;
+    const variant=baton&&fx.variant||k?.meleeId||(k?.coil?'coil':'baton');
+    const active=k?.tool===0&&!!(g.gasBattle?.swarm||k?.meleeId||baton&&fx.variant);
+    const action=active?motion(t,variant):null;
+    const previous=fx?.previous??g.gasBattle?.practice?.previous;
+    const track=action&&!previous&&typeof SloActions!=='undefined'?SloActions.sample(variant,t):null;
+    const take=action&&!fx?.classic?capture(variant,t):null;
+    const mix=(a,b,amount=1)=>a+(b-a)*take.fade*amount;
+    const hips=action?.hips??loadCurve(t,.28,.54),shoulders=action?.shoulders??loadCurve(t,.37,.62);
+    const drive=action?.drive??ease((t-.29)/.28)*(1-ease((t-.69)/.31));
+    const age=fx?.tool===1?Math.max(0,(fx.duration??.24)-fx.life):0;
+    const impulse=fx?.recoil??(fx?.enhanced?1.4:1);
+    const heavy=fx?.variant==='scatter';
+    const carriage=heavy?ease(age/.032)*(1-ease((age-.07)/.28)):0;
+    // The stock loads one shoulder before the rib cage yields. The support hand
+    // then takes the falling fore-end and lifts it back onto the sight line.
+    const compression=heavy?ease((age-.015)/.054)*(1-ease((age-.135)/.25)):0;
+    const foldArm=heavy?ease((age-.042)/.095)*(1-ease((age-.17)/.255)):0;
+    const sag=heavy?ease((age-.135)/.14)*(1-ease((age-.402)/.195)):0;
+    const lift=heavy?ease((age-.315)/.10)*(1-ease((age-.51)/.15)):0;
+    const kick=heavy?1.12*ease((age-.032)/.063)*(1-ease((age-.115)/.16)):rifle&&fx?.tool===1?impulse*ease(age/.042)*(1-ease((age-.042)/.195)):0;
+    const absorb=heavy?1.18*ease((age-.056)/.083)*(1-ease((age-.16)/.33)):rifle&&fx?.tool===1?impulse*ease(age/.083)*(1-ease((age-.083)/.157)):0;
     const brace=rifle?1:0,runTime=fx?.runTime??0;
     const load=fx?.vein?ease(runTime/.065)*ease(fx.life/.12):0;
     const hammer=load*(.34*Math.sin(runTime*77)+.19*Math.sin(runTime*43)+
       (fx?.broken?1.15*Math.sin(fx.vein.cut.age*38)*Math.exp(-fx.vein.cut.age*14):0));
-    const shift=[-.115*hips-.048*absorb+.105*load-.035*hammer,.155*hips+.029*absorb,-.10*Math.abs(hips)-.045*brace-.038*absorb-.105*load];
-    const hipYaw=.47*hips-.10*brace,torsoYaw=1.06*shoulders-.31*brace+.19*absorb;
+    const shift=action?.shift??[-.115*hips-(heavy?.016:.048)*absorb+.105*load-.035*hammer,.155*hips+.029*absorb,-.10*Math.abs(hips)-.045*brace-.038*absorb-.105*load];
+    const battle=g.gasBattle,impact=battle?.impact;
+    // Breathing and trailing motion use the simulation clock. Contact only
+    // interrupts the pose when the swing actually connected with something.
+    const clock=battle?.time||0,elapsed=clock-(fx?.touchTime??-1);
+    const settle=active?ease(elapsed/.038)*(1-ease((elapsed-.038)/.115))*(1-ease((t-.84)/.16)):0;
+    const rest=active?(1-ease(t/.18)+ease((t-.81)/.19))*(1-Math.min(1,(g.speed||0)/4.8)):0;
+    const breath=rest*Math.sin(clock*2.47),swayIdle=rest*Math.sin(clock*1.37);
+    const delay=.058*(track?1-ease((t-.88)/.12):1);
+    const lag=active?motion(Math.max(0,t-delay),variant):null;
+    let roll=active?.093*shoulders-.14*drive+.066*lag.drive+.018*swayIdle:0;
+    if(action){
+      const transfer=Math.sin(Math.PI*action.plant);
+      shift[0]+=.012*swayIdle-.023*transfer-.022*settle;
+      shift[1]+=.031*transfer+.016*swayIdle-.038*lag.drive;
+      shift[2]+=.007*breath-.029*transfer-.023*settle;
+    }
+    if(take){
+      const {root,fade}=take;
+      roll=mix(roll,take.bank,.76);
+      const travel=1-.68*Math.min(1,(g.speed||0)/4.8);
+      const sink=variant==='gravity'?.034*drive:variant==='coil'?.034:.021;
+      shift[0]+=travel*fade*(.055*drive+.52*root[0]-.04*action.raise);
+      shift[1]+=travel*fade*(.66*root[1]-.035*drive);
+      shift[2]+=fade*(.72*root[2]-sink+.045*action.raise);
+    }
+    if(track){
+      const scale=1-.7*Math.min(1,(g.speed||0)/4.8);
+      for(let i=0;i<3;i++)shift[i]+=scale*track.move[i];
+      roll+=track.bank;
+    }
+    const shouldered=!!(rifle&&battle?.swarm&&battle.mode==='combat');
+    const hipTurn=shouldered?(g.footYaw??g.facing)-g.facing:0;
+    const ageHit=impact?battle.time-impact.time:2;
+    const force=impact?.kind==='strike'?(impact.force??1):0;
+    const pulse=(start,peak,end)=>force*ease((ageHit-start)/(peak-start))*(1-ease((ageHit-peak)/(end-peak)));
+    // The chest takes the blow first. Weight settles on the catching leg later.
+    const recoil=pulse(0,.082,.32)-.27*pulse(.20,.36,.59);
+    const shock=pulse(.045,.21,.61),nod=pulse(.06,.15,.37);
+    const strain=(battle?.exposure||0)*(.64+.25*Math.sin((battle?.time||0)*7));
+    const facing=k?.fx?.yaw??g.facing??0;
+    const push=Math.cos(facing)*(impact?.dx||0)+Math.sin(facing)*(impact?.dy||0);
+    const sway=-Math.sin(facing)*(impact?.dx||0)+Math.cos(facing)*(impact?.dy||0);
+    const weight=.074*shock-.12*pulse(0,.065,.19);
+    shift[0]+=weight*push;shift[1]+=weight*sway;shift[2]-=.18*shock+.19*strain;
+    let hipYaw=take?mix(.29*hips+.055,take.hip,.79):action ? .29*hips+.055 : .47*hips-.10*brace+hipTurn;
+    let torsoYaw=take?mix(.65*shoulders+.09,take.chest,.82):action ? .65*shoulders+.09 : 1.06*shoulders+(shouldered?.52:rifle&&k.ranged==='scatter'?.38:-.31)*brace+(heavy?.055:.19)*absorb+.36*hipTurn;
+    if(track){hipYaw+=track.hip;torsoYaw+=track.turn}
+    const walk=g.locomotion||g.surfaceStep,carryWeight=fieldCarry(g,k);
+    if(walk){
+      const {wave,gait,run,sway,turn,brake}=walk;
+      hipYaw+=walk.hipYaw-.065*turn;
+      torsoYaw+=walk.chestYaw+.16*turn;
+      if(carryWeight){
+        hipYaw+=.10*carryWeight;
+        const twist=k.ranged==='scatter'?.20:.15;
+        torsoYaw+=carryWeight*(twist+.58*walk.chestYaw+.28*turn-torsoYaw);
+        shift[2]+=.037*carryWeight;
+      }
+      shift[0]+=.068*brake;
+      shift[1]+=sway;
+      shift[2]+=.032-.034*gait-.033*run*gait-.108*brake+.003*Math.sin((g.clock||0)*2.5);
+    }else if(g.fitting){
+      shift[2]+=.035-.046*g.gait;
+    }
     const contact=Math.min(1,(fx?.contactAge||0)/.20);
     const check=Math.sin(contact*Math.PI)*(1-contact)*(fx?.enhanced?1.35:1);
-    const lean=.19*drive+.105*brace-.29*absorb-.18*check+.28*load-.13*hammer;
+    const lean=action?action.tilt+(track?.tilt||0)+(take?take.fade*(.39*take.bend+.034*drive-.11*action.raise):0)+.47*strain+.11*shock-.072*settle-.022*breath:.19*drive+(shouldered?.24:.105)*brace-(heavy?.080:.29)*absorb-.18*check+.28*load-.13*hammer+.47*strain+.11*shock;
     function frame([x,y,z],a,b){
       const h=z-.94,forward=x*Math.cos(b)+h*Math.sin(b);
       return [shift[0]+forward*Math.cos(a)-y*Math.sin(a),shift[1]+forward*Math.sin(a)+y*Math.cos(a),
         .94+shift[2]+h*Math.cos(b)-x*Math.sin(b)];
     }
-    return {hip:p=>frame(p,hipYaw,0),upper:p=>frame(p,torsoYaw,lean),
-      hips,shoulders,drive,kick,absorb,t,brace,load,hammer};
+    const upper=p=>{
+      // Hinge the ribs at the waist. Keep the pelvis on its own rotation.
+      const h0=p[2]-.94;
+      const ribs=action?[p[0],p[1]*Math.cos(roll)-h0*Math.sin(roll),
+        .94+h0*Math.cos(roll)+p[1]*Math.sin(roll)+.006*breath]:p;
+      const v=frame(ribs,torsoYaw+.22*sway*recoil,lean+(walk?.lean||0)-.115*carryWeight);
+      if(walk){
+        v[1]+=(p[2]-.94)*(.215*walk.turn-.31*walk.sway-walk.chestRoll+(walk.sideLean||0));
+        v[2]+=p[1]*walk.chestRoll;
+      }
+      if(!recoil)return v;
+      // Rotate around the waist in the incoming direction, independent of stance yaw.
+      const along=(v[0]-shift[0])*push+(v[1]-shift[1])*sway,h=v[2]-.94-shift[2];
+      const angle=.43*recoil,delta=along*(Math.cos(angle)-1)+h*Math.sin(angle);
+      v[0]+=delta*push;v[1]+=delta*sway;v[2]+=h*(Math.cos(angle)-1)-along*Math.sin(angle);
+      return v;
+    };
+    const head=p=>{
+      if(action){
+        const neck=upper([.015,0,1.54]),yaw=.064*shoulders-.095*(shoulders-lag.shoulders)+.12*(g.lookLead||0)+.029*swayIdle;
+        const pitch=.083+(track?.look||0)+(take?.fade||0)*.30*(take?.gaze||0)+.13*lag.drive-.075*action.raise+.23*nod+.048*settle-.012*breath;
+        const h=p[2]-1.54,x=(p[0]-.015)*Math.cos(pitch)+h*Math.sin(pitch);
+        return [neck[0]+x*Math.cos(yaw)-p[1]*Math.sin(yaw),neck[1]+x*Math.sin(yaw)+p[1]*Math.cos(yaw),
+          neck[2]+h*Math.cos(pitch)-(p[0]-.015)*Math.sin(pitch)];
+      }
+      if(walk){
+        const neck=upper([.015,0,1.54]);
+        const a=.26*walk.turn+.027*walk.wave,pitch=.23*walk.lean+.5*walk.headPitch,h=p[2]-1.54;
+        const x=(p[0]-.015)*Math.cos(pitch)+h*Math.sin(pitch);
+        return [neck[0]+x*Math.cos(a)-p[1]*Math.sin(a),neck[1]+x*Math.sin(a)+p[1]*Math.cos(a),
+          neck[2]+h*Math.cos(pitch)-(p[0]-.015)*Math.sin(pitch)];
+      }
+      if(!shouldered)return upper(p);
+      const neck=upper([.015,0,1.55]),a=(g.lookLead||0)+.18*nod*sway;
+      const tilt=.24*nod,x=p[0]-.015,h=p[2]-1.55,dx=x*Math.cos(tilt)+h*Math.sin(tilt);
+      return [neck[0]+.083+dx*Math.cos(a)-p[1]*Math.sin(a),neck[1]+.076+dx*Math.sin(a)+p[1]*Math.cos(a),neck[2]+h*Math.cos(tilt)-x*Math.sin(tilt)-.036];
+    };
+    function socket(point,sign){
+      const pos=upper(point);
+      if(action){
+        const reach=sign>0?drive:-.54*lag.drive+.36*shoulders;
+        pos[0]+=.057*reach-.028*settle;
+        pos[2]+=.046*action.raise+.019*reach+.007*breath-.014*settle;
+      }
+      if(shouldered){pos[2]+=(sign===1?.074:.036);pos[0]+=sign<0?.085:.042}
+      if(k?.ranged==='scatter'&&rifle){
+        if(sign===1){pos[0]-=.090*compression;pos[2]-=.024*foldArm}
+        else{pos[0]+=.11-.025*foldArm;pos[1]+=.075}
+      }
+      return pos;
+    }
+    function catchStep(sign,heel,knee){
+      if(!force||ageHit>=.61)return;
+      const lead=sign===impact.foot;
+      const progress=ease((ageHit-(lead?.022:.188))/(lead?.19:.22));
+      const lift=Math.sin(Math.PI*progress)*force;
+      const lag=Math.min(lead?.25:.37,impact.travel||0)*(1-progress);
+      const reach=lead?.15*force*progress*(1-ease((ageHit-.31)/.30)):0;
+      const stride=reach-lag;
+      heel[0]+=stride*push;heel[1]+=stride*sway;heel[2]+=.145*lift;
+      knee[0]+=.5*stride*push+.086*lift;knee[1]+=.5*stride*sway;knee[2]+=.09*lift;
+    }
+    return {action,variant,take,track,previous,lag,breath,swayIdle,settle,shouldered,hipTurn,head,shock,strain,catchStep,hip:p=>frame(walk?[p[0],p[1],p[2]+p[1]*walk.hipRoll]:p,hipYaw,0),upper,socket,compression,foldArm,sag,lift,
+      hips,shoulders,drive,kick,absorb,carriage,t,brace,load,hammer};
   }
   // Carry the entire hand from the forearm. The shaft passes across the curled
   // fingers; its sweep comes from the upper arm and forearm turning together.
+  // Grip centres in suit space. Monotone cubic tangents keep a pass moving through
+  // the strike while allowing each component to turn at a different instant.
+  const guard=[.395,.335,1.125,.09,.78];
+  const swings={
+    baton:[[0,...guard],[.19,.205,.54,1.34,.9,1.07],[.32,.06,.66,1.465,1.88,.93],
+      [.405,.382,.67,1.38,1.53,.44],[.515,.75,.095,1.13,.12,-.12],
+      [.635,.534,-.284,1.005,-1.19,-.2],[.705,.452,-.266,1.01,-1.39,-.28],
+      [.846,.465,.057,1.108,-.52,.12],[1,...guard]],
+    moon:[[0,...guard],[.15,.24,.609,1.396,1.39,.71],[.285,.73,.117,1.17,.08,-.055],
+      [.414,.496,-.291,.997,-1.33,-.28],[.473,.468,-.255,.999,-1.43,-.17],
+      [.625,.759,.083,1.165,-.12,.08],[.755,.32,.615,1.321,1.27,.44],
+      [.825,.27,.577,1.294,1.34,.63],[1,...guard]],
+    coil:[[0,...guard],[.13,.36,.445,1.026,.54,.56],[.295,.059,.637,1.325,1.84,.71],
+      [.382,.203,.718,1.35,1.68,.48],[.523,.773,.086,1.068,.07,-.11],
+      [.643,.543,-.315,.918,-1.25,-.24],[.723,.452,-.237,.961,-1.33,-.28],
+      [.865,.445,.035,1.043,-.43,.015],[1,...guard]],
+    gravity:[[0,.422,.055,1.145,-.34,.72],[.115,.382,.101,1.074,-.35,.59],
+      [.30,.38,.116,1.55,-.32,1.39],[.387,.302,.066,1.746,-.23,1.86],
+      [.448,.493,.025,1.648,-.11,1.61],[.515,.717,0,1.078,-.052,.45],
+      [.565,.735,0,.813,-.035,-.405],[.613,.701,0,.836,-.035,-.347],
+      [.67,.663,0,.816,-.036,-.401],[.77,.582,.036,.856,-.15,-.24],
+      [.91,.421,.086,1.036,-.32,.29],[1,.422,.055,1.145,-.34,.72]]
+  };
+  function gripCurve(id,t){
+    const path=swings[id]||swings.baton;
+    const i=path.findIndex(row=>row[0]>t);
+    if(i<=0)return path.at(-1).slice(1);
+    const left=path[i-1],right=path[i],dt=right[0]-left[0],u=(t-left[0])/dt;
+    function slope(j,c){
+      const a=path[j-1],b=path[j],d=path[j+1];
+      if(!a||!d)return 0;
+      const p=(b[c]-a[c])/(b[0]-a[0]),q=(d[c]-b[c])/(d[0]-b[0]);
+      return p*q<=0?0:2*p*q/(p+q);
+    }
+    return left.slice(1).map((v,j)=>v+(right[j+1]-v)*ease(u)+
+      dt*u*(1-u)*((1-u)*slope(i-1,j+1)-u*slope(i,j+1)));
+  }
+  function swingMount(g,pose){
+    const {variant:id,t,action}=pose,slam=action.slam;
+    const pace=Math.min(1,(g.speed||0)/4.8),step=Math.sin(g.stride||0)*pace;
+    const [x,y,z,turn,angle]=gripCurve(id,t);
+    const {lag,settle,breath,swayIdle,take}=pose;
+    // Lift the return arc before the two axes can become collinear.
+    const returnLift=id==='moon'?.49*ease((t-.30)/.13)*(1-ease((t-.61)/.125)):0;
+    const arc=!pose.track?0:id==='moon'?.34*ease((t-.30)/.11)*(1-ease((t-.54)/.14)):
+      id==='coil'?-.19*ease((t-.32)/.09)*(1-ease((t-.47)/.10)):0;
+    const yaw=turn+.045*swayIdle,pitch=angle+arc+returnLift+.034*breath+(slam?0:.081*settle);
+    const axis=[Math.cos(pitch)*Math.cos(yaw),Math.cos(pitch)*Math.sin(yaw),Math.sin(pitch)];
+    const center=[x-.046*step,y+.037*step,z+.038*pace*Math.cos(2*(g.stride||0))];
+    // The grip follows a stagger or a crouch without applying the torso yaw twice.
+    center[0]+=.014*swayIdle-.045*settle;
+    center[1]+=.009*breath;
+    center[2]+=.022*breath-.15*pose.shock-.24*pose.strain-(slam?0:.027*settle);
+    // Keep the trailing forearm outside the curved chest plate on the return.
+    const across=slam?0:id==='moon'?ease((t-.216)/.185)*(1-ease((t-.48)/.182)):
+      ease((t-.422)/.186)*(1-ease((t-.724)/.187));
+    center[0]+=.154*across;
+    center[1]+=.052*across;
+    if(take){
+      const [f,r,h]=take.wrist;
+      // The captured hand path contributes height and lateral travel.
+      // Keep the virtual grip on its designed arc for the contact frame.
+      const free=take.fade*(1-.8*pose.drive);
+      center[0]+=free*(.20*(f-.24)-.046*action.raise);
+      center[1]+=free*(slam?.11:.28)*r;
+      center[2]+=free*(slam?.16*(h-.26):.43*(h-.18))+.54*take.fade*take.root[2];
+    }
+    if(pose.track)for(let i=0;i<3;i++)center[i]+=pose.track.grip[i];
+    const shoulder=sign=>pose.socket([.035+.052*pace,sign*.26+.037*step,
+      1.395+.038*pace*Math.cos(2*(g.stride||0))],sign);
+    const handOffset=slam?.103:0;
+    const sub=(a,b)=>a.map((v,i)=>v-b[i]);
+    const dot=(a,b)=>a.reduce((n,v,i)=>n+v*b[i],0);
+    // Both glove anchors belong to the same rigid handle. Project the handle
+    // into reach first, so neither arm stretches at the top of the lift.
+    const hands=slam?[1,-1]:[1];
+    const upper=.295,lower=.255+.091;
+    for(let j=0;j<4;j++)for(const sign of hands){
+      const reach=sub(offset(center,axis,-sign*handOffset),shoulder(sign));
+      const excess=Math.hypot(...reach)-(upper+lower-.037);
+      if(excess>0){
+        const dir=unit(reach);
+        for(let i=0;i<3;i++)center[i]-=excess*dir[i];
+      }
+    }
+    function elbowFor(socket,target,sign){
+      const v=sub(target,socket),dir=unit(v),dist=Math.max(.001,Math.hypot(...v));
+      const along=(upper**2-lower**2+dist**2)/(2*dist);
+      const bend=Math.sqrt(Math.max(0,upper**2-along**2));
+      const pole=slam?[-.54,sign*(.94+.26*lag.raise),-.88]:[-.59-.25*lag.drive+1.42*across,.91+.23*lag.shoulders,-.83+.25*lag.drive];
+      const guide=take?between(pole,sign>0?take.elbow:take.off,.18*take.fade):pole;
+      const normal=unit(offset(guide,dir,-dot(dir,guide)));
+      return offset(offset(socket,dir,along),normal,bend);
+    }
+    function solve(sign){
+      const socket=shoulder(sign),grip=offset(center,axis,-sign*handOffset);
+      // First find which side of the handle the glove lies on. Solve again
+      // to the palm centre so the cuff, wrist and knuckles stay collinear.
+      const guide=elbowFor(socket,grip,sign);
+      const side=unit(cross(axis,sub(grip,guide))).map(n=>n*sign);
+      const palm=offset(grip,side,.036);
+      const elbow=elbowFor(socket,palm,sign);
+      const forward=unit(sub(palm,elbow));
+      const wrist=offset(elbow,forward,.255);
+      const alongGrip=dot(axis,forward);
+      const knuckles=unit(offset(axis,forward,-.82*alongGrip));
+      const frame=(u,v,w)=>offset(offset(offset(palm,knuckles,u),side,v),forward,w);
+      return {shoulder:socket,elbow,wrist,palmHeel:frame(0,0,-.052),frame,side};
+    }
+    // Anchor the head and blade to the authored swing plane, even at the pole
+    // where the forearm momentarily lines up with the grip.
+    const arm=solve(1),side=[-Math.sin(yaw),Math.cos(yaw),0];
+    const up=cross(axis,side);
+    const at=(f,s=0,h=0)=>offset(offset(offset(center,axis,f),side,s),up,h);
+    // Counterbalance with the off arm. The elbow trails the chest, while
+    // the palm keeps moving briefly as the torso returns to neutral.
+    function freeArm(){
+      const root=shoulder(-1),wind=lag.shoulders,open=lag.drive;
+      const upperDir=unit([.12+.46*wind-.42*open-.26*step,-.34-.53*open,-.96+.21*open]);
+      const openAngle=pose.track?.open||0;
+      const armDir=take?unit(between(upperDir,take.off,.38*take.fade)):upperDir;
+      const rotate=([x,y,z],a)=>[x*Math.cos(a)-z*Math.sin(a),y,z*Math.cos(a)+x*Math.sin(a)];
+      const elbow=offset(root,rotate(armDir,openAngle),upper);
+      let fore=unit([.92-.29*open,.24+.16*wind-.31*open,.15+.37*wind+.21*open+.13*breath-.21*settle]);
+      if(take)fore=unit(between(fore,take.fore,.39*take.fade));
+      fore=rotate(fore,openAngle*.59);
+      const wrist=offset(elbow,fore,.255),palm=offset(wrist,fore,.091);
+      const outside=unit(cross(fore,[0,.14+.22*wind,1])),thumb=cross(outside,fore);
+      const frame=(u,v,w)=>offset(offset(offset(palm,thumb,u),outside,v),fore,w);
+      return {shoulder:root,elbow,wrist,palmHeel:frame(0,0,-.052),frame};
+    }
+    return {at,grip:center,progress:t,kick:0,arm,support:slam?solve(-1):null,free:slam?null:freeArm()};
+  }
   function batonMount(g,pose){
-    const progress=pose.t,[yaw,lift]=FieldKit.batonPose(progress);
-    const stride=g.stride||0,pace=Math.min(1,(g.speed||0)/4.8),step=Math.sin(stride)*pace;
+    if(pose.action)return swingMount(g,pose);
+    const progress=pose.t,[restYaw,lift]=FieldKit.batonPose(progress,pose.variant);
+    const walk=g.surfaceStep;
+    const stride=g.stride||0,pace=Math.min(1,(g.speed||0)/4.8);
+    const step=walk?walk.wave:Math.sin(stride)*pace;
+    // Keep the loaded elbow bent. The free arm swings through the full
+    // stride while this forearm absorbs the shoulder's vertical travel.
+    const weight=walk?.gait||0;
+    const drive=weight*(.32+.68*(walk?.run||0));
+    const yaw=restYaw+drive*(.105-.12*(walk?.turn||0));
     const wind=ease(progress/.30)*(1-ease((progress-.38)/.23));
     const carry=1-ease(progress/.28)*(1-ease((progress-.69)/.31));
-    const pitch=lift+.13*step*carry;
+    const ready=g.first?carry:0;
+    const pitch=walk?lift+drive*(.425-.48*walk.bob-.028*step):lift+.13*step*carry+.32*ready;
     const shaft=[Math.cos(yaw)*Math.cos(pitch),Math.sin(yaw)*Math.cos(pitch),Math.sin(pitch)];
     const side=[-Math.sin(yaw),Math.cos(yaw),0],vertical=cross(shaft,side);
-    const roll=-.15*wind-.90*pose.drive;
+    const roll=-.15*wind-.90*pose.drive-.18*drive;
     const forearm=vertical.map((v,i)=>-v*Math.cos(roll)+side[i]*Math.sin(roll));
     const back=cross(shaft,forearm);
-    const socket=[.035+.052*pace,.26+.037*step,1.395+.038*pace*Math.cos(2*stride)];
-    const upperArm=unit([-.12-.34*wind+1.17*pose.drive-.42*step*carry,
+    const socket=walk?[.035,.26,1.395+walk.bob]:
+      [.035+.052*pace,.26+.037*step,1.395+.038*pace*Math.cos(2*stride)];
+    const upperArm=unit([-.12-.34*wind+1.17*pose.drive-.42*step*carry+.55*ready,
       .26+.86*wind+.32*pose.drive,-1+.99*wind+.68*pose.drive]);
-    const shoulder=pose.upper(socket),elbow=pose.upper(offset(socket,upperArm,.295));
+    const shoulder=pose.upper(socket);
+    const loaded=walk?unit([-.12-.33*drive-.18*step+.58*walk.chestYaw,
+      .26+.15*drive-.19*walk.turn,-1]):upperArm;
+    const elbow=walk?offset(shoulder,loaded,.295):pose.upper(offset(socket,upperArm,.295));
     const wrist=offset(elbow,forearm,.255),palm=offset(wrist,forearm,.091);
     const frame=(u,v,w)=>offset(offset(offset(palm,shaft,u),back,v),forearm,w);
     const grip=frame(0,-.036,0);
     const at=(f,s=0,z=0)=>offset(offset(offset(grip,shaft,f),back,s),forearm,-z);
     return {at,grip,progress,kick:0,arm:{shoulder,elbow,wrist,palmHeel:frame(0,0,-.052),frame}};
   }
+  // The front hand carries the fore-end. First solve its height from the elbow
+  // and forearm, then pivot the rigid gun about the stock to meet that hand.
+  function supportLoad(pose,shoulder,stock,forward,lateral,vertical,aim){
+    const upper=.365,lower=.397;
+    const flat=forward*Math.cos(aim)-vertical*Math.sin(aim);
+    const rise=forward*Math.sin(aim)+vertical*Math.cos(aim);
+    const rest=[stock[0]+flat,stock[1]+lateral,stock[2]+rise];
+    const d=rest.map((v,i)=>v-shoulder[i]),dist=Math.hypot(...d),axis=unit(d);
+    // Lowest comfortable elbow on the two-link reach circle.
+    const along=(upper*upper-lower*lower+dist*dist)/(2*dist);
+    const bend=Math.sqrt(Math.max(0,upper*upper-along*along));
+    const restZ=shoulder[2]+along*axis[2]-bend*Math.hypot(axis[0],axis[1]);
+    const elbowZ=restZ-.058*pose.sag+.088*pose.lift;
+    // During the catch the elbow starts driving up while the forearm yields.
+    // Hand height holds briefly; extension of the forearm then lifts the load.
+    const armRise=rest[2]-restZ-.139*pose.sag-.079*pose.lift;
+    const handZ=elbowZ+armRise;
+    const radius=Math.hypot(forward,vertical);
+    const pitch=Math.asin(Math.max(-.999,Math.min(.999,(handZ-stock[2])/radius)))-Math.atan2(vertical,forward);
+    const palm=[stock[0]+forward*Math.cos(pitch)-vertical*Math.sin(pitch),stock[1]+lateral,handZ];
+    // The elbow lies on the intersection of the upper and lower arm spheres.
+    const reach=palm.map((v,i)=>v-shoulder[i]),length=Math.hypot(...reach),dir=unit(reach);
+    const center=(upper*upper-lower*lower+length*length)/(2*length);
+    const r=Math.sqrt(Math.max(0,upper*upper-center*center));
+    const horizontal=Math.hypot(dir[0],dir[1])||1;
+    const down=[dir[0]*dir[2]/horizontal,dir[1]*dir[2]/horizontal,-horizontal];
+    const drop=Math.max(-r,Math.min(r,(shoulder[2]+center*dir[2]-elbowZ)/horizontal));
+    const outward=Math.sqrt(Math.max(0,r*r-drop*drop)),side=[dir[1]/horizontal,-dir[0]/horizontal,0];
+    const elbow=shoulder.map((v,i)=>v+center*dir[i]+drop*down[i]+outward*side[i]);
+    return {pitch,shoulder,elbow,palmHeel:palm,wrist:offset(palm,unit(elbow.map((v,i)=>v-palm[i])),.080)};
+  }
+  // Both the fitted gloves and the skeleton use the prop's local frame.
+  function gripFrame(at,tool,sign,k,pose){
+    if(sign===1)return (u,v,w)=>at(-.015+.25*u+w,.034+v,-.104+u);
+    if(tool===1&&k.ranged==='scatter')return (u,v,w)=>at(.310+u,-.018-w,-.170-.033-v);
+    return (u,v,w)=>at((pose.shouldered?.285:.235)+u,-w,-.080-.033-v);
+  }
+  // Only the field locomotion renderer uses this pose. Both gloves follow
+  // the same rigid prop, while the elbows can move independently of it.
+  function carryMount(g,k,pose,weight,aim){
+    const walk=g.surfaceStep,heavy=k.ranged==='scatter';
+    const shoulder=sign=>pose.socket([.035,.26*sign,1.395+walk.bob],sign);
+    const rear=shoulder(1),front=shoulder(-1);
+    const follow=heavy?(walk.carryTurn??walk.turn):walk.turn;
+    const lag=walk.turn-follow;
+    const step=walk.wave;
+    const yaw=weight*((heavy?-.76:-.60)+step*(heavy?.023:.041)-.27*lag+.058*follow);
+    const pitch=aim*(1-weight)+weight*((heavy?-.33:-.44)-.48*walk.bob+
+      (heavy?.012:.022)*step-.085*Math.abs(follow));
+    const roll=(heavy?-.12:0)-weight*(.17+.085*follow);
+    const dir=[Math.cos(pitch)*Math.cos(yaw),Math.cos(pitch)*Math.sin(yaw),Math.sin(pitch)];
+    const flat=[-Math.sin(yaw),Math.cos(yaw),0],vertical=cross(dir,flat);
+    const right=flat.map((v,i)=>v*Math.cos(roll)+vertical[i]*Math.sin(roll));
+    const up=cross(dir,right);
+    const grip=offset(offset(rear,dir,heavy?.45-.045*weight:.38),up,-.04);
+    grip[0]+=weight*(.075-.045*step);
+    grip[1]+=.042*weight;
+    grip[2]-=weight*((heavy?.123:.085)+.38*walk.bob+.044*Math.abs(follow));
+    const at=(f,s=0,z=0)=>grip.map((v,i)=>v+dir[i]*f+right[i]*s+up[i]*z);
+    // During the first step the shoulders are still turning. Bring the
+    // entire prop inward before either elbow reaches full extension.
+    const frames=[-1,1].map(sign=>gripFrame(at,1,sign,k,pose));
+    for(const [i,socket] of [front,rear].entries()){
+      const delta=frames[i](-.045,.012,-.022).map((v,j)=>v-socket[j]);
+      const span=Math.hypot(...delta);
+      if(span>.736)for(let j=0;j<3;j++)grip[j]-=delta[j]*(1-.736/span);
+    }
+    function solve(sign){
+      const socket=sign>0?rear:front;
+      const frame=frames[sign>0?1:0];
+      const palmHeel=frame(-.045,.012,-.022);
+      const d=palmHeel.map((v,i)=>v-socket[i]),span=Math.hypot(...d),axis=unit(d);
+      const upper=.365,lower=.397;
+      const along=(span*span+upper*upper-lower*lower)/(2*span);
+      const radius=Math.sqrt(Math.max(0,upper*upper-along*along));
+      const pole=[sign>0?-.64:-.25,sign*(.42+.12*weight),-1];
+      const bend=unit(offset(pole,axis,-pole.reduce((n,v,i)=>n+v*axis[i],0)));
+      const elbow=offset(offset(socket,axis,along),bend,radius);
+      const wrist=offset(palmHeel,unit(elbow.map((v,i)=>v-palmHeel[i])),.08);
+      return {shoulder:socket,elbow,wrist,palmHeel,frame};
+    }
+    return {at,grip,arm:solve(1),support:solve(-1),kick:0,progress:0};
+  }
   // Local tool coordinates: the grip is the origin and the barrel points forward.
   function mount(g,kit,pose=bodyPose(g,kit)){
     const fx=kit?.fx,tool=kit?.tool??-1,live=fx?.tool===tool;
     if(tool===0)return batonMount(g,pose);
     const kick=pose.kick;
-    const walking=Math.sin(g.stride||0)*Math.min(1,(g.speed||0)/4);
+    const walking=g.surfaceStep?.wave??(Math.sin(g.stride||0)*Math.min(1,(g.speed||0)/4));
     if(tool===2&&fx?.socketTarget){
       const grip=pose.upper([.33-.085*pose.hammer,.19,1.22+.015*walking]);
       const delta=fx.socketTarget.map((v,i)=>v-grip[i]),dir=unit(delta);
@@ -76,19 +533,120 @@ const Surveyor=(()=>{
       const length=.76+(Math.hypot(...delta)-.76)*pose.load;
       return {at,grip,kick:0,drillLength:Math.max(.58,length)};
     }
-    const pitch=((live?fx.pitch:-g.tilt)||0)+kick*.23;
-    const dir=[Math.cos(pitch),0,Math.sin(pitch)],right=[0,1,0],up=cross(dir,right);
-    const shoulder=pose.upper([.035,.26,1.395+.015*walking]);
-    const grip=tool===1?shoulder.map((n,i)=>n+(.38-.055*kick)*dir[i]-.04*up[i]):
+    const scatter=tool===1&&kit.ranged==='scatter';
+    const aim=((live?fx.pitch:(kit?.aimPitch??-g.tilt))||0)+(scatter?.155*kick:kick*.23);
+    const carry=fieldCarry(g,kit);
+    if(carry)return carryMount(g,kit,pose,carry,aim);
+    const cant=scatter?-.12-.045*kick:0;
+    const shoulder=pose.socket([.035,.26,1.395+(g.surfaceStep?.bob??(.015*walking))],1);
+    const forward=scatter?.45-.071*pose.carriage-.041*pose.foldArm:.38-.055*kick;
+    let support=null;
+    if(scatter){
+      const pace=Math.min(1,(g.speed||0)/4.8);
+      const offShoulder=pose.socket(g.surfaceStep?[.035,-.26,1.395+g.surfaceStep.bob]:
+        [.035+.052*pace,-.26,1.395+.038*pace*Math.cos(2*(g.stride||0))],-1);
+      // Palm heel is offset behind the fingers around the underside of the grip.
+      const y=.004,z=-.255;
+      support=supportLoad(pose,offShoulder,shoulder,forward+.265,y*Math.cos(cant)-z*Math.sin(cant),y*Math.sin(cant)+z*Math.cos(cant),aim);
+    }
+    const pitch=support?.pitch??aim;
+    const dir=[Math.cos(pitch),0,Math.sin(pitch)];
+    const right=[-dir[2]*Math.sin(cant),Math.cos(cant),dir[0]*Math.sin(cant)],up=cross(dir,right);
+    const grip=tool===1?shoulder.map((n,i)=>n+forward*dir[i]-.04*up[i]):
       [.36,.245,1.32+.015*walking];
     const at=(f,s=0,z=0)=>grip.map((n,i)=>n+f*dir[i]+s*right[i]+z*up[i]);
-    return {at,grip,kick,progress:0};
+    return {at,grip,kick,support,progress:0};
   }
-  function model(list,base,g,k,armsOnly=false,yaw=k?.fx?.yaw??(g.first?g.yaw:g.facing)){
+  // Optional render assets. Decode files once, then publish the complete pack atomically.
+  const limbBones=['thigh','shin','foot','upperArm','forearm','hand'];
+  const characterBones=new Set(['pelvis','chest','head',...['Left','Right'].flatMap(side=>limbBones.map(bone=>bone+side))]);
+  let assets={},assetRevision=0;
+  function registerAssets(pack={}){
+    const vector=v=>Array.isArray(v)&&v.length===3&&v.every(Number.isFinite);
+    const checkMesh=WorldAssets.validateMesh;
+    if(pack.character){
+      const parts=Object.entries(pack.character);
+      if(!parts.length)throw new TypeError('Empty character asset');
+      for(const [bone,faces] of parts){
+        if(!characterBones.has(bone))throw new TypeError('Unknown character bone: '+bone);
+        checkMesh(faces);
+      }
+    }
+    const equipment=new Map();
+    function addItem(id,item){
+      checkMesh(item.faces);
+      for(const part of ['carriage','pad','bit'])if(item[part]!==undefined)checkMesh(item[part]);
+      for(const socket of ['muzzle','tip','nozzle']){
+        if(item[socket]!==undefined&&!vector(item[socket]))throw new TypeError('Invalid '+id+' '+socket+' socket');
+      }
+      equipment.set(id,item);
+    }
+    if(pack.scatter)addItem('scatter',pack.scatter);
+    if(pack.equipment!==undefined){
+      if(!pack.equipment||typeof pack.equipment!=='object'||Array.isArray(pack.equipment))
+        throw new TypeError('Expected equipment keyed by asset ID');
+      for(const [id,item] of Object.entries(pack.equipment))addItem(id,item);
+    }
+    assets={character:pack.character,equipment};assetRevision++;
+  }
+  function equipmentAsset(k){
+    const items=assets.equipment;
+    if(!items?.size)return;
+    const id=FieldKit.equipped(k)?.assetId;
+    if(id==='collector')return items.get(k.module==='water'?'collectorWater':'collectorGas')??items.get(id);
+    return items.get(id);
+  }
+  function muzzle(g,k){
+    const local=equipmentAsset(k)?.muzzle??[k.ranged==='lance'?.96:.72,0,0];
+    return mount(g,k).at(...local);
+  }
+  function batonTip(g,k){
+    return mount(g,k).at(...(equipmentAsset(k)?.tip??(k.fx?.variant==='moon'?[1.38,.21,0]:k.fx?.variant==='gravity'?[.97,0,0]:[.85,0,0])));
+  }
+  function collectorNozzle(g,k){
+    return mount(g,k).at(...(equipmentAsset(k)?.nozzle??[.52,0,0]));
+  }
+  const bars=(v,count)=>Math.max(0,Math.min(count,Math.ceil(v*count)));
+  const airBars=k=>bars((k?.air??FieldKit.airCapacity)/FieldKit.airCapacity,6);
+  const sampleBars=k=>bars(k.module==='water'?(k.liquidLitres||0)/4:(k.gasFill||0),8);
+  function instrumentState(k){
+    return [airBars(k),k?.mods?.cryo,k?.tool===3&&sampleBars(k),k?.tool===3&&k.signatureReader,
+      k?.tool===1&&Math.min(5,FieldKit.availableShots(k))].join('/');
+  }
+  function boneFrame(origin,end){
+    const z=unit(end.map((v,i)=>v-origin[i]));
+    const x=unit(cross(Math.abs(z[1])<.98?[0,1,0]:[1,0,0],z)),y=cross(z,x);
+    return ([a,b,c])=>origin.map((v,i)=>v+x[i]*a+y[i]*b+z[i]*c);
+  }
+  function model(list,base,g,k,armsOnly=false,yaw=k?.fx?.yaw??(g.first?g.yaw:g.facing),player=true){
     const c=Math.cos(yaw),s=Math.sin(yaw);
     const pose=bodyPose(g,k);
     let joint=null;
     const world=p=>{const [f,r,z]=joint?joint(p):p;return [base[0]+c*f-s*r,base[1]+s*f+c*r,base[2]+z]};
+    const character=player&&assets.character;
+    const skinned=player&&!character&&!armsOnly&&typeof SloSuit!=='undefined'&&
+      !pose.previous;
+    const stage=skinned&&typeof SuitLayers!=='undefined'?(g.suitStage||SuitLayers.stage):0;
+    const tailored=stage&&typeof SloEVA!=='undefined'&&SloEVA.ready;
+    const rig=[],fused=s=>stage===5||stage===4&&s<0;
+    const tint=(start,marine,vest=false)=>{
+      if(!marine&&!vest)return;
+      for(let j=start;j<list.length;j++){
+        const face=list[j];
+        if(face.mat===fabric||face.mat===enamel||face.mat===alloy)
+          face.color=marine?[29,41,46]:[50,63,72];
+      }
+    };
+    function mesh(faces,place){
+      if(!faces)return;
+      const transform=v=>world(place(v)),origin=transform([0,0,0]);
+      const axes=[[1,0,0],[0,1,0],[0,0,1]].map(v=>transform(v).map((n,i)=>n-origin[i]));
+      for(const f of faces){
+        const result={...f,p:f.p.map(transform)};
+        if(f.normals)result.normals=f.normals.map(n=>unit(origin.map((_,i)=>axes[0][i]*n[0]+axes[1][i]*n[1]+axes[2][i]*n[2])));
+        list.push(result);
+      }
+    }
     function skin(rings,color,mat=0,closed=true,normals=null){
       const n=rings[0].length;
       for(let j=1;j<rings.length;j++)for(let i=0;i<(closed?n:n-1);i++){
@@ -100,13 +658,21 @@ const Surveyor=(()=>{
     function tube(a,b,r1,r2,color,mat=0,n=8){
       const axis=unit(b.map((v,i)=>v-a[i])),side=unit(cross(Math.abs(axis[2])>.9?[0,1,0]:[0,0,1],axis)),up=cross(axis,side);
       const rings=[a,b].map((p,j)=>Array.from({length:n},(_,i)=>world(p.map((v,d)=>v+(j?r2:r1)*(side[d]*Math.cos(tau*i/n)+up[d]*Math.sin(tau*i/n))))));
-      skin(rings,color,mat);list.push({p:rings[1],color,mat},{p:rings[0].slice().reverse(),color,mat});
+      let normals=null;
+      if(n>=12 && r1>0 && (mat===alloy||mat===enamel||mat===leather)){
+        const center=world(a),end=world(b),d=end.map((v,i)=>v-center[i]);
+        const taper=(r1-r2)/Math.max(1e-8,d[0]*d[0]+d[1]*d[1]+d[2]*d[2]);
+        const row=rings[0].map(p=>unit(p.map((v,i)=>(v-center[i])/r1+d[i]*taper)));
+        normals=[row,row];
+      }
+      skin(rings,color,mat,true,normals);list.push({p:rings[1],color,mat},{p:rings[0].slice().reverse(),color,mat});
     }
     function body(center,radii,color,mat=0,lo=-1.55,hi=1.55,arc=Math.PI,n=12){
       const closed=arc===Math.PI;
       const centerWorld=world(center),basis=[[1,0,0],[0,1,0],[0,0,1]].map(a=>world(plus(center,a)).map((n,i)=>n-centerWorld[i]));
       const normals=[];
-      const rings=Array.from({length:6},(_,j)=>{const phi=lo+(hi-lo)*j/5;normals[j]=[];
+      const rows=n>=20?10:5;
+      const rings=Array.from({length:rows+1},(_,j)=>{const phi=lo+(hi-lo)*j/rows;normals[j]=[];
         return Array.from({length:closed?n:n+1},(_,i)=>{const a=-arc+2*arc*i/n;
           const u=Math.cos(phi)*Math.cos(a),v=Math.cos(phi)*Math.sin(a),h=Math.sin(phi);
           normals[j].push(unit(basis[0].map((b,d)=>b*u/radii[0]+basis[1][d]*v/radii[1]+basis[2][d]*h/radii[2])));
@@ -133,20 +699,26 @@ const Surveyor=(()=>{
       }));
       skin(rings,color,mat,true,normals);list.push({p:rings[0].slice().reverse(),color,mat},{p:rings.at(-1),color,mat});
     }
-    function limb(root,hinge,end,r,color){
+    function limb(root,hinge,end,r,color,hideUpper=false){
       const points=[root,between(root,hinge,.19),between(root,hinge,.49),between(root,hinge,.62),between(root,hinge,.69),between(root,hinge,.77)];
-      sweep(points,[.81,1.06,1,.91,.98,.84].map(v=>v*r),color,fabric,12);
+      if(!hideUpper){
+        sweep(points,[.81,1.06,1,.91,.98,.84].map(v=>v*r),color,fabric,12);
+        tube(between(root,hinge,.42),between(root,hinge,.55),r*1.075,r*1.053,midnight,leather,14);
+        tube(between(root,hinge,.45),between(root,hinge,.485),r*1.086,r*1.081,orange,enamel,14);
+      }
       const start=points.at(-1),finish=between(hinge,end,.27);
       const pleats=Array.from({length:11},(_,i)=>{const t=i/10;return between(between(start,hinge,t),between(hinge,finish,t),t)});
-      sweep(pleats,pleats.map((_,i)=>(i%2?.77:.95)*r),fold,fabric,12);
+      if(hideUpper){
+        // Continue the undersleeve below the bottom edge of the near view.
+        const base=plus(hinge,[-.07,0,-.20]);
+        sweep([base,between(base,hinge,.59),hinge,between(hinge,finish,.46),finish],
+          [r,r*.88,r*.915,r*.93,r*.84],fold,leather,12);
+      }else sweep(pleats,pleats.map((_,i)=>(i%2?.77:.95)*r),fold,leather,12);
       sweep([finish,between(hinge,end,.34),between(hinge,end,.51),between(hinge,end,.60),between(hinge,end,.69),end],
-        [.83,.98,.94,.84,.90,.72].map(v=>v*r),shell,fabric,12);
-    }
-    // Glove dimensions are in the handle's coordinates. The palm sits outside
-    // the handle; the four fingers curl around it and the thumb closes opposite.
-    function gripFrame(at,tool,sign){
-      if(sign===1)return (u,v,w)=>at(-.015+.25*u+w,.034+v,-.104+u);
-      return (u,v,w)=>at(.235+u,-w,-.080-.033-v);
+        [.83,.98,.94,.84,.90,.72].map(v=>v*r),chalk,fabric,12);
+      for(const [a,b,d,tone] of [[.32,.39,1.026,midnight],[.394,.422,1.032,brass],[.69,.77,.936,fold]]){
+        tube(between(hinge,end,a),between(hinge,end,b),d*r,(d-.034)*r,tone,alloy,14);
+      }
     }
     function glove(frame,relaxed){
       const tip=(u,v,w)=>frame(u*1.12,v*1.07,w);
@@ -154,119 +726,335 @@ const Surveyor=(()=>{
       const rings=profiles.map(([u,width,depth])=>Array.from({length:10},(_,j)=>{
         const a=tau*j/10;return world(tip(u,.011+depth*Math.cos(a),-.013+width*Math.sin(a)));
       }));
-      skin(rings,shell,fabric);list.push({p:rings.at(-1),color:shell,mat:fabric},{p:rings[0].slice().reverse(),color:shell,mat:fabric});
+      skin(rings,fold,leather);list.push({p:rings.at(-1),color:fold,mat:leather},{p:rings[0].slice().reverse(),color:fold,mat:leather});
       for(const u of [-.031,-.004,.024]){
         sweep([tip(u-.005,.028,-.029),tip(u+.003,.037,-.012),tip(u+.006,.030,.014)],
-          [.009,.011,.008],chalk,fabric,7);
+          [.011,.012,.009],chalk,enamel,7);
       }
       for(let i=0;i<4;i++){
         const u=.044-i*.029,len=[.96,1.04,.95,.8][i];
+        const curl=relaxed&&pose.action?.25+.082*i+.31*pose.lag.drive+.06*pose.breath:0;
         const path=relaxed
           ? [[.016,.011],[.010,.039],[.002,.059],[-.009,.077],[-.024,.086],[-.036,.088]]
           : [[.016,.011],[.007,.038],[-.010,.052],[-.032,.055],[-.054,.040],[-.067,.022]];
-        const finger=path.map(([v,w],j)=>tip(u+(j/5)*(.004-i*.001),v*len,w*len));
+        const finger=path.map(([v,w],j)=>{
+          const bend=curl*(j/5)**2;
+          return tip(u+(j/5)*(.004-i*.001), (v-.042*bend)*len,(w-.056*bend)*len);
+        });
         sweep(finger,[.015,.016,.014,.014,.012,.009].map(v=>v*len),palm,leather,7);
-        sweep(finger.slice(0,3),[.016,.017,.014].map(v=>v*len),shell,fabric,7);
+        sweep(finger.slice(0,3),[.016,.017,.014].map(v=>v*len),chalk,fabric,8);
+        tube(finger[0],between(finger[0],finger[1],.46),.017*len,.018*len,i===0?orange:metal,enamel);
+        tube(finger[3],between(finger[3],finger[4],.74),.0146*len,.013*len,shell,fabric);
       }
       const thumb=[[.012,.021,-.04],[.039,.010,-.060],[.061,-.012,-.053],[.074,-.032,-.034],[.067,-.055,-.012]];
       sweep(thumb.map(q=>tip(...q)),[.023,.021,.018,.016,.012],palm,leather,8);
-      sweep([tip(-.039,.036,-.033),tip(.012,.040,-.031),tip(.043,.031,-.018)],[.005,.006,.004],shell,fabric,6);
+      sweep([tip(-.039,.036,-.033),tip(.012,.040,-.031),tip(.043,.031,-.018)],[.006,.007,.005],orange,enamel,7);
+      sweep(thumb.slice(1,3).map(q=>tip(...q)),[.022,.019],chalk,enamel,8);
     }
     const stride=g.stride||0,pace=Math.min(1,(g.speed||0)/4.8),air=g.airborne||g.jump>.03;
-    const bob=pace*.038*Math.cos(2*stride),step=Math.sin(stride)*pace;
-    const waist=[-.025,-.024*step,.94+bob],chest=[.035+.052*pace,.037*step,1.30+bob];
+    const bob=(g.locomotion||g.surfaceStep)?.bob??(pace*(g.fitting?.019:.038)*Math.cos(2*stride)),step=(g.locomotion||g.surfaceStep)?.wave??(Math.sin(stride)*pace);
+    const waist=[-.025,(g.locomotion||g.surfaceStep)?0:-.024*step,.94+bob],chest=(g.locomotion||g.surfaceStep)?[.035,0,1.30+bob]:[.035+.052*pace,.037*step,1.30+bob];
     if(!armsOnly){
       for(const sign of [-1,1]){
         const swing=step*sign,phase=Math.cos(stride)*sign;
         const thigh=pose.hip(plus(waist,[0,sign*.135,-.015]));
-        const stance=(k?.tool===0?.46:k?.tool===1?1:k?.tool===2?.45+.55*pose.load:0)*(1-pace);
+        const stance=(pose.action?1.13:k?.tool===0?.46:k?.tool===1?1:k?.tool===2?.45+.55*pose.load:0)*(1-pace);
         const knee=[.09+.16*swing+(air?.10:0)-sign*.09*stance+.11*Math.abs(pose.hips)+.06*pose.absorb,
           sign*.165+.085*pose.hips,.51+.075*Math.max(0,swing)+bob-.07*Math.abs(pose.hips)];
+        knee[0]+=.17*(pose.shock+pose.strain);knee[2]-=.12*(pose.shock+pose.strain);
         const heel=[-.035+.26*swing-sign*.16*stance,sign*(.157+.065*stance),.12+(air?.11:.13*pace*Math.max(0,phase))];
-        limb(thigh,knee,heel,.141,chalk);
+        if(pose.shouldered){
+          const ca=Math.cos(pose.hipTurn),sa=Math.sin(pose.hipTurn);
+          const travel=(g.speed||0)>.2?(g.walkYaw??Math.atan2(g.vy,g.vx))-g.facing:0;
+          for(const [pt,strideLength] of [[knee,.16],[heel,.26]]){
+            const fore=pt[0]-strideLength*swing-sign*.09,lateral=pt[1]+sign*.05;
+            pt[0]=ca*fore-sa*lateral+strideLength*swing*Math.cos(travel);
+            pt[1]=sa*fore+ca*lateral+strideLength*swing*Math.sin(travel);
+          }
+        }
+        const planted=pose.action&&!air?footPose(g,pose,sign):null;
+        const foot=(g.locomotion||g.surfaceStep)?.feet[sign>0?1:0];
+        if(foot||g.fitting){
+          heel[0]=foot?.x??(.29*swing-.035);
+          heel[1]=foot?.y??(sign*.15);
+          heel[2]=foot?.z??(.116+.108*g.gait*Math.max(0,phase)**1.8);
+          const delta=heel.map((v,i)=>v-thigh[i]),axis=unit(delta);
+          const curve=foot?.knee??0;
+          const lateral=sign*.137+curve*.9;
+          const bend=unit(offset([1,lateral,0],axis,-axis[0]-lateral*axis[1]));
+          const span=Math.hypot(...delta);
+          const upper=.43,lower=.426;
+          const reach=(span*span+upper*upper-lower*lower)/(2*span);
+          // The measured bend keeps the pole away from the straight-leg
+          // singularity, even if the suit's sole differs from the actor's.
+          const geometric=Math.sqrt(Math.max(.00036,upper*upper-reach*reach));
+          const measured=foot?.flex!=null?.425*Math.sin(foot.flex*.5):geometric;
+          const plantedTurn=foot?.contact?Math.abs(g.surfaceStep?.turn||0):0;
+          const flex=geometric+(measured-geometric)*(.76-plantedTurn)*(g.locomotion?.gait??g.surfaceStep?.gait??0);
+          for(let i=0;i<3;i++)knee[i]=thigh[i]+axis[i]*reach+bend[i]*flex;
+        }else if(planted){
+          for(let i=0;i<3;i++)heel[i]=planted.heel[i];
+          const delta=heel.map((v,i)=>v-thigh[i]),span=Math.hypot(...delta),axis=unit(delta);
+          const flexion=pose.take?pose.take.fade*pose.take.knee[sign<0?0:1]:0;
+          const pole=[1,sign*(.29+.88*flexion)+.13*pose.hips,0],bend=unit(offset(pole,axis,-(axis[0]+axis[1]*pole[1])));
+          const flex=Math.sqrt(Math.max(.001,.423**2-span**2/4));
+          for(let i=0;i<3;i++)knee[i]=(heel[i]+thigh[i])*.5+bend[i]*flex;
+        }else if(!air)pose.catchStep(sign,heel,knee);
+        const bootPoint=planted?.point??(v=>{
+          if(foot||g.fitting){
+            const roll=foot?.roll??(g.gait*Math.max(0,phase)*(.4*swing-.18));
+            const cos=Math.cos(roll),sin=Math.sin(roll);
+            v=[v[0]*cos-v[2]*sin,v[1],v[0]*sin+v[2]*cos];
+          }
+          const a=pose.hipTurn+(foot?.yaw??(foot?sign*(.17-.115*(g.locomotion||g.surfaceStep).gait):g.fitting?sign*(.26-.18*g.gait):0)),c=Math.cos(a),s=Math.sin(a);
+          return [heel[0]+v[0]*c-v[1]*s,heel[1]+v[0]*s+v[1]*c,heel[2]+v[2]];
+        });
+        if(character){
+          const side=sign===1?'Right':'Left';
+          mesh(character['thigh'+side],boneFrame(thigh,knee));
+          mesh(character['shin'+side],boneFrame(knee,heel));
+          mesh(character['foot'+side],bootPoint);
+          continue;
+        }
+        const start=list.length;
+        const bones=skinned&&SloSuit.limb(list,world,'leg',thigh,knee,heel,
+          ([x,y,z])=>pose.hip(plus(waist,[x,sign*.135-y,-.015-z])),tailored);
+        if(stage)rig.push({leg:bones,sign,boot:bootPoint});
+        tint(start,fused(sign));
+        if(!bones)limb(thigh,knee,heel,.141,chalk);
         if(k?.mods?.pressure){
           const outer=[0,sign*.116,0];
           tube(plus(between(thigh,knee,.50),outer),plus(knee,outer),.027,.040,metal,alloy);
           tube(plus(knee,outer),plus(between(knee,heel,.50),outer),.039,.024,metal,alloy);
           body(plus(knee,outer),[.071,.040,.073],orange,alloy);
         }
-        body(plus(knee,[.076,0,.004]),[.066,.111,.102],shell,leather);
+        if(!stage){
+          if(bones)joint=p=>{
+            const [x,y,z]=p.map((a,i)=>a-knee[i]);
+            return bones.pad([x,-y,-z]);
+          };
+          body(plus(knee,[.076,0,.004]),[.076,.119,.119],seal,leather);
+          body(plus(knee,[.105,0,.008]),[.059,.105,.099],chalk,enamel);
+          tube(plus(knee,[.148,-.056,.021]),plus(knee,[.148,.056,.021]),.012,.012,orange,enamel);
+          if(bones)joint=p=>bones.lower([p[0]-knee[0],knee[1]-p[1],(knee[2]-p[2])/.423]);
+          const shin=t=>bones?plus(knee,[.09,0,-.423*t]):plus(between(knee,heel,t),[.105,0,0]);
+          sweep([shin(.33),shin(.46),shin(.73),shin(.85)],[.074,.103,.089,.062],midnight,enamel,10,.38);
+          joint=null;
+        }
+        if(stage)continue;
+        {
+          const pouch=bones?bones.upper([0,-sign*.105,.36]):plus(between(thigh,knee,.385),[0,sign*.102,0]);
+          body(pouch,[.123,.08,.13],fold,leather);
+          tube(plus(pouch,[-.078,sign*.067,.017]),plus(pouch,[.078,sign*.067,.017]),.021,.021,orange,leather);
+        }
+        if(skinned)joint=v=>{
+          const [x,y,z]=v.map((n,i)=>n-heel[i]);
+          const local=[.92*x,.89*y,z];
+          return pose.action||pose.shouldered?bootPoint(local):plus(heel,local);
+        };
+        else if(pose.shouldered||pose.action)joint=v=>bootPoint(v.map((n,i)=>n-heel[i]));
         body(plus(heel,[.055,0,.004]),[.174,.106,.106],fold,leather);
         body(plus(heel,[.088,0,-.054]),[.192,.118,.062],seal,leather);
+        body(plus(heel,[.171,0,.001]),[.105,.108,.076],midnight,enamel);
+        tube(plus(heel,[0,0,.033]),plus(heel,[0,0,.087]),.111,.109,orange,leather,14);
+        if(pose.action){
+          // A flat lugged sole makes the heel-to-toe roll visible in profile.
+          const sole=[[-.094,.064],[-.066,.101],[.04,.104],[.155,.11],[.215,.096],[.261,.055]];
+          const rows=sole.map(([x,w],i)=>{
+            const z=i===5?.041:i===4?.008:0;
+            return [[-1,-.074],[-.94,-.112],[.94,-.112],[1,-.074],[.82,-.051],[-.82,-.051]]
+              .map(([y,h])=>world(plus(heel,[x,y*w,h+z])));
+          });
+          skin(rows,seal,leather);
+          list.push({p:rows[0].slice().reverse(),color:seal,mat:leather},{p:rows.at(-1),color:seal,mat:leather});
+          for(const x of [-.058,-.007,.062,.115,.166])
+            tube(plus(heel,[x,-.099,-.103]),plus(heel,[x,.099,-.103]),.013,.013,fold,leather);
+        }
         for(const f of [-.029,.032,.099,.155])tube(plus(heel,[f,-.10,-.071]),plus(heel,[f,.10,-.071]),.015,.015,palm,leather);
+        joint=null;
       }
-      joint=pose.hip;body(waist,[.20,.277,.185],seal);
-      joint=pose.upper;body(chest,[.23,.305,.315],chalk,fabric);
-      body(plus(chest,[0,0,.11]),[.235,.307,.139],shell,fabric);
-      tube([.01,0,1.51+bob],[.01,0,1.57+bob],.19,.205,seal);
-      const head=[.045,0,1.73+bob];
-      body(head,[.252,.251,.262],chalk,7,-1.55,1.55,Math.PI,18);
-      // Raised rear shell rib and contrasting locator lamp are legible in chase view.
-      const spine=[[-.13,0,1.94],[-.205,0,1.86],[-.221,0,1.76],[-.207,0,1.66]];
-      for(let j=1;j<spine.length;j++)tube(plus(spine[j-1],[0,0,bob]),plus(spine[j],[0,0,bob]),.035,.034,metal);
-      tube([-.212,-.13,1.70+bob],[-.212,.13,1.70+bob],.023,.023,seal);
-      tube([-.232,-.063,1.70+bob],[-.232,.063,1.70+bob],.012,.012,lit,6);
-      body(plus(head,[.009,0,0]),[.259,.258,.269],seal,0,-.57,.69,1.78,16);
-      body(plus(head,[.013,0,0]),[.260,.259,.270],[50,88,98],4,-.46,.58,1.68,16);
-      for(const sign of [-1,1]){
-        body([.01,sign*.242,1.72+bob],[.088,.032,.094],metal);
-        body([.05,sign*.26,1.75+bob],[.039,.021,.032],lit,6);
-        const tank=[-.26,sign*.18,1.23+bob];
-        body(tank,[.115,.108,.283],shell);
-        tube(plus(tank,[0,0,-.05]),plus(tank,[0,0,.01]),.115,.115,orange);
-        tube(plus(tank,[0,0,.13]),plus(tank,[0,0,.155]),.106,.103,seal);
-      }
-      // The pack is a chamfered service case, with an inset access cover and webbing.
-      function pack(x,y,z,depth,width,h,color,mat){
-        const outline=[[-.76,-1],[.76,-1],[1,-.8],[1,.82],[.76,1],[-.76,1],[-1,.82],[-1,-.80]];
-        const rings=[[0,.86],[.10,1],[.88,1],[1,.90]].map(([t,scale])=>
-          outline.map(([r,v])=>world([x+depth*t,y+r*width*scale,z+v*h*scale+bob])));
-        skin(rings,color,mat);list.push({p:rings[0].slice().reverse(),color,mat},{p:rings.at(-1),color,mat});
-      }
-      pack(-.414,0,1.25,.24,.184,.277,fold,fabric);
-      pack(-.432,0,1.34,.025,.157,.111,shell,7);
-      if(k?.mods?.thermal){
-        pack(-.466,0,1.23,.046,.163,.182,[177,151,94],alloy);
+      if(character){
+        mesh(character.pelvis,v=>pose.hip(plus(waist,v)));
+        mesh(character.chest,v=>pose.upper(plus(chest,v)));
+        mesh(character.head,v=>pose.head(plus([.045,0,1.73+bob],v)));
+      }else if(!tailored)drawSuit();
+      function drawSuit(){
+        const start=list.length;
+        // The harness and pack share the same rib transform as the pressure layer.
+        if(skinned)SloSuit.body(list,world,pose,waist,stage?[.035,0,1.30+bob]:chest);
+        tint(start,stage>=4,stage===2);
+        joint=pose.hip;
+        if(!skinned)body(waist,[.20,.277,.185],seal,leather);
         for(const side of [-1,1]){
-          sweep([[-.46,side*.12,1.35+bob],[-.33,side*.218,1.49+bob],[-.09,side*.252,1.50+bob],[.08,side*.24,1.42+bob]],
-            [.023,.025,.024,.021],[179,158,110],fabric,8);
+          const strap=plus(waist,[.05,.235*side,.013]);
+          body(strap,[.12,.073,.075],midnight,leather);
+          tube(plus(strap,[-.064,.064*side,0]),plus(strap,[.05,.064*side,0]),.02,.02,brass,alloy);
+        }
+        joint=pose.upper;
+        if(!skinned)body(chest,[.23,.305,.315],chalk,fabric);
+        if(!skinned)body(plus(chest,[0,0,.11]),[.235,.307,.139],shell,fabric);
+        tube([.01,0,1.51+bob],[.01,0,1.57+bob],stage?.147:.19,stage?.15:.205,seal);
+        const head=[.045,0,1.73+bob];
+        joint=skinned?p=>pose.head(between([.045,0,(stage?1.519:1.60)+bob],p,stage?.64:.84)):pose.head;
+        body(head,[.252,.251,.262],chalk,enamel,-1.55,1.55,Math.PI,24);
+        // Raised rear shell rib and contrasting locator lamp are legible in chase view.
+        const spine=[[-.13,0,1.94],[-.205,0,1.86],[-.221,0,1.76],[-.207,0,1.66]];
+        for(let j=1;j<spine.length;j++)tube(plus(spine[j-1],[0,0,bob]),plus(spine[j],[0,0,bob]),.035,.034,metal);
+        tube([-.212,-.13,1.70+bob],[-.212,.13,1.70+bob],.023,.023,seal);
+        tube([-.232,-.063,1.70+bob],[-.232,.063,1.70+bob],.012,.012,lit,6);
+        body(plus(head,[.009,0,0]),[.259,.258,.269],seal,leather,-.57,.69,1.78,24);
+        body(plus(head,[.012,0,0]),[.261,.260,.271],brass,alloy,-.492,.602,1.694,26);
+        body(plus(head,[.015,0,0]),[.262,.261,.273],[19,66,85],visor,-.461,.567,1.653,32);
+        const crown=(t,w)=>plus(head,[.256*Math.cos(t)*Math.cos(w),.255*Math.sin(w),.266*Math.sin(t)*Math.cos(w)]);
+        for(const sign of [-1,1]){
+          const rings=Array.from({length:18},(_,i)=>[.13,.249,.277].map(w=>world(crown(.731+i*.157,w*sign))));
+          for(let i=1;i<rings.length;i++)for(let j=0;j<2;j++)
+            list.push({p:[rings[i-1][j],rings[i-1][j+1],rings[i][j+1],rings[i][j]],mat:enamel,color:j?midnight:orange});
+        }
+        for(const sign of [-1,1]){
+          const ear=d=>[.003,sign*d,1.719+bob];
+          for(const [d,r,h,tone,m] of [[.224,.102,.042,seal,leather],[.263,.092,.017,metal,alloy],
+            [.28,.078,.012,orange,enamel],[.292,.067,.008,midnight,enamel],[.30,.035,.007,lit,6]]){
+            tube(ear(d),ear(d+h),r,r*.97,tone,m,16);
+          }
+          for(let i=0;i<4;i++){
+            const a=tau*(i+.5)/4,q=[.052*Math.sin(a),0,.052*Math.cos(a)];
+            tube(plus(ear(.297),q),plus(ear(.304),q),.008,.008,shell,alloy,6);
+          }
+        }
+        joint=pose.upper;
+        if(!stage)for(const sign of [-1,1]){
+          const tank=[-.26,sign*.18,1.23+bob];
+          body(tank,[.112,.108,.294],midnight,enamel);
+          const neck=h=>plus(tank,[0,0,h]);
+          tube(neck(-.188),neck(.185),.11,.11,k?.mods?.cryo?cyan:chalk,enamel,14);
+          for(const h of [-.17,.117]){
+            tube(neck(h),neck(h+.049),.117,.117,seal,leather,14);
+            tube(neck(h+.012),neck(h+.034),.12,.12,orange,enamel,14);
+          }
+          tube(neck(.242),neck(.3),.066,.056,brass,alloy);
+          tube(neck(.3),neck(.321),.056,.051,metal,alloy);
+        }
+        // The pack is a chamfered service case, with an inset access cover and webbing.
+        function pack(x,y,z,depth,width,h,color,mat){
+          const outline=[[-.76,-1],[.76,-1],[1,-.8],[1,.82],[.76,1],[-.76,1],[-1,.82],[-1,-.80]];
+          const rings=[[0,.86],[.10,1],[.88,1],[1,.90]].map(([t,scale])=>
+            outline.map(([r,v])=>world([x+depth*t,y+r*width*scale,z+v*h*scale+bob])));
+          skin(rings,color,mat);list.push({p:rings[0].slice().reverse(),color,mat},{p:rings.at(-1),color,mat});
+        }
+        if(!stage){
+          pack(-.414,0,1.25,.24,.184,.277,midnight,leather);
+          pack(-.432,0,1.34,.025,.157,.111,chalk,enamel);
+          pack(-.447,0,1.344,.023,.125,.06,seal,leather);
+          for(let i=0;i<6;i++)
+            pack(-.451,(i-2.5)*.035,1.344,.007,.012,.024,i<airBars(k)?(airBars(k)<=2?orange:lit):fold,i<airBars(k)?6:leather);
+          for(const side of [-1,1]){
+            pack(-.442,side*.15,1.116,.045,.026,.116,orange,enamel);
+            pack(-.429,side*.141,1.468,.059,.036,.031,metal,alloy);
+          }
+          pack(-.435,0,1.014,.034,.11,.018,chalk,enamel);
+          if(k?.mods?.thermal){
+            pack(-.466,0,1.23,.046,.163,.182,[177,151,94],alloy);
+            for(const side of [-1,1]){
+              sweep([[-.46,side*.12,1.35+bob],[-.33,side*.218,1.49+bob],[-.09,side*.252,1.50+bob],[.08,side*.24,1.42+bob]],
+                [.023,.025,.024,.021],[179,158,110],fabric,8);
+            }
+          }
+        }
+        // Chest survey unit. The lens, sample reader and status bars travel with the torso.
+        pack(.185,-.018,1.326,.072,.159,.102,midnight,enamel);
+        pack(.244,-.018,1.326,.027,.145,.087,chalk,enamel);
+        pack(.261,-.074,1.335,.022,.07,.055,seal,leather);
+        const sensor=d=>[d,.061,1.335+bob];
+        tube(sensor(.264),sensor(.29),.058,.055,orange,enamel,14);
+        tube(sensor(.291),sensor(.307),.046,.042,midnight,alloy,14);
+        tube(sensor(.307),sensor(.31),.033,.033,cyan,visor,16);
+        for(let j=0;j<3;j++)pack(.284,-.125+j*.013,1.354-j*.018,.006,.048-j*.013,.004,j?lit:brass,6);
+        if(stage){
+          if(stage<5){
+            pack(.171,0,.967,.05,.078,.052,metal,alloy);
+            pack(.22,0,.967,.012,.051,.03,midnight,alloy);
+          }
+          return;
+        }
+        pack(.179,0,1.036,.051,.094,.054,metal,alloy);
+        pack(.225,0,1.036,.018,.062,.03,orange,enamel);
+        for(const sign of [-1,1]){
+          const strap=[[.115,sign*.21,1.48],[.158,sign*.184,1.40],[.211,sign*.15,1.27],[.169,sign*.152,1.13]];
+          sweep(strap.map(pt=>plus(pt,[0,0,bob])),[.03,.032,.031,.028],fold,fabric,8,.62);
+          tube([.190,sign*.14,1.22+bob],[.190,sign*.175,1.22+bob],.012,.012,metal,alloy);
+        }
+        for(const sign of [-1,1]){
+          sweep([[.12,sign*.205,1.47+bob],[.014,sign*.223,1.53+bob],[-.16,sign*.221,1.50+bob],[-.34,sign*.168,1.46+bob]],
+            [.027,.030,.030,.026],fold,fabric,8,.65);
+          tube([-.439,sign*.115,1.29+bob],[-.439,sign*.115,1.32+bob],.015,.015,metal,alloy);
+        }
+        tube([-.435,-.110,1.425+bob],[-.435,.078,1.425+bob],.009,.009,orange,enamel);
+        for(let j=0;j<4;j++)pack(-.432,0,1.066+j*.035,.022,.095,.009,metal,alloy);
+        tube([-.27,-.16,1.45+bob],[-.30,-.16,1.75+bob],.013,.009,metal);
+        // Helmet umbilical curves back to the air pack.
+        const hose=[[-.115,-.207,1.61],[-.22,-.269,1.54],[-.29,-.281,1.44],[-.32,-.215,1.37]];
+        sweep(hose.map(h=>plus(h,[0,0,bob])),[.033,.032,.031,.032],seal,leather);
+        for(let j=1;j<hose.length;j++)for(const t of [.16,.59]){
+          const ring=v=>plus(between(hose[j-1],hose[j],v),[0,0,bob]);
+          tube(ring(t),ring(t+.11),.034,.034,t<.2?metal:orange,alloy);
         }
       }
-      pack(.185,-.037,1.33,.065,.16,.082,fold,fabric);
-      pack(.236,-.055,1.35,.022,.103,.045,seal,alloy);
-      tube([.26,-.13,1.35+bob],[.26,-.076,1.35+bob],.006,.006,lit,6);
-      for(const sign of [-1,1]){
-        const strap=[[.115,sign*.21,1.48],[.158,sign*.184,1.40],[.211,sign*.15,1.27],[.169,sign*.152,1.13]];
-        sweep(strap.map(pt=>plus(pt,[0,0,bob])),[.03,.032,.031,.028],fold,fabric,8,.62);
-        tube([.190,sign*.14,1.22+bob],[.190,sign*.175,1.22+bob],.012,.012,metal,alloy);
-      }
-      for(const sign of [-1,1]){
-        sweep([[.12,sign*.205,1.47+bob],[.014,sign*.223,1.53+bob],[-.16,sign*.221,1.50+bob],[-.34,sign*.168,1.46+bob]],
-          [.027,.030,.030,.026],fold,fabric,8,.65);
-        tube([-.439,sign*.115,1.29+bob],[-.439,sign*.115,1.32+bob],.015,.015,metal,alloy);
-      }
-      tube([-.435,-.110,1.40+bob],[-.435,.078,1.40+bob],.009,.009,orange);
-      body([-.437,.095,1.40+bob],[.009,.015,.009],lit,6);
-      for(let j=0;j<4;j++)tube([-.42,-.09,1.06+j*.035+bob],[-.42,.09,1.06+j*.035+bob],.009,.009,seal,leather);
-      tube([-.27,-.16,1.45+bob],[-.30,-.16,1.75+bob],.013,.009,metal);
-      // Helmet umbilical curves back to the air pack.
-      const hose=[[-.115,-.207,1.61],[-.22,-.269,1.54],[-.29,-.281,1.44],[-.32,-.215,1.37]];
-      for(let j=1;j<hose.length;j++)tube(plus(hose[j-1],[0,0,bob]),plus(hose[j],[0,0,bob]),.029,.029,seal);
     }
     joint=null;
-    const tool=k?.tool??-1,{at,arm,drillLength=.76}=mount(g,k,pose);
+    const tool=k?.tool??-1,{at,arm,support,free,drillLength=.76}=mount(g,k,pose);
     function otherArm(sign){
-      const shoulder=pose.upper(plus(chest,[0,sign*.26,.095]));
+      if(sign===-1&&free)return free;
+      const shoulder=pose.socket(plus(chest,[0,sign*.26,.095]),sign);
+      if(g.fitting||(g.surfaceStep&&(tool<0||tool===0&&sign<0))){
+        shoulder[2]+=.009;
+        shoulder[1]+=sign*.012;
+        const walk=g.locomotion||g.surfaceStep;
+        const track=walk?.arms[sign>0?1:0],w=walk?.gait||0,run=walk?.run||0;
+        // Rebuild the shoulder-to-elbow and elbow-to-wrist directions
+        // independently. Leave room for the suit's flank and utility belt.
+        const upper=-.23+w*((track?.upper??0)+.15)+.14*(walk?.brake||0);
+        const fore=.18+w*((track?.lower??0)*(.77+.16*run)-.18)+.18*(walk?.brake||0);
+        const side=sign*(.317+.08*run)+w*(track?.elbow??0)*1.15;
+        const capture=walk?.capture||0;
+        let armDir=unit([Math.sin(upper),side,-Math.cos(upper)]);
+        if(capture){
+          const [x,y,z]=track.upperVec;
+          const reach=unit([x,sign*Math.max(.21,sign*y+.18),z]);
+          armDir=unit(between(armDir,reach,capture));
+        }
+        const elbow=offset(shoulder,armDir,.291);
+        // Hands only sweep in towards the chest after clearing the hip pockets.
+        const inside=Math.min(1,Math.max(0,(elbow[0]+.25*Math.sin(fore)-.105)/.22));
+        const acrossBody=sign*(.12-run*.48*inside)+w*(track?.wrist??0)*.60;
+        let dir=unit([Math.sin(fore),acrossBody,-Math.cos(fore)]);
+        if(capture){
+          const [x,y,z]=track.foreVec;
+          const reach=unit([x,sign*Math.max(sign*y,elbow[0]+x*.25>.27?-.56:-.09),z]);
+          dir=unit(between(dir,reach,capture));
+        }
+        const wrist=offset(elbow,dir,.25);
+        const handAngle=fore-.12+w*.18*Math.sin((track?.hand??0)-fore);
+        const drop=unit(between([Math.sin(handAngle),dir[1]*.65,-Math.cos(handAngle)],dir,capture));
+        const center=offset(wrist,drop,.083);
+        // In a hanging hand the thumb is forward on both sides.
+        const across=unit(cross(drop,[0,1,0])),outside=unit(cross(across,drop)).map(v=>v*sign);
+        const frame=(u,v,w)=>offset(offset(offset(center,across,u),outside,v),drop,w);
+        return {shoulder,elbow,wrist,palmHeel:frame(0,0,-.052),frame};
+      }
       const holding=tool>0;
       const carrying=tool===0;
       const loose=pose.upper([.045-sign*.19*step+.23*Math.abs(pose.shoulders),sign*(.335+.15*pose.drive),(carrying?.825:.90)+bob+.31*Math.abs(pose.shoulders)]);
-      const frame=holding?gripFrame(at,tool,sign):(u,v,w)=>[loose[0]+u,loose[1]+v*sign,loose[2]-w];
+      const frame=holding?gripFrame(at,tool,sign,k,pose):(u,v,w)=>[loose[0]+u,loose[1]+v*sign,loose[2]-w];
+      if(sign===-1&&support)return {...support,frame:support.frame||frame};
       // The wrist enters the palm opposite the knuckles. The pommel is beside
       // the little finger, so it must not be used as the wrist attachment.
       const palmHeel=carrying?frame(-.009,.014,-.053):frame(-.045,.012,-.022);
       const hand=carrying?frame(-.039,.014,-.104):between(palmHeel,shoulder,.145);
       const axis=unit(hand.map((v,i)=>v-shoulder[i]));
-      const pole=carrying?[-1,sign*.18,-.28]:[-.45,sign*(.55+.30*pose.kick),-.78];
+      const scatter=tool===1&&k.ranged==='scatter';
+      const pole=scatter?[-.32-.97*pose.foldArm,.72-.40*pose.foldArm,-.94+.22*pose.foldArm]:carrying?[-1,sign*.18,-.28]:
+        pose.shouldered&&sign>0?[-.64,1.02+.25*pose.kick,-.31]:[-.45,sign*(.55+.30*pose.kick),-.78];
       const dot=pole.reduce((sum,v,i)=>sum+v*axis[i],0);
       const bend=unit(pole.map((v,i)=>v-dot*axis[i]));
       const half=Math.hypot(...hand.map((v,i)=>v-shoulder[i]))*.5;
@@ -276,22 +1064,150 @@ const Surveyor=(()=>{
     }
     for(const sign of [-1,1]){
       const {shoulder,elbow,wrist:hand,palmHeel,frame}=sign===1&&arm?arm:otherArm(sign);
-      body(shoulder,[.127,.132,.139],chalk,fabric);
-      limb(shoulder,elbow,hand,.110,chalk);
+      if(character){
+        const side=sign===1?'Right':'Left';
+        mesh(character['upperArm'+side],boneFrame(shoulder,elbow));
+        mesh(character['forearm'+side],boneFrame(elbow,hand));
+        // Glove frames include a grip shear. Use an orthonormal wrist basis for authored geometry.
+        if(character['hand'+side]){
+          const fingers=unit(frame(.05,0,0).map((v,i)=>v-frame(0,0,0)[i]));
+          const across=unit(cross(fingers,frame(0,0,.05).map((v,i)=>v-frame(0,0,0)[i])));
+          const up=cross(fingers,across);
+          mesh(character['hand'+side],([x,y,z])=>palmHeel.map((v,i)=>v+x*fingers[i]+y*across[i]+z*up[i]));
+        }else glove(frame,tool<0||(tool===0&&sign===-1&&!support));
+        continue;
+      }
+      // In first person the eye is just behind the joint. Keep the wrists
+      // and hands on their actual poses without drawing the near shoulder.
+      const start=list.length;
+      const bones=skinned&&SloSuit.limb(list,world,'arm',shoulder,elbow,hand,
+        ([x,y,z])=>pose.upper(plus(chest,[x,sign*.26-y,.095-z])),tailored);
+      if(stage)rig[sign===-1?0:1].arm=bones;
+      tint(start,fused(sign));
+      if(bones&&!stage){
+        // Hard enamel shoulder patch follows the upper bone, not the camera.
+        const patch=(d,x=0,z=0)=>bones.upper([x,-sign*d,.085+z]);
+        tube(patch(.105),patch(.119),.071,.069,midnight,enamel,16);
+        tube(patch(.119),patch(.123),.055,.055,orange,enamel,16);
+        for(const j of [-1,0,1])tube(patch(.125,j*.021-.007,.073),patch(.125,j*.021+.006,-.055),.005,.005,ice,enamel,6);
+        tube(bones.upper([0,0,.42]),bones.upper([0,0,.465]),.103,.104,midnight,leather,16);
+      }else if(!armsOnly&&!stage){
+        body(shoulder,[.134,.139,.144],midnight,leather);
+        const cap=plus(shoulder,[0,.051*sign,.025]);
+        body(cap,[.14,.11,.132],chalk,enamel,-.76,1.55,Math.PI,16);
+        const badge=(h,d)=>plus(cap,[0,d*sign,h]);
+        tube(badge(.006,.09),badge(.006,.113),.073,.068,midnight,enamel,14);
+        tube(badge(.006,.114),badge(.006,.117),.056,.056,orange,enamel,14);
+        for(const i of [-1,0,1])tube(plus(cap,[i*.022-.007,.12*sign,-.014]),plus(cap,[i*.022+.007,.12*sign,.025]),.005,.005,ice,enamel,5);
+      }
+      if(!bones)limb(shoulder,elbow,hand,.110,chalk,armsOnly);
       tube(between(elbow,hand,.79),between(elbow,hand,.88),.081,.076,seal,leather,12);
       tube(between(elbow,hand,.88),between(elbow,hand,.93),.078,.073,metal,alloy,12);
       sweep([hand,between(hand,palmHeel,.36),between(hand,palmHeel,.65),palmHeel],
         [.069,.065,.053,.041],fold,fabric,12,.88);
-      glove(frame,tool<0||(tool===0&&sign===-1));
+      const relaxed=tool<0||(tool===0&&sign===-1&&!support);
+      if(tailored)Object.assign(rig[sign===-1?0:1],{handFrame:frame,relaxed,curl:g.fitting&&g.locomotion?g.locomotion.gait*(.25+.59*g.locomotion.run):0});
+      else if(armsOnly&&player&&!pose.previous&&typeof SloEVA!=='undefined'&&SloEVA.ready)
+        SloEVA.hand(list,world,frame,relaxed);
+      else glove(frame,relaxed);
+      if(tool===1&&k.ranged==='scatter'&&sign===-1){
+        // A contrasting cuff edge stays visible below the fore-end in profile.
+        tube(between(elbow,hand,.80),between(elbow,hand,.85),.081,.078,orange,leather,12);
+      }
     }
+    if(tailored)SloEVA.draw(list,world,stage,pose,bob,rig,g.cloth);
+    if(stage&&(!tailored||stage>1))SuitLayers.draw(stage,pose,bob,rig,{world,skin,list,tube,body,sweep,plus,between,unit,cross,tailored});
     if(tool<0)return;
     const barrel=(a,b,r1,r2,color,mat=0)=>tube(at(a),at(b),r1,r2,color,mat,12);
-    function housing(a,b,w,h,color){
+    // Hull sections are authored along the tool's axis, independent of
+    // the arm pose. A narrow inlay must never turn inside out at a bevel.
+    function panels(sections,color,mat=enamel){
       const rim=[[.68,-1],[1,-.56],[1,.58],[.61,1],[-.61,1],[-1,.58],[-1,-.56],[-.68,-1]];
-      const rings=[[a,.83],[a+.035,1],[b-.04,1],[b,.78]].map(([f,scale])=>rim.map(([y,z])=>world(at(f,y*w*scale,z*h*scale))));
-      skin(rings,color,alloy);list.push({p:rings[0].slice().reverse(),color,mat:alloy},{p:rings[3],color,mat:alloy});
+      const rings=sections.map(([f,w,h,dy=0,dz=0])=>rim.map(([y,z])=>world(at(f,dy+y*w,dz+z*h))));
+      skin(rings,color,mat);list.push({p:rings[0].slice().reverse(),color,mat},{p:rings.at(-1),color,mat});
+    }
+    function housing(a,b,w,h,color,y=0,z=0,mat=enamel){
+      const e=Math.min(.035,(b-a)*.21,w*.65,h*.65);
+      panels([[a,w*.86,h*.84,y,z],[a+e,w,h,y,z],[b-e,w,h,y,z],[b,w*.83,h*.81,y,z]],color,mat);
+    }
+    function disc(x,y,z,r,tone,mat=alloy,axis=1){
+      const p=at(x,y,z),step=axis===1?at(x,y+Math.sign(y)*.007,z):at(x-.006,y,z);
+      tube(p,step,r,r*.92,tone,mat,10);
+    }
+    function band(a,b,r,tone,mat=alloy){
+      barrel(a,b,r,r,tone,mat);
+    }
+    function display(x,h,width,level,count,tone){
+      housing(x,x+.038,width,.027,seal,0,h,leather);
+      const u=width*1.65/count;
+      for(let i=0;i<count;i++){
+        const y=u*(i-(count-1)*.5);
+        tube(at(x-.002,y,h-.011),at(x-.002,y,h+.011),u*.31,u*.31,i<level?tone:fold,i<level?6:alloy,5);
+      }
+    }
+    function drillHead(bit){
+      const chuck=drillLength-.26,stroke=chuck-.36;
+      for(let j=0;j<3;j++){
+        const start=.36+stroke*j/3,stop=start+stroke/3,r=.075-j*.014;
+        barrel(start,stop,r,r-.006,metal,alloy);barrel(start,start+.024,r+.018,r+.018,j===0?orange:seal);
+      }
+      const turn=(k.fx?.runTime??0)*39;
+      if(bit){
+        const c=Math.cos(turn),s=Math.sin(turn);
+        mesh(bit,([x,y,z])=>at(x+drillLength-.76,c*y-s*z,s*y+c*z));
+        return;
+      }
+      barrel(chuck-.03,chuck+.03,.075,.091,brass,alloy);
+      barrel(chuck,drillLength,.073,.019,seal,alloy);
+      band(chuck+.017,chuck+.035,.097,midnight);
+      for(let flute=0;flute<2;flute++){
+        const spiral=Array.from({length:21},(_,i)=>{
+          const u=i/20,a=turn+flute*Math.PI+u*6.9,r=.072-.051*u;
+          const tooth=(x,dr)=>world(at(chuck+.022+.223*u+x,(r+dr)*Math.cos(a),(r+dr)*Math.sin(a)));
+          return [tooth(-.023,-.009),tooth(-.008,.026-.014*u),tooth(.001,.027-.014*u),tooth(.014,-.009)];
+        });
+        skin(spiral.map(([a,b,c,d])=>[c,d,a,b]),flute?brass:metal,alloy,false);
+        skin(spiral.map(row=>row.slice(1,3)),ice,alloy,false);
+      }
+      barrel(drillLength-.037,drillLength,.039,.008,shell,alloy);
+    }
+    const item=equipmentAsset(k);
+    if(item){
+      mesh(item.faces,v=>at(...v));
+      if(tool===2)drillHead(item.bit);
+      if(tool===1&&k.ranged==='scatter'){
+        mesh(item.carriage,([x,y,z])=>at(x-.083*pose.carriage,y,z));
+        mesh(item.pad,([x,y,z])=>at(x+.071*pose.carriage+.041*pose.foldArm,y,z));
+      }
+      return;
     }
     if(tool===0){
+      const melee=pose.variant==='moon'||pose.variant==='gravity'?pose.variant:null;
+      if(melee){
+        const light=melee==='moon'?[102,255,208]:[255,166,49];
+        barrel(-.16,.24,.041,.038,seal,leather);
+        for(let i=0;i<8;i++)band(-.15+i*.045,-.14+i*.045,.044,i%3?metal:brass);
+        if(melee==='moon'){
+          housing(.18,.26,.19,.043,midnight);
+          housing(.205,.23,.195,.047,light,0,0,6);
+          panels([[.24,.078,.035],[.52,.105,.041],[1,.073,.033,.068],[1.38,.008,.008,.21]],metal,alloy);
+          for(const s of [-1,1]){
+            tube(at(.28,s*.067,0),at(.95,.06+s*.072,0),.031,.024,light,6);
+            tube(at(.95,.06+s*.072,0),at(1.38,.21,0),.024,.005,light,6);
+          }
+        }else{
+          barrel(.22,1,.046,.059,metal,alloy);
+          band(.32,.67,.049,midnight);band(.67,.73,.064,light,6);
+          housing(.8,1.14,.16,.16,midnight);
+          for(const s of [-1,1]){
+            housing(.75,1.19,.123,.193,metal,0,s*.203);
+            housing(.78,1.16,.13,.021,light,0,s*.278,6);
+            housing(.73,1.21,.146,.049,midnight,0,s*.35);
+            disc(.97,s*.165,0,.113,brass);disc(.97,s*.176,0,.077,light,6);
+          }
+        }
+        return;
+      }
       barrel(-.13,-.109,.041,.036,metal,alloy);barrel(-.11,.15,.033,.031,seal,leather);
       for(let i=0;i<6;i++)barrel(-.092+i*.039,-.085+i*.039,.034,.034,fold,leather);
       barrel(.15,.19,.045,.039,metal,alloy);barrel(.19,.53,.036,.029,metal,alloy);
@@ -299,64 +1215,273 @@ const Surveyor=(()=>{
       barrel(.70,.865,.059,.049,seal,alloy);barrel(.865,.878,.051,.043,metal,alloy);
       for(const sign of [-1,1])tube(at(.72,sign*.05,.012),at(.83,sign*.048,.012),.009,.007,brass,alloy);
       barrel(.701,.708,.058,.060,lit,6);
+      const accent=k.coil?[255,172,68]:lit;
+      band(-.137,-.116,.044,orange,enamel);
+      band(.16,.182,.053,brass);
+      band(.203,.24,.043,midnight);
+      band(.242,.254,.041,orange,enamel);
+      band(.514,.553,.039,midnight);
+      band(.612,.654,.035,orange,enamel);
+      for(const s of [-1,1]){
+        panels([[.244,.007,.014,s*.031],[.294,.011,.022,s*.031],[.465,.01,.018,s*.026],[.53,.005,.011,s*.021]],midnight);
+        tube(at(.29,s*.043,0),at(.451,s*.037,0),.004,.004,accent,6);
+      }
+      for(let i=0;i<4;i++){
+        const angle=i*tau/4+.785,c=Math.cos(angle),s=Math.sin(angle);
+        const rib=(f,r)=>at(f,r*c,r*s);
+        tube(rib(.648,.038),rib(.708,.067),.012,.018,shell,enamel);
+        tube(rib(.708,.067),rib(.836,.062),.018,.015,k.coil?brass:metal,alloy);
+        tube(rib(.714,.082),rib(.816,.077),.005,.005,accent,6);
+      }
+      band(.845,.867,.068,midnight,enamel);
+      band(.868,.876,.056,accent,6);
+      band(.876,.883,.041,seal);
       if(k.coil){
+        // Two luminous, floating resonance hoops expand as the swing lands.
+        for(const f of [.735,.84]){
+          const radius=(f<.8?.15:.18)+(k.fx?.tool===0?.04:0);
+          for(let i=0;i<12;i++){
+            const rim=a=>at(f,radius*Math.cos(a),radius*Math.sin(a));
+            tube(rim(i*tau/12),rim((i+1)*tau/12),.021,.021,i%3?accent:midnight,i%3?6:alloy,5);
+          }
+        }
         for(const d of [.69,.74,.79,.84])barrel(d,d+.022,.067,.067,brass,alloy);
         for(const side of [-1,1])tube(at(.69,side*.062,0),at(.85,side*.062,0),.009,.009,[247,171,77],6);
       }
     }else if(tool===1){
-      housing(-.39,-.33,.063,.088,seal);
+      const focused=k.hasHeavy&&k.heavySelected&&k.ranged!=='scatter'&&k.ranged!=='hush'&&k.ranged!=='lance';
+      const accent=({prism:[96,219,255],nova:[255,111,228],scatter:[255,156,62],lance:[99,218,250],hush:[116,221,160]})[k.ranged]||(focused?[197,147,255]:lit);
+      const padTravel=k.ranged==='scatter'?.071*pose.carriage+.041*pose.foldArm:0;
+      housing(-.39+padTravel,-.33+padTravel,.063,.088,seal);
+      housing(-.384+padTravel,-.368+padTravel,.067,.094,metal,0,0,alloy);
+      panels([[-.363+padTravel,.053,.07,0,.014],[-.276+padTravel,.048,.049,0,.041],[-.103,.037,.031,0,.046]],midnight);
       tube(at(-.35,0,.032),at(-.11,0,.018),.039,.041,metal,alloy);
       tube(at(-.34,0,-.057),at(-.11,0,-.012),.027,.029,fold,alloy);
       barrel(-.13,.33,.064,.067,seal,alloy);
-      housing(-.11,.34,.068,.075,shell);barrel(.34,.65,.042,.037,metal,alloy);
+      housing(-.11,.34,.068,.075,midnight);barrel(.34,.65,.042,.037,metal,alloy);
       for(const side of [-1,1]){
         tube(at(.20,.061*side,.049),at(.56,.043*side,.033),.016,.014,metal,alloy);
         for(const d of [.055,.11,.165])tube(at(d,side*.067,.037),at(d+.023,side*.069,-.003),.006,.006,seal);
       }
       for(const d of [.39,.45,.51,.57])barrel(d,d+.018,.047,.046,seal,alloy);
       barrel(.63,.72,.052,.049,seal,alloy);barrel(.72,.727,.032,.032,k.fx?lit:metal,k.fx?6:alloy);
-      if(k.hasHeavy&&k.heavySelected){
+      if(k.ranged==='scatter'){
+        const gunmetal=[61,72,76],ceramic=k.echo?[222,77,57]:[172,150,111],copper=k.echo?[238,150,51]:[167,98,54],travel=.083*pose.carriage;
+        if(k.echo)for(const sign of [-1,1]){
+          panels([[.06,.008,.01,sign*.11,.08],[.29,.038,.06,sign*.15,.13],[.55,.016,.028,sign*.17,.18]],ceramic);
+          tube(at(.24,sign*.19,.13),at(.55,sign*.18,.18),.017,.009,[255,206,94],6);
+        }
+        housing(-.30,-.13,.079,.071,gunmetal);
+        housing(-.32+padTravel,-.17+padTravel,.076,.024,fold,0,.074);
+        housing(-.14,.26,.123,.093,gunmetal);
+        // Split shoulder armour exposes an inset moving charge carriage down the spine.
+        housing(-.10-travel,.32-travel,.067,.036,metal,0,.113);
         for(const side of [-1,1]){
+          housing(-.115,.24,.032,.039,ceramic,side*.091,.087);
+          housing(.27,.65,.041,.064,gunmetal,side*.084,.035);
+          tube(at(.32,side*.084,.039),at(.712,side*.084,.039),.052,.056,copper,alloy);
+          tube(at(.67,side*.084,.039),at(.725,side*.084,.039),.063,.060,seal,alloy);
+          for(const d of [-.074,.015,.104,.193]){
+            tube(at(d,side*.102,.119),at(d+.030,side*.086,.124),.008,.008,seal,alloy);
+          }
+          tube(at(-.17,side*.076,.081),at(-.135,side*.076,.091),.012,.012,[231,151,68],6);
+        }
+        housing(.31,.54,.103,.039,fold,0,-.044);
+        for(const d of [.226,.403])tube(at(d,-.018,-.072),at(d,-.018,-.169),.019,.021,gunmetal,alloy);
+        tube(at(.219,-.018,-.170),at(.411,-.018,-.170),.034,.034,fold,leather,12);
+        for(const d of [-.057,.029,.115,.201])housing(d-travel,d+.026-travel,.054,.012,copper,0,.151);
+        for(const s of [-1,1]){
+          panels([[-.13,.012,.036,s*.118,.035],[-.08,.023,.072,s*.118,.026],
+            [.15,.026,.081,s*.118,.018],[.239,.011,.045,s*.12,.028]],[186,77,40]);
+          housing(-.068,.151,.009,.048,seal,s*.142,.026,leather);
+          for(let i=0;i<4;i++){
+            const x=-.038+i*.043;
+            tube(at(x,s*.153,-.001),at(x+.019,s*.153,.055),.009,.009,i===3?accent:metal,i===3?6:alloy,6);
+          }
+          disc(-.081,s*.141,.066,.012,brass);
+          panels([[.295,.014,.04,s*.124,.034],[.349,.033,.072,s*.124,.034],
+            [.556,.025,.059,s*.125,.033],[.62,.008,.037,s*.127,.037]],ceramic);
+          for(const u of [.38,.491])housing(u,u+.025,.032,.076,gunmetal,s*.125,.035);
+          tube(at(.628,s*.084,.039),at(.649,s*.084,.039),.059,.058,accent,6);
+          tube(at(.724,s*.084,.039),at(.73,s*.084,.039),.044,.041,midnight,leather,14);
+          housing(-.249+padTravel,-.151+padTravel,.014,.022,ceramic,s*.074,.063);
+        }
+        display(-.147-travel,.11,.062,FieldKit.availableShots(k),5,accent);
+      }else if(k.ranged==='lance'){
+        barrel(.68,.96,.035,.029,metal,alloy);
+        tube(at(-.09,0,.12),at(.21,0,.12),.053,.062,fold,alloy);
+        barrel(.89,.93,.042,.042,[111,208,220],alloy);
+        housing(-.061,.203,.043,.029,midnight,0,.092);
+        for(const [u,v,r,tone] of [[-.147,-.088,.063,midnight],[-.092,-.052,.066,metal],[-.05,.133,.061,chalk],[.147,.215,.076,midnight],[.217,.242,.078,cyan]])
+          tube(at(u,0,.133),at(v,0,.133),r,r,tone,enamel,16);
+        disc(-.149,0,.133,.052,cyan,visor,0);
+        disc(-.156,0,.133,.028,[65,151,185],alloy,0);
+        for(const s of [-1,1]){
+          panels([[-.11,.011,.029,s*.065,.036],[-.013,.019,.067,s*.064,.016],
+            [.234,.017,.057,s*.062,.02],[.367,.013,.036,s*.055,.055],[.701,.005,.011,s*.035,.046]],ice);
+          tube(at(.268,s*.072,.029),at(.654,s*.048,.048),.007,.004,accent,6);
+          housing(-.064,.089,.006,.022,midnight,s*.082,.034);
+          for(let i=0;i<3;i++)disc(-.03+i*.038,s*.087,.034,.01,i===2?accent:metal,i===2?6:alloy);
+        }
+        for(const d of [.753,.798,.849])band(d,d+.019,.042,midnight);
+        band(.925,.951,.049,midnight);band(.908,.921,.045,accent,6);
+      }else if(k.ranged==='hush'){
+        barrel(.46,.72,.067,.059,fold,alloy);
+        for(const d of [.52,.59,.66])barrel(d,d+.012,.068,.064,[111,166,135],alloy);
+        const patina=[66,118,106];
+        panels([[-.177,.044,.049,0,.032],[-.087,.083,.101,0,.018],[.186,.082,.096,0,.017],
+          [.37,.061,.053,0,.033],[.477,.048,.037,0,.03]],patina);
+        for(const s of [-1,1]){
+          panels([[-.112,.012,.035,s*.079,.037],[.004,.012,.066,s*.081,.023],[.126,.01,.048,s*.078,.044],[.24,.006,.012,s*.078,.063]],seal,leather);
+          for(let j=0;j<3;j++)tube(at(-.06+.04*j,s*.093,.015),at(-.031+.04*j,s*.093,.052),.007,.007,j?patina:accent,j?alloy:6,6);
+          tube(at(.217,s*.08,.041),at(.442,s*.048,.012),.009,.005,brass,alloy);
+        }
+        housing(-.147,.141,.03,.018,seal,0,.112);
+        display(-.155,.109,.033,FieldKit.availableShots(k),5,accent);
+        band(.493,.52,.071,patina);band(.66,.71,.068,midnight);band(.684,.69,.069,accent,6);
+      }else if(k.hasHeavy&&k.heavySelected){
+        for(const side of [-1,1]){
+          panels([[.09,.018,.03,side*.08,.065],[.26,.064,.077,side*.15,.078],
+            [.50,.048,.062,side*.17,.085],[.79,.011,.015,side*.13,.065]],midnight);
+          tube(at(.24,side*.205,.108),at(.51,side*.21,.11),.022,.017,accent,6);
+          tube(at(.51,side*.21,.11),at(.79,side*.13,.065),.017,.007,accent,6);
           tube(at(.18,side*.078,0),at(.62,side*.065,0),.037,.027,metal,alloy);
           tube(at(.23,side*.109,.004),at(.53,side*.091,.004),.010,.008,[173,156,236],6);
         }
         barrel(.61,.71,.077,.068,seal,alloy);barrel(.69,.707,.072,.070,[173,156,236],6);
+      }
+      if(k.ranged==='prism'){
+        for(const sign of [-1,1]){
+          panels([[.11,.034,.054,sign*.081,0],[.35,.061,.085,sign*.153,0],[.66,.038,.053,sign*.22,.012],[.81,.008,.009,sign*.261,.025]],metal,alloy);
+          tube(at(.28,sign*.159,.076),at(.79,sign*.256,.035),.033,.009,accent,6);
+        }
+        band(.55,.72,.074,accent,6);
+      }else if(k.ranged==='nova'){
+        barrel(.28,.45,.091,.219,midnight,alloy);
+        barrel(.45,.59,.219,.148,accent,6);
+        barrel(.59,.68,.148,.08,metal,alloy);
+        for(let i=0;i<6;i++){
+          const p=(x,r)=>at(x,r*Math.cos(i*1.047),r*Math.sin(i*1.047));
+          tube(p(.29,.11),p(.44,.225),.045,.055,metal,alloy);
+          tube(p(.44,.225),p(.72,.157),.055,.024,midnight,alloy);
+          tube(p(.72,.157),p(.78,.13),.024,.013,accent,6);
+        }
+      }
+      if(k.ranged!=='scatter'&&k.ranged!=='lance'&&k.ranged!=='hush'){
+        const trim=focused?[109,86,155]:orange;
+        panels([[-.164,.056,.034,0,.041],[-.082,.081,.053,0,.061],[.216,.081,.045,0,.06],[.303,.073,.038,0,.041]],trim);
+        for(const s of [-1,1]){
+          panels([[-.126,.013,.029,s*.069,.016],[-.067,.027,.074,s*.071,.014],
+            [.123,.023,.064,s*.074,.02],[.209,.011,.047,s*.066,.036]],chalk);
+          housing(-.056,.121,.008,.032,midnight,s*.096,.014);
+          tube(at(-.025,s*.106,.014),at(.082,s*.106,.014),.008,.008,accent,6);
+          disc(-.059,s*.095,.062,.012,metal);
+          panels([[.245,.023,.062,s*.071,.011],[.301,.029,.068,s*.069,.017],
+            [.47,.022,.05,s*.064,.015],[.515,.01,.02,s*.06,.033]],trim);
+          for(const d of [.292,.337,.382])tube(at(d,s*.097,.049),at(d+.019,s*.097,.005),.01,.009,seal,leather,6);
+        }
+        housing(-.11,.17,.049,.022,seal,0,.106);
+        display(-.132,.109,.049,FieldKit.availableShots(k),5,accent);
+        if(!focused){band(.612,.684,.062,chalk,enamel);band(.682,.697,.06,accent,6)}
       }
       tube(at(.015,0,.080),at(.13,0,.080),.025,.029,seal,alloy);
       tube(at(.08,.070,.012),at(.139,.070,.012),.005,.005,lit,6);
       tube(at(.008,0,-.024),at(-.037,0,-.188),.039,.030,seal,leather,12);
       tube(at(.15,0,-.080),at(.32,0,-.080),.034,.034,palm,leather,12);
     }else if(tool===3){
-      const water=k.module==='water',stripe=water?[87,183,190]:[221,154,79];
-      housing(-.19,.20,.115,.112,metal);barrel(.19,.30,.115,.088,seal,alloy);
+      const water=k.module==='water',stripe=water?[31,151,170]:[223,138,49];
+      const signal=water?lit:[255,185,69],level=sampleBars(k);
+      housing(-.19,.20,.115,.112,midnight);barrel(.19,.30,.115,.088,seal,alloy);
       tube(at(.01,0,-.04),at(-.04,0,-.18),.038,.03,seal,leather);
       tube(at(.12,0,-.08),at(.30,0,-.08),.036,.034,palm,leather);
       barrel(.30,.49,.087,water?.055:.12,stripe,alloy);
       barrel(.48,.52,water?.065:.128,water?.065:.128,seal,alloy);
-      tube(at(-.14,.093,-.19),at(-.14,.093,.15),.077,.077,stripe,alloy,12);
-      for(const z of [-.14,.09])tube(at(-.14,.093,z),at(-.14,.093,z+.032),.085,.085,seal,alloy);
-      for(let i=0;i<4;i++)barrel(.32+i*.039,.33+i*.039,.091,.091,metal,alloy);
+      panels([[-.121,.08,.053,0,.072],[-.025,.121,.081,0,.076],
+        [.152,.12,.076,0,.052],[.25,.09,.043,0,.044]],water?ice:stripe);
+      for(const s of [-1,1]){
+        housing(.007,.177,.015,.042,seal,s*.12,.019,leather);
+        for(let i=0;i<4;i++)disc(.037+i*.036,s*.134,.021,.012,i?metal:signal,i?alloy:6);
+      }
+      // Reservoir sight glass and a matching readout facing the wearer.
+      const can=(a,b,r,c,m)=>tube(at(-.132,.113,a),at(-.132,.113,b),r,r,c,m,16);
+      can(-.183,.152,.077,midnight,alloy);
+      for(const z of [-.188,.115]){
+        can(z,z+.035,.086,water?chalk:metal,enamel);
+        can(z+.009,z+.023,.089,stripe,enamel);
+      }
+      for(let i=0;i<8;i++){
+        const z=-.142+i*.031;
+        can(z,z+.025,.079,i<level?stripe:fold,alloy);
+        housing(-.163,-.101,.008,.008,i<level?signal:metal,.192,z+.012,i<level?6:alloy);
+      }
+      for(const x of [-.194,-.07])tube(at(x,.166,-.16),at(x,.166,.124),.009,.009,metal,alloy);
+      display(-.198,.117,.075,level,8,signal);
+      housing(-.207,-.18,.093,.072,fold);
+      housing(-.213,-.205,.084,.064,seal,0,0,leather);
+      for(const y of [-.066,.066])for(const z of [-.042,.042])disc(-.214,y,z,.008,metal,alloy,0);
+      disc(-.215,0,0,.053,metal,alloy,0);
+      disc(-.221,0,0,.044,midnight,enamel,0);
+      disc(-.228,0,0,.033,stripe,enamel,0);
+      if(water){
+        tube(at(-.236,0,.02),at(-.236,0,-.008),.002,.014,ice,enamel,8);
+        disc(-.236,0,-.008,.014,ice,enamel,0);
+      }else{
+        for(const [y,z] of [[0,.012],[-.013,-.009],[.013,-.009]])disc(-.236,y,z,.009,ice,enamel,0);
+      }
+      can(.15,.157,.065,seal,leather);can(.157,.165,.049,metal,alloy);
+      can(.165,.171,.035,stripe,enamel);
+      for(const z of [-.119,-.057,.005,.067])housing(-.214,-.204,.014,.005,metal,.112,z);
+      for(const s of [-1,1])tube(at(-.151,s*.066,.109),at(.076,s*.066,.153),.011,.01,metal,alloy);
+      band(.242,.274,.11,metal);band(.275,.29,.104,signal,6);
+      if(water){
+        for(let i=0;i<4;i++)band(.32+i*.039,.335+i*.039,.093-i*.006,i===3?ice:metal);
+        band(.489,.507,.07,ice,enamel);
+      }else{
+        for(let i=0;i<10;i++){
+          const a=i*tau/10,radial=(x,r)=>at(x,r*Math.cos(a),r*Math.sin(a));
+          tube(radial(.3,.095),radial(.487,.128),.01,.014,midnight,alloy,6);
+        }
+        band(.484,.497,.14,metal);band(.499,.509,.135,signal,6);
+      }
+      if(k.signatureReader){
+        housing(.025,.173,.052,.04,midnight,0,.165);
+        tube(at(.142,0,.171),at(.207,0,.171),.049,.043,chalk,enamel,12);
+        tube(at(.206,0,.171),at(.214,0,.171),.035,.028,cyan,visor,12);
+        disc(.024,0,.167,.025,lit,6,0);
+      }
     }else{
-      housing(-.20,.22,.129,.124,orange);barrel(.19,.39,.118,.082,metal,alloy);
+      const ochre=[228,143,37];
+      housing(-.20,.22,.129,.124,midnight);barrel(.19,.39,.118,.082,metal,alloy);
+      panels([[-.21,.089,.067,0,.031],[-.145,.137,.085,0,.06],
+        [.074,.14,.097,0,.056],[.181,.113,.072,0,.051],[.247,.092,.05,0,.032]],ochre);
+      band(.218,.254,.129,seal);band(.258,.28,.121,ochre,enamel);
+      band(.324,.354,.105,seal);band(.357,.373,.1,brass);
+      housing(-.219,-.185,.101,.069,fold);
+      disc(-.219,0,0,.058,seal,leather,0);
+      disc(-.226,0,0,.042,brass,alloy,0);
+      disc(-.233,0,0,.028,midnight,alloy,0);
       tube(at(.007,0,-.040),at(-.037,0,-.186),.038,.031,seal,leather,12);
       tube(at(.09,0,-.12),at(.31,0,-.12),.044,.042,seal,leather);
       for(const side of [-1,1]){
-        tube(at(-.15,side*.13,.055),at(.19,side*.13,.055),.016,.018,metal,alloy);
-        for(const x of [-.10,-.04,.02])tube(at(x,side*.128,.02),at(x+.025,side*.13,-.05),.009,.009,seal);
+        panels([[-.204,.01,.03,side*.104,-.05],[-.129,.022,.07,side*.12,-.04],
+          [.098,.022,.06,side*.12,-.043],[.204,.012,.044,side*.107,-.026]],metal);
+        housing(-.133,.035,.009,.045,seal,side*.141,.004);
+        for(let j=0;j<4;j++){
+          const x=-.122+.034*j;
+          tube(at(x,side*.153,-.025),at(x+.023,side*.153,.034),.008,.008,j===3?orange:fold,enamel,6);
+        }
+        disc(.112,side*.136,.019,.061,midnight);
+        disc(.112,side*.144,.019,.046,brass);
+        disc(.112,side*.152,.019,.032,seal);
+        disc(.112,side*.16,.019,.016,lit,6);
+        tube(at(-.162,side*.089,.09),at(-.096,side*.089,.166),.016,.016,metal,alloy);
+        tube(at(-.096,side*.089,.166),at(.112,side*.089,.166),.016,.016,midnight,leather);
+        tube(at(.112,side*.089,.166),at(.212,side*.089,.071),.016,.016,metal,alloy);
       }
-      const chuck=drillLength-.26,stroke=chuck-.36;
-      for(let j=0;j<3;j++){
-        const start=.36+stroke*j/3,stop=start+stroke/3,r=.075-j*.014;
-        barrel(start,stop,r,r-.006,metal,alloy);barrel(start,start+.024,r+.018,r+.018,j===0?orange:seal);
-      }
-      barrel(chuck-.03,chuck+.03,.075,.091,brass,alloy);
-      barrel(chuck,drillLength,.076,.024,seal,alloy);
-      const turn=(k.fx?.runTime??0)*39;
-      for(let flute=0;flute<2;flute++)for(let j=0;j<9;j++){
-        const helix=n=>{const u=n/9,r=.076-.041*u,a=turn+flute*Math.PI+u*5.6;return at(chuck+.24*u,r*Math.cos(a),r*Math.sin(a))};
-        tube(helix(j),helix(j+1),.021,.015,flute?brass:shell,alloy,5);
-      }
+      housing(-.134,.09,.048,.009,fold,0,.152);
+      for(let j=0;j<4;j++)housing(-.113+j*.044,-.095+j*.044,.039,.007,metal,0,.166);
+      drillHead();
     }
   }
-  return {model,mount,bodyPose};
+  return {model,mount,bodyPose,bootShadows,footPose,muzzle,batonTip,collectorNozzle,instrumentState,registerAssets,get assetRevision(){return assetRevision+(typeof SloEVA!=='undefined'&&SloEVA.ready?1:0)}};
 })();

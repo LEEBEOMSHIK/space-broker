@@ -1,0 +1,183 @@
+// One ledger owns the four landings. Progress follows discoveries and receipts.
+const Voyage=(()=>{
+  const route=['slo','neve','tal','slo'];
+  const titles=['급수선의 길','얼음 아래의 질소','냉각재 부족','마지막 수송선'];
+  const forms=['brine','quartz','brine',null];
+  // Reinforcement windows exclude intermissions and clearing surviving enemies.
+  const encounters=[
+    {seconds:[73,80,90,96],hp:[13,0,16,34]},
+    {seconds:[78,85,95,101],hp:[14,0,18,38]},
+    {seconds:[83,90,100,106],hp:[15,0,18,38]},
+    {seconds:[88,95,105,111],hp:[16,0,20,44]}
+  ];
+  // Samples calibrate the ship's remote scan. Their drop coordinates are
+  // unrelated to the source on the settlement map.
+  const scans=[
+    [{key:'slo/liquid',label:'수로',count:12,wave:0}],
+    [{key:'neve/liquid',label:'극저온 수로',count:12,wave:0},
+     {key:'neve/vent',label:'분출구',count:30,wave:2}],
+    [{key:'tal/vent',label:'고압 분출구',count:24,wave:2}],
+    []
+  ];
+  function survey(b,dt){
+    const s=b.swarm;
+    const plan=scans[s.leg];
+    if(!plan)return;
+    const log=s.intel??={keys:[],elapsed:0};
+    const goal=plan[log.keys.length];
+    if(!goal)return;
+    const count=b.bag.brine+b.bag.quartz;
+    if(count<goal.count||s.wave<goal.wave||
+       (s.wave===goal.wave&&b.mode!=='intermission'&&(s.chiefWave!==goal.wave||s.chief)))return;
+    log.elapsed+=dt;
+    if(log.elapsed>=10){
+      log.keys.push(goal.key);log.elapsed=0;
+      const m=FieldEnvironment.materials[FieldEnvironment.byKey.get(goal.key).id];
+      s.notice={text:goal.label+' · '+m.name+' 확인 · 승리 시 좌표 저장',until:b.time+4};
+      b.onGear?.('collect');
+    }
+  }
+  function reportReady(b){
+    const s=b.swarm;
+    return b.mode==='won'&&s.leg!==undefined&&s.intel?.keys.length===scans[s.leg].length;
+  }
+  function surveyText(b){
+    const s=b.swarm,plan=scans[s.leg],log=s.intel;
+    if(!plan.length)return '수송선 통과 시점 · '+(b.mode==='won'?4:s.wave+Number(b.mode==='intermission'))+'/4 구간 관측';
+    const goal=plan[log?.keys.length||0];
+    if(!goal)return plan.map(g=>FieldEnvironment.materials[FieldEnvironment.byKey.get(g.key).id].name).join(' · ')+' 좌표 확보';
+    const count=b.bag.brine+b.bag.quartz;
+    return goal.label+'  /  '+(count<goal.count?'시료 회수 '+count+'/'+goal.count:
+      log.elapsed?'성분 분석 '+Math.floor(log.elapsed*10)+'%':(goal.wave+1)+'차 중보스 격파 필요');
+  }
+  function reports(b){
+    if(!reportReady(b))return [];
+    return b.swarm.intel.keys.map(key=>{
+      const point=key.endsWith('/vent')?FieldKit.vent:{x:12,y:PlanetSurface.creek(12)};
+      return {key,x:point.x,y:point.y};
+    });
+  }
+  // These coordinates are in the combat map's ground plane, in metres.
+  const zones=[
+    [],
+    [{x:17,y:12,r:2.6,ice:true},{x:30,y:16,r:2.25,ice:true}],
+    [{x:16,y:16,r:2.7,offset:0},{x:24,y:10,r:2.35,offset:2.4},{x:31,y:14,r:2.7,offset:4.8}],
+    []
+  ];
+  function eruption(zone,clock){
+    const phase=(clock+zone.offset)%7.2;
+    return {warning:Math.max(0,Math.min(1,(phase-5)/1.35)),power:Math.max(0,Math.sin(Math.PI*Math.max(0,phase-6.35)/.85))};
+  }
+  function terrain(b,dt){
+    for(const z of zones[b.swarm.leg]){
+      const push=z.ice?0:eruption(z,b.swarm.clock).power;
+      if(!z.ice&&!push)continue;
+      for(const e of b.enemies){
+        if(e.chief||e.dash||e.hp<=0)continue;
+        const dx=e.x-z.x,dy=e.y-z.y,d=Math.hypot(dx,dy);
+        if(d>=z.r)continue;
+        if(z.ice)e.frostUntil=Math.max(e.frostUntil||0,b.time+.25);
+        else{
+          const step=dt*push*8;
+          e.x+=step*(d?dx/d:1);e.y+=step*(d?dy/d:0);
+        }
+      }
+    }
+  }
+  // Only depleted shields can draw emergency power from recovered samples.
+  // The unmodified kit can divert more charge to the suit.
+  function recoveryRate(k){
+    if(k.meleeId==='gravity'||k.ranged==='nova')return 2;
+    return !k.coil&&!k.meleeId&&!k.heavySelected&&!k.echo&&['pulse','scatter'].includes(k.ranged)?3:1;
+  }
+  function recover(b,amount){
+    if(b.kit.shield>=45)return;
+    const charge=(b.swarm.recycle||0)+amount;
+    b.swarm.recycle=charge%10;
+    b.kit.shield=Math.min(45,b.kit.shield+recoveryRate(b.kit)*Math.floor(charge/10));
+  }
+  // Keep transient callbacks and scene pointers out of localStorage. Sets hold
+  // references to live actors, so save their indices instead of cloning actors.
+  function battleSnapshot(b){
+    const volleys=[];
+    const {hp,supply,...data}=b;
+    const swarm={...b.swarm,chief:undefined,bolts:b.swarm.bolts.map(ray=>{
+      if(!volleys.includes(ray.volley))volleys.push(ray.volley);
+      return {...ray,limit:ray.limit-[...ray.pierced].filter(e=>!b.enemies.includes(e)).length,volley:volleys.indexOf(ray.volley)};
+    })};
+    const json=JSON.stringify({...data,swarm,volleys},(key,value)=>{
+      if(key==='gasBattle'||key==='samples'||key==='region')return undefined;
+      if(value instanceof Set)return {actors:[...value].map(e=>b.enemies.indexOf(e)).filter(i=>i>=0)};
+      return value;
+    });
+    return JSON.parse(json);
+  }
+  function resumeBattle(b,saved){
+    const {kit,volleys,...data}=structuredClone(saved);
+    Object.assign(b.kit,kit); // b.hp closes over the original kit
+    Object.assign(b,data);
+    const s=b.swarm;
+    s.chief=b.enemies.find(e=>e.chief)||null;
+    const actors=ref=>new Set(ref.actors.map(i=>b.enemies[i]));
+    if(s.sweep)s.sweep.hits=actors(s.sweep.hits);
+    if(s.ring)s.ring.hits=actors(s.ring.hits);
+    for(const ray of s.bolts){
+      ray.pierced=actors(ray.pierced);
+      ray.volley=volleys[ray.volley];
+    }
+    b.g.gasBattle=b;
+  }
+  const recipes={
+    buffer:{brine:100,quartz:10},
+    repair:{brine:40,quartz:12}
+  };
+  function craft(v,p,id,commit=false){
+    const cost=recipes[id],hold=v.hold;
+    if(!cost||!v.fights[v.leg])return false;
+    if(id==='buffer'&&(v.buffer||v.leg>=route.length-1))return false;
+    if(id==='repair'&&p.hull>=100)return false;
+    if(!(hold.brine>=cost.brine&&hold.quartz>=cost.quartz))return false;
+    if(commit){
+      hold.brine-=cost.brine;hold.quartz-=cost.quartz;
+      if(id==='buffer')v.buffer=true;
+      else p.hull=Math.min(100,p.hull+30);
+    }
+    return true;
+  }
+  function fresh(){
+    return {leg:0,seconds:0,hold:{},fights:[],dock:null,stores:{},pending:[],mods:{},attempts:0};
+  }
+  function restore(data){
+    if(!data||!Number.isInteger(data.leg)||!route[data.leg]||!Array.isArray(data.fights)||
+       data.fights.length<data.leg||data.fights.length>data.leg+1)return fresh();
+    return {...fresh(),...data};
+  }
+  function task(v,state){
+    const record=key=>state.assays.find(r=>r.key===key);
+    if(!v.leg){
+      if(!record('slo/liquid'))return 'liquid';
+      if(!state.sold||!record('slo/liquid').sold)return 'trade';
+    }else if(v.leg===1){
+      if(!record('neve/liquid'))return 'liquid';
+      if(!record('neve/vent'))return 'vent';
+      if(!record('neve/vent').sold)return 'trade';
+    }else if(v.leg===2){
+      if(!record('neve/liquid')?.sold)return 'trade';
+      if(!record('tal/vent'))return 'vent';
+    }else{
+      return state.convoySold&&record('tal/vent')?.sold?'done':'trade';
+    }
+    return 'depart';
+  }
+  function clearance(v,state,site,mods){
+    if(site===route[v.leg])return '';
+    if(site!==route[v.leg+1]||task(v,state)!=='depart'||!v.fights[v.leg])return '현재 항구의 조사를 먼저 마치세요.';
+    if(site==='neve'&&(!mods.thermal||!mods.cryo))return '극저온 단열층과 단열 호스를 모두 장착하세요.';
+    if(site==='tal'&&!mods.pressure)return '내압 관절을 장착하세요.';
+    return '';
+  }
+  function time(seconds){
+    return Math.floor(seconds/60)+'분 '+String(Math.floor(seconds%60)).padStart(2,'0')+'초';
+  }
+  return {encounters,survey,surveyText,reportReady,reports,recipes,craft,battleSnapshot,resumeBattle,route,titles,forms,zones,eruption,terrain,recoveryRate,recover,fresh,restore,task,clearance,time};
+})();

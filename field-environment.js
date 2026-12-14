@@ -20,6 +20,28 @@ const FieldEnvironment=(()=>{
     {name:'대기에서 산소 분리',input:{air:10},output:'oxygen',product:'산소 보급분'},
     {name:'재배실에 물·탄소 공급',input:{carbon:10,drinking:1},output:'harvest',product:'재배 식량'}
   ];
+  // One survey result covers one sampled source on one planet.
+  const readings=new Map();
+  for(const [site,region] of Object.entries(regions)){
+    readings.set(region,Object.fromEntries(['liquid','vent','ambient'].map(type=>[type,{
+      key:site+'/'+type,id:region[type],origin:region.name+' · '+{liquid:'수로',vent:'분출구',ambient:'대기'}[type],
+      phase:type==='liquid'?'액체':'기체',temperature:type==='liquid'?region.liquidK:type==='vent'?region.ventK:region.temperature
+    }])));
+  }
+  function reading(region,type){return readings.get(region)[type]}
+  const byKey=new Map([...readings.values()].flatMap(sources=>Object.values(sources).map(s=>[s.key,s])));
+  const prices={water:45,liquidNitrogen:80,nitrogen:55,air:35,carbon:50};
+  function coordinates(sample){return 'X '+sample.x.toFixed(1)+' m · Y '+sample.y.toFixed(1)+' m'}
+  function identified(k,sample){return Boolean(k.samples.get(sample.key)?.identified)}
+  function recognizes(k,sample){
+    if(identified(k,sample))return true;
+    if(!k.signatureReader)return false;
+    // Phase comes from the local reading; the reference matches the measured composition.
+    for(const record of k.samples.values()){
+      if(record.identified&&materials[record.sample.id].formula===materials[sample.id].formula)return true;
+    }
+    return false;
+  }
   function limits(mods){return {min:mods.thermal?65:230,max:330,pressure:mods.pressure?420:150}}
   function hazards(region,mods){
     const limit=limits(mods),risks=[];
@@ -28,10 +50,28 @@ const FieldEnvironment=(()=>{
     return risks;
   }
   function unload(k){
-    for(const [id,amount] of [[k.liquidId,k.liquidLitres],[k.gasId,k.gasFill*100]]){
-      if(id&&amount>0)k.stores[id]=(k.stores[id]||0)+amount;
+    for(const [sample,amount] of [[k.liquidSample,k.liquidLitres],[k.gasSample,k.gasFill*100]]){
+      if(!sample||amount<=0)continue;
+      const key=sample.key;
+      if(!k.samples.has(key))k.samples.set(key,{sample,pending:0,identified:false});
+      const record=k.samples.get(key);
+      if(record.identified)k.stores[sample.id]=(k.stores[sample.id]||0)+amount;
+      else record.pending+=amount;
     }
-    k.liquidId=k.gasId=null;k.liquidLitres=k.gasFill=k.flow=0;k.intake=null;
+    k.liquidSample=k.gasSample=null;k.liquidLitres=k.gasFill=k.flow=0;k.intake=null;
+  }
+  function startAnalysis(k,key){
+    const record=k.samples.get(key);
+    if(k.analysis||!record||record.identified||record.pending<=0)return false;
+    k.analysis={key,remaining:3};return true;
+  }
+  function advanceAnalysis(k,dt){
+    if(!k.analysis)return false;
+    k.analysis.remaining-=dt;
+    if(k.analysis.remaining>1e-8)return false;
+    const record=k.samples.get(k.analysis.key),id=record.sample.id;
+    k.stores[id]=(k.stores[id]||0)+record.pending;
+    record.identified=true;record.pending=0;k.analysis=null;return true;
   }
   function available(stores,recipe){
     return Object.entries(recipe.input).every(([id,n])=>(stores[id]||0)+1e-8>=n);
@@ -41,5 +81,5 @@ const FieldEnvironment=(()=>{
     for(const [id,n] of Object.entries(recipe.input))stores[id]=Math.max(0,stores[id]-n);
     stores[recipe.output]=(stores[recipe.output]||0)+1;return true;
   }
-  return {regions,materials,limits,hazards,unload,processes,available,process};
+  return {regions,materials,limits,hazards,reading,identified,recognizes,byKey,prices,coordinates,startAnalysis,advanceAnalysis,unload,processes,available,process};
 })();

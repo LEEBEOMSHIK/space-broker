@@ -23,8 +23,11 @@ const ApproachChart=(()=>{
     const xy=q=>[(q.x-bounds.minX)*w/dx,(q.y-bounds.minY)*h/dy];
     c.drawImage(base,0,0,w,h);c.lineWidth=1;c.strokeStyle='#91b7af32';
     for(let n=1;n<4;n++){c.beginPath();c.moveTo(w*n/4,0);c.lineTo(w*n/4,h);c.moveTo(0,h*n/4);c.lineTo(w,h*n/4);c.stroke()}
-    const [tx,ty]=xy(g.target),[x,y]=xy(p);
-    c.strokeStyle='#ffcb79';c.lineWidth=2;c.beginPath();c.arc(tx,ty,6,0,2*Math.PI);c.stroke();
+    const [x,y]=xy(p);
+    if(g.target){
+      const [tx,ty]=xy(g.target);
+      c.strokeStyle='#ffcb79';c.lineWidth=2;c.beginPath();c.arc(tx,ty,6,0,2*Math.PI);c.stroke();
+    }
     const meet=intercept(g,p);
     if(meet){
       const [ex,ey]=xy(meet);c.strokeStyle='#e2eff0';c.lineWidth=1;c.setLineDash([3,4]);c.beginPath();c.moveTo(x,y);c.lineTo(ex,ey);c.stroke();c.setLineDash([]);

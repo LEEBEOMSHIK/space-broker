@@ -1,0 +1,226 @@
+/* Wave encounter instruments. Layout follows the actual play area. */
+#suitVitals,#ammoBand{display:none}
+.wave-view{
+  --edge:clamp(10px,1.65cqw,32px);
+  --gold:#ffc16b;--teal:#79f5e2;--rim:#a8d5da66;
+  --glass:linear-gradient(116deg,#061421f7,#0a1b2bec 65%,#102639dc);
+  --digit:'Bahnschrift','Segoe UI',system-ui,sans-serif;
+  --number:Consolas,monospace;
+}
+.wave-view #gasHUD{
+  color:#f3faff; font-family:var(--digit);font-variant-numeric:tabular-nums;
+  background:linear-gradient(#030d1c60,transparent 23%,transparent 74%,#040d1bad);
+}
+#game:has(.wave-view) .bridge-header{height:39px;background:#08121c;border-bottom:1px solid #283845}
+#game:has(.wave-view) .bridge-header button{min-height:24px;padding:3px 10px;background:transparent;color:#c1d6e2;border-color:#435462;border-radius:3px}
+#game:has(.wave-view) .bridge-header h1{font-size:12px}
+#game:has(.wave-view) .logo{height:23px;width:23px;border:0}
+#game.river-run:has(.wave-view #gasHUD:not([data-state=ready])){grid-template-rows:auto minmax(0,1fr)}
+#game:has(.wave-view #gasHUD:not([data-state=ready])) #runOrders{display:none}
+.wave-view #gasHUD:before{content:"";position:absolute;inset:0;opacity:var(--hit,0);box-shadow:inset 0 0 4cqw #62dfff88}
+.wave-view #gasHUD.breach:before{box-shadow:inset 0 0 5cqw #ff534a99}
+.wave-view #gasHUD[data-state=ready] #gasWave{font-size:1.25em;word-break:keep-all}
+.wave-view #gasHUD .gas-mission,.wave-view #gearHud,.wave-view #suitToggle,.wave-view #fieldMap{
+  border-radius:0;border:1px solid var(--rim);background:var(--glass);
+  color:#effaff;box-shadow:inset 0 1px #e2feff0d,0 5px 20px #030b1544;
+  font:500 clamp(11px,1cqw,14px)/1.3 var(--digit);font-variant-numeric:tabular-nums;
+}
+.wave-view #gasHUD .gas-mission{
+  left:var(--edge);top:var(--edge);padding:9px 13px 10px;gap:6px;
+  width:clamp(222px,20cqw,296px);max-width:33cqw;border-left:3px solid var(--gold);
+  clip-path:polygon(0 0,calc(100% - 13px) 0,100% 13px,100% 100%,0 100%);
+}
+.wave-view #gasHUD .gas-mission small{font-size:1em;color:#cfdfeb;letter-spacing:.025em}
+.wave-view #gasHUD .gas-mission small:before{content:"";display:inline-block;width:6px;height:6px;background:var(--gold);transform:rotate(45deg);margin:0 8px 2px 1px}
+.wave-view #gasHUD:not([data-state=ready]) :is(#gasCount,#gasWave){display:none}
+#waveClock{display:flex;gap:12px;align-items:center}
+.wave-badge{position:relative;display:grid;place-content:center;justify-items:center;width:4.1em;height:4.1em;flex:none}
+.wave-badge:before,.wave-badge:after{content:"";position:absolute;inset:0;background:var(--gold);clip-path:polygon(50% 0,98% 23%,98% 76%,50% 100%,2% 76%,2% 23%);z-index:-1}
+.wave-badge:after{inset:2px;background:linear-gradient(#2d2a2a,#101b27 60%,#633e26)}
+.wave-view #gasHUD .wave-badge span{font:700 .68em/1.4 var(--digit);letter-spacing:.16em;padding-left:.16em;color:var(--gold)}
+.wave-badge b{font:700 2em/1 var(--digit);letter-spacing:-.04em}
+.wave-data{flex:1;min-width:0}
+.wave-data>div{display:flex;align-items:baseline;gap:4px}
+.wave-data b,.wave-data time{font:700 1.5em/1.1 var(--number);letter-spacing:-.04em}
+.wave-data time{color:var(--gold);margin-left:auto}
+.wave-view #gasHUD .wave-data span{font-size:.97em;color:#c9d9df}
+.wave-data #waveNext{margin-left:auto}
+.wave-steps{margin:5px 0;transform:skew(-25deg)}
+.wave-steps i{flex:1;height:5px;background:linear-gradient(90deg,var(--teal) var(--level),#40515e var(--level))}
+.wave-steps i.current{background:linear-gradient(90deg,var(--gold) var(--level),#85623b var(--level))}
+.wave-view #gasHUD :is(#gasSurvey,#gasCargo){font-size:.97em;line-height:1.25;color:#d9e8ee}
+.wave-view #gasHUD #gasSurvey{color:var(--teal);border-top:1px solid #88ced738;padding-top:6px}
+.wave-view #gasHUD #gasSurvey:before{content:'⌖';margin-right:7px}
+.wave-view #gasHUD #gasCargo{font-size:.9em;color:#ffd49a}
+.wave-view #gasHUD .gas-mission{grid-template-columns:minmax(0,1fr)}
+.wave-view #gasHUD #gasCargo{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.wave-view #bankLeader{
+  --boss:#ffbb74;display:flex;align-items:center;gap:10px;top:var(--edge);left:50%;transform:translateX(-50%);padding:9px 22px 10px 14px;
+  width:clamp(310px,36cqw,650px);max-width:calc(100cqw - 502px);
+  border-top:1px solid #edb59899;clip-path:polygon(0 0,100% 0,calc(100% - 12px) 100%,12px 100%);
+  background:linear-gradient(100deg,#0c121ef5,#291d28ef 55%,#10121be0);font-size:clamp(11px,1cqw,15px)
+}
+.wave-view #bankLeader.ruptured{--boss:#ff8677;border-color:var(--boss)}
+.wave-view #bankLeader .crown-mark{color:var(--boss);width:3.9em;flex:none;filter:drop-shadow(0 0 7px #ff873442)}
+.wave-view #bankLeader section{flex:1;min-width:0}
+.wave-view #bankLeader :is(header,footer){height:auto;margin:0;padding:0;border:none;display:flex;gap:6px;justify-content:space-between;align-items:center;color:#fff4e7;background:none;font:inherit;white-space:nowrap}
+.wave-view #leaderTitle{font-size:1.34em;line-height:1.2;letter-spacing:.04em}
+.wave-view #leaderPercent{font:700 1.35em var(--number);color:var(--boss)}
+.wave-view #bankLeader .crown-track{height:9px;position:relative;margin:5px 0;transform:skew(-22deg);background:#5a3a43;mask:repeating-linear-gradient(90deg,#000 0 calc(10% - 2px),transparent 0 10%)}
+.wave-view #leaderHealth,.wave-view #leaderTrail{display:block;height:100%;position:absolute;inset:0;transition:none;background:linear-gradient(90deg,#f8584e,var(--boss));box-shadow:inset 0 2px #fffaeb55}
+.wave-view #leaderTrail{width:var(--level);background:#fff4ca;transition:width .35s .1s}
+.wave-view #leaderStage{color:var(--boss)}
+.wave-view #leaderPhase{font-size:1em;color:#ffedcd}
+.wave-view #gasHUD[data-prompt=evade] #leaderPhase{color:#ff9d84;font-weight:700}
+.wave-view #fieldMap{top:var(--edge);right:var(--edge);border-top:2px solid #66d7d1;clip-path:polygon(0 0,100% 0,100% 100%,12px 100%,0 calc(100% - 12px))}
+.wave-view #fieldMap:not(.expanded):not(.folded){width:clamp(126px,14cqw,228px)}
+.wave-view #fieldMap button{font-size:.98em;border-color:#7ac6dc35;color:#d5eeef}
+.wave-view #fieldMap:not(.expanded) small{display:none}
+.wave-view #fieldMap:not(.folded,.expanded):after{content:"";position:absolute;bottom:0;left:0;width:100%;aspect-ratio:360/234;pointer-events:none;
+  background:radial-gradient(circle,transparent 27%,#b7f5ff33 27.5%,transparent 28.4%,transparent 46%,#b7f5ff28 46.5%,transparent 47.4%),
+  linear-gradient(90deg,transparent 49.65%,#a6efff2e 49.65% 50.35%,transparent 50.35%)}
+.wave-view #mapPlanet{font-weight:700}
+.wave-view #fieldMap #mapZoom{color:var(--teal)}
+
+/* Suit rails and support instruments */
+.wave-view #suitHud{left:var(--edge);bottom:var(--edge);width:clamp(253px,24cqw,350px)}
+.wave-view #suitToggle{
+  display:grid;grid-template-columns:1fr repeat(3,2.35em);gap:5px;align-items:center;width:100%;
+  clip-path:polygon(0 0,calc(100% - 15px) 0,100% 15px,100% 100%,0 100%);
+  padding:9px 13px 8px;border-bottom:2px solid var(--teal);
+}
+.wave-view #suitToggle .suit-integrity,.wave-view #suitToggle #hpDial,.wave-view #suitToggle #shieldDial{display:none}
+.wave-view #suitToggle .dial{height:2.35em;width:2.35em;background-color:#0b1622}
+.wave-view #suitToggle .dial svg{width:1.35em;height:1.35em}
+.wave-view #suitVitals{display:grid;grid-column:1/-1;gap:4px}
+.wave-view #suitVitals>span{display:grid;align-items:center;gap:7px;grid-template-columns:1.35em 3.1em 1fr 3.2em;font-weight:600;white-space:nowrap;text-align:left}
+#suitVitals svg{width:1.35em;fill:none;stroke:var(--rail);stroke-width:2;stroke-linejoin:round}
+#suitVitals b{color:var(--rail);text-align:right;font:700 1.19em/1.15 var(--number)}
+#suitVitals i{position:relative;height:.64em;transform:skew(-22deg);background:#43536899;
+  mask:repeating-linear-gradient(90deg,#000 0 calc(10% - 2px),transparent 0 10%)}
+#suitVitals i:before,#suitVitals i:after{content:'';position:absolute;inset:0;width:var(--level);background:var(--rail);box-shadow:inset 0 2px #fff4}
+#suitVitals i:before{background:#fff3ce;transition:width .4s .1s}
+#shieldMeter{--rail:#77dcff}
+#durabilityMeter{--rail:#ffca73}
+#hpMeter{--rail:#ff8179}
+#suitVitals .depleted{--rail:#8799ae}
+.wave-view #suitToggle:before{content:'[ I ]  우주복 진단';grid-row:2;font:600 .94em var(--digit);color:#b1c7d6;letter-spacing:.03em;text-align:left}
+.wave-view #suitHud[data-integrity=critical] #durabilityMeter{--rail:#ff7562}
+.wave-view #suitHud[data-integrity=critical] #suitToggle{border-bottom-color:#ff735c}
+.wave-view #suitDetails,.wave-view #suitWarning{background:var(--glass);border-color:var(--teal)}
+.wave-view #suitWarning{border-color:#ff7757;background:#381b20ee}
+.wave-view #gearHud{
+  bottom:var(--edge);right:var(--edge);width:clamp(248px,23cqw,345px);
+  padding:8px 13px 10px;border-bottom:2px solid var(--ink);--ink:var(--teal);
+  clip-path:polygon(15px 0,100% 0,100% 100%,0 100%,0 15px);
+}
+.wave-view #gearHud[data-tone=low]{--ink:#ffc15e}
+.wave-view #gearHud[data-tone=empty]{--ink:#ff8679}
+.wave-view #gearHud .gear-top{gap:8px}
+.wave-view #gearHud svg{width:4.9em;filter:drop-shadow(0 0 5px #4fe9de36)}
+.wave-view #gearName{font-size:1.05em;font-weight:700}
+.wave-view #gearCount{font:700 2.75em/1.2 var(--digit);color:#f8fffe;letter-spacing:-.04em}
+.wave-view #gearHud[data-tone]:not([data-tone=ready]) #gearCount{color:var(--ink)}
+.wave-view #gearHud[data-item$=aton] #gearCount{font-size:1.7em}
+.wave-view #gearHud .gear-line{margin:6px 0 4px;font-size:.98em}
+.wave-view #ammoBand{display:block;height:.8em;transform:skew(-22deg);background:#41546299;mask:repeating-linear-gradient(90deg,#000 0 calc(5% - 2px),transparent 0 5%)}
+#ammoBand i{display:block;height:100%;width:var(--level);background:var(--ink);box-shadow:inset 0 2px #fff4}
+.wave-view #gearHud .gear-track{height:2px}
+.wave-view #gearMelee{display:none}
+.wave-view #gearAlert{font-size:.95em}
+.wave-view #gearHud[data-tone=ready] #gearAlert:not([hidden]){display:none}
+.wave-view #gearHud:after{content:'SPACE 발사   /   R 전환   /   Q · T 교체';display:block;margin-top:6px;color:#b1c7d6;font-size:.87em;letter-spacing:.015em;white-space:pre}
+.wave-view #gearHud:has(#ammoBand[hidden]):after{content:'SPACE 근접   /   R 전환   /   Q · T 교체'}
+/* Two independent cooldowns remain legible during warning and recovery frames. */
+#waveKeys{display:flex;position:absolute;bottom:var(--edge);left:50%;transform:translateX(-50%);gap:6px;
+  font:600 clamp(11px,1cqw,14px)/1.2 var(--digit);font-variant-numeric:tabular-nums}
+#waveKeys>div{position:relative;display:grid;grid-template-columns:1.6em 2.45em 1fr;grid-template-rows:auto auto;align-items:center;gap:3px 6px;
+  padding:7px 10px 9px;color:var(--teal);background:var(--glass);border-top:1px solid var(--rim);min-width:12em;white-space:nowrap}
+#waveKeys kbd,#waveKeys svg{grid-row:1/3}
+#waveKeys kbd{background:#bedbe312;box-shadow:none;min-width:0;min-height:0;border:1px solid #c9ebff77;color:white;border-radius:3px;text-align:center;padding:2px;font:700 1em var(--number)}
+#waveKeys svg{width:100%;max-height:2em}
+#waveKeys span{color:white}
+#waveKeys b{font-size:.93em;font-weight:600}
+#waveKeys>div:after{content:'';position:absolute;bottom:0;width:var(--level);height:3px;background:currentColor}
+#waveKeys>div[data-status=cool]{color:#ffc377}
+#waveKeys>div[data-status=active]{color:#7bdaff;background:#104359f7}
+#waveKeys>div[data-status=active]:after{width:100%}
+.wave-view #gasHUD .gas-orders{
+  bottom:calc(var(--edge) + clamp(58px,5cqw,78px));left:50%;right:auto;
+  transform:translateX(-50%);text-align:center;justify-items:center;max-width:calc(100cqw - max(550px,52cqw));
+  background:linear-gradient(90deg,transparent,#071424e8 12% 88%,transparent);border:0;
+  padding:6px 23px;word-break:keep-all;font-size:clamp(11px,1.04cqw,15px)
+}
+.wave-view #gasHUD .gas-orders b{font-size:1em}
+.wave-view #gasHUD:not([data-state=combat]):not([data-state=intermission]) .gas-orders{bottom:var(--edge)}
+.wave-view #gasHUD[data-state=combat]:not([data-prompt=loot]) #gasControls,
+.wave-view #gasHUD[data-prompt=quiet] .gas-orders,
+.wave-view #gasHUD.guide-off[data-state=combat]:not([data-prompt=loot]) .gas-orders{display:none}
+.wave-view #gasHUD .gas-orders button{justify-self:center}
+.wave-view #gasHUD[data-prompt=evade] #gasHint{color:#ffb096}
+.wave-view #gasHUD[data-prompt=block] #gasHint{color:#94f9ff}
+.wave-view #gasHUD[data-prompt=loot] #gasHint{color:var(--gold)}
+@container play-area (max-width:935px){
+  .wave-view #suitHud{width:213px}
+  .wave-view #suitToggle{padding:7px 8px}
+  .wave-view #gearHud{width:210px;padding:7px 8px}
+  .wave-view #gearHud svg{width:3em}
+  .wave-view #gearHud .gear-top{gap:5px}
+  .wave-view #gasHUD .gas-orders{max-width:calc(100cqw - 470px)}
+  .wave-view #bankLeader{left:53%;max-width:calc(100cqw - 435px);padding:7px 13px;gap:5px}
+  .wave-view #bankLeader .crown-mark{width:2.8em}
+  #waveKeys>div{min-width:10.6em;gap:3px;padding:6px 7px 8px}
+}
+@container play-area (max-width:740px){
+  .wave-view #bankLeader{max-width:calc(100cqw - 380px);padding:6px 10px;left:55%}
+  .wave-view #bankLeader .crown-mark{display:none}
+  .wave-view #gasHUD .gas-mission{padding:6px 9px;gap:4px}
+  .wave-view #gasHUD .gas-orders{bottom:116px;max-width:65cqw}
+  .wave-view #gasHUD:not([data-state=combat]):not([data-state=intermission]) .gas-orders{bottom:110px}
+  .wave-view #suitHud,.wave-view #gearHud{width:30cqw}
+  .wave-view #gearHud svg{display:none}
+  .wave-view #gearHud:after{display:none}
+  .wave-view #suitToggle:before{content:'[ I ] 진단'}
+  #waveKeys>div{min-width:0;grid-template-columns:1.6em 2.3em;text-align:center}
+  #waveKeys span{display:none}
+  #waveKeys b{grid-column:1/-1}
+}
+@container play-area (max-width:610px){
+  .wave-view #gasHUD .gas-mission{width:32cqw;padding:6px;gap:4px}
+  .wave-view #gasHUD .gas-mission small,.wave-view .wave-badge span,.wave-view #waveThreats{display:none}
+  .wave-view #gasHUD #gasCargo{display:none}
+  .wave-view #waveClock{gap:4px}
+  .wave-view .wave-badge{width:2.45em;height:2.45em}
+  .wave-view .wave-badge b,.wave-view .wave-data b,.wave-view .wave-data time{font-size:1.1em}
+  .wave-view #bankLeader{top:9px;left:53%;width:34cqw;max-width:34cqw;padding:5px 8px;font-size:10px}
+  .wave-view #leaderTitle{font-size:1.1em}
+  .wave-view #leaderStage{display:none}
+  .wave-view #bankLeader footer{justify-content:center}
+  .wave-view #suitHud,.wave-view #gearHud{width:33cqw}
+  .wave-view #suitToggle{grid-template-columns:1fr repeat(3,1.8em);padding:4px;gap:3px}
+  .wave-view #suitVitals>span{gap:3px;grid-template-columns:1.2em 2.9em 1fr 2.7em;font-size:10px}
+  .wave-view #suitVitals b{font-size:1em}
+  .wave-view #gearHud{font-size:10px;padding:6px}
+  .wave-view #gearCount{font-size:2.2em}
+  .wave-view #gearHud .gear-line{margin:3px 0;white-space:normal}
+  .wave-view #suitToggle:before{content:'I';font-size:10px}
+  .wave-view #suitToggle .dial{width:1.8em;height:1.8em}
+  .wave-view #suitToggle .dial svg{width:1.05em;height:1.05em}
+  .wave-view #fieldMap:not(.expanded):not(.folded){width:23cqw}
+  .wave-view #gasHUD .gas-orders{bottom:96px;max-width:80cqw}
+}
+@container play-area (max-width:480px){
+  .wave-view #suitHud,.wave-view #gearHud{width:39cqw}
+  .wave-view #waveKeys{display:grid;gap:2px}
+  .wave-view #waveKeys>div{grid-template-columns:1.5em auto;min-width:0;font-size:10px;padding:3px 4px 5px}
+  .wave-view #waveKeys svg,.wave-view #waveKills,.wave-view #waveClock .wave-data>div:first-child{display:none}
+  .wave-view #waveKeys b{grid-column:2;grid-row:1/3}
+  .wave-view #bankLeader{left:53%;padding:4px 7px}
+  .wave-view #leaderPercent{font-size:1em}
+  .wave-view #fieldMap:not(.expanded) kbd,.wave-view #fieldMap:not(.expanded) #mapFoldIcon{display:none}
+  .wave-view #fieldMap button{padding:3px;font-size:9px}
+}
+@media(prefers-reduced-motion:reduce){
+  .wave-view #leaderTrail,#suitVitals i:before{transition:none}
+  .wave-view #gasHUD:before{display:none}
+}
