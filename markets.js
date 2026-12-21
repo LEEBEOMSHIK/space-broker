@@ -1,9 +1,9 @@
 /* Surface buyers, their local demand, and transmissions from the port network. */
 const Markets=(()=>{
   const ports={
-    slo:{name:'루안',port:'슬로 나루 시장',role:'항로 정보 매입상',color:[174,111,61],hello:'급수선이 곧 출항해요. 길에서 무엇을 확인하셨나요?',rates:{water:1.2}},
-    neve:{name:'이렌',port:'네브 저온 관측소',role:'관측대 정보 매입상',color:[72,132,161],hello:'밖은 춥지요. 어느 지점에서 직접 측정했는지 들려주세요.',rates:{liquidNitrogen:.7,nitrogen:.8,reportSold:1.4,fieldSold:.8}},
-    tal:{name:'바루',port:'탈 분지 정비항',role:'정비항 정보 매입상',color:[108,137,87],hello:'여기는 정비선들이 보급받는 항구입니다. 어떤 소식을 가져오셨나요?',rates:{air:1.2,carbon:.8,sold:1.2,reportSold:.8}}
+    slo:{name:'루안',port:'슬로 나루 시장',role:'항로 정보 매입상',color:[174,111,61],hello:'급수선이 곧 출항해요. 길에서 무엇을 확인하셨나요?',rates:{intelF:1,intelG:1.4,intelH:1,intelI:1.5,intelJ:1,intelK:1.3,intelL:.95,intelA:1.35,intelB:.95,intelC:1.1,intelD:1,water:1.2}},
+    neve:{name:'이렌',port:'네브 저온 관측소',role:'관측대 정보 매입상',color:[72,132,161],hello:'밖은 춥지요. 어느 지점에서 직접 측정했는지 들려주세요.',rates:{intelF:1.4,intelG:1,intelH:1.4,intelI:.9,intelJ:1.3,intelK:1,intelL:1.5,intelA:.85,intelB:1.5,intelC:1.3,intelD:.9,liquidNitrogen:.7,nitrogen:.8,reportSold:1.4,fieldSold:.8}},
+    tal:{name:'바루',port:'탈 분지 정비항',role:'정비항 정보 매입상',color:[108,137,87],hello:'여기는 정비선들이 보급받는 항구입니다. 어떤 소식을 가져오셨나요?',rates:{intelF:1.1,intelG:.9,intelH:.85,intelI:1.15,intelJ:1.2,intelK:1.45,intelL:1,intelA:1.1,intelB:1.15,intelC:.9,intelD:1.45,air:1.2,carbon:.8,sold:1.2,reportSold:.8}}
   };
   const messages={
     surveyTow:{port:'slo',from:'슬로 예인선 → 나루 시장',text:'옛 측량선 신호가 다시 들립니다. 안쪽에는 회전하는 잔해가 있어요. 좌표를 직접 확인한 배는 나루에서 루안을 찾아주세요.'},

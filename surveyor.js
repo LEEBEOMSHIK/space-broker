@@ -16,7 +16,14 @@ const Surveyor=(()=>{
   }
   // Authored channels are normalised to a whole swing, including the return to guard.
   // Each joint can lead or trail the contact without moving the damage window.
-  function motion(t,id){
+  function motion(t,id,form){
+    if(form){
+      const stroke=CrewStroke.swing(form,t);
+      const {hip,turn,drive,low,high,plant}=stroke;
+      return {stroke,hips:hip,shoulders:turn,plant,drive,slam:true,raise:high*1.5,
+        shift:[.154*drive-.083*high,.103*hip,-.072-.31*low-.042*drive+.054*high],
+        tilt:.13+.85*low+.125*drive-.46*high};
+    }
     const pulse=(a,b,c,d)=>ease((t-a)/(b-a))*(1-ease((t-c)/(d-c)));
     const moon=id==='moon',slam=id==='gravity',coil=id==='coil';
     if(slam){
@@ -44,21 +51,23 @@ const Surveyor=(()=>{
   // Build the boot around a contact point on its sole, not the ankle.
   // The trailing foot can roll and pivot while its toe stays put.
   function footPose(g,pose,sign){
-    const lead=sign<0,{plant,raise}=pose.action;
+    const {plant,raise,stroke}=pose.action;
+    const guard=stroke?.lead?stroke:null;
+    const lead=guard?sign===guard.lead:sign<0;
     const pace=Math.min(1,(g.speed||0)/4.8),stride=g.stride||0;
     const liftPhase=Math.sin(Math.PI*plant),roll=pose.drive*(1-pace);
-    const distance={baton:.18,moon:.12,coil:.21,gravity:.20}[pose.variant]??.18;
-    const baseYaw=lead?-.11:.33;
-    const yaw=(1-pace)*baseYaw-(lead?0:.24*roll);
+    const distance={baton:passes[pose.profile?.id]?.step??.18,moon:.12,coil:.21,gravity:pose.action.stroke?.step??.20}[pose.variant]??.18;
+    const baseYaw=guard?sign*(lead?.082:guard.toe):lead?-.11:.33;
+    const yaw=(1-pace)*baseYaw-(lead?0:(guard?sign:1)*.24*roll);
     const pivot=lead?.06:.19;
-    const x=-.035-sign*.16*1.13+(lead?distance*plant+(pose.track?.travel||0):0)+pivot*Math.cos(baseYaw);
-    const y=sign*.23+pivot*Math.sin(baseYaw);
+    const x=-.035+(lead?1:-1)*(guard?.split??.1808)+(lead?distance*plant+(pose.track?.travel||0):0)+pivot*Math.cos(baseYaw);
+    const y=sign*(guard?.width??.23)+pivot*Math.sin(baseYaw);
     const p=g.gasBattle?.p,c=Math.cos(g.facing||0),s=Math.sin(g.facing||0);
     const terrain=p&&typeof PlanetSurface!=='undefined'?PlanetSurface.height:null;
     const ground=(u,v)=>terrain?terrain(p.x+u*c-v*s,p.y+u*s+v*c):0;
     const level=ground(x,y)-ground(0,0);
     const slope=Math.atan2(ground(x-.16*Math.cos(yaw),y-.16*Math.sin(yaw))-ground(x+.16*Math.cos(yaw),y+.16*Math.sin(yaw)),.32);
-    const lift=lead?.074*liftPhase:0;
+    const lift=lead?(guard?Math.min(.092,.026+.17*distance):.074)*liftPhase:0;
     const stepUp=lead&&pose.take ? .034*liftPhase*pose.take.fade : 0;
     const pitch=(1-pace)*(slope+(lead?-.22*liftPhase*(2*plant-1):.37*roll+.044*raise));
     const u=[Math.cos(yaw),Math.sin(yaw),0],v=[-u[1],u[0],0];
@@ -69,9 +78,21 @@ const Surveyor=(()=>{
     const heel=between(ankle,walk,pace);
     pose.catchStep(sign,heel,[0,0,0]);
     const point=([a,b,h])=>offset(offset(offset(heel,forward,a),v,b),normal,h);
-    return {heel,point,yaw,weight:Math.max(.12,1-7*Math.max(0,point([.07,0,-.116])[2]-level))};
+    return {heel,point,yaw,roll:!lead?(pose.action.heel||0)*(1-pace):0,weight:Math.max(.12,1-7*Math.max(0,point([.07,0,-.116])[2]-level))};
+  }
+  // Finish the braking step before the boots turn to the melee stance.
+  function stepWeight(g,k){
+    const step=g.crewStep;
+    if(!step||step.footwork||k.tool!==0||step.shuffle||(!k.fx&&step.pivot))return 1;
+    const brake=step.stop?1-ease((step.stop.time-.32)/.25):0;
+    return Math.max(ease(step.move/.36),brake);
   }
   function bootShadows(g,k){
+    const feet=g.crewStep?.feet;
+    if(feet&&g.crewStep.id===g.gasBattle.swarm?.crew?.major&&(stepWeight(g,k)>.5)){
+      return feet.flatMap(f=>[f.x+.066*Math.cos(f.angle),f.y+.066*Math.sin(f.angle),
+        f.angle,Math.max(.04,1-f.lift*6)]);
+    }
     const pose=bodyPose(g,k),p=g.gasBattle.p;
     const a=k.fx?.yaw??g.facing,c=Math.cos(a),s=Math.sin(a);
     return [-1,1].flatMap(sign=>{
@@ -103,18 +124,32 @@ const Surveyor=(()=>{
   }
   function bodyPose(g,k){
     const fx=k?.fx,baton=fx?.tool===0,rifle=k?.tool===1;
-    const t=baton?Math.max(0,1-fx.life/(fx.duration||FieldKit.tools[0].interval)):0;
+    const t=baton?(fx.bite||fx.retimed?PersonalRig.phase(fx,g.gasBattle.time):Math.max(0,1-fx.life/(fx.duration||FieldKit.tools[0].interval))):0;
     const variant=baton&&fx.variant||k?.meleeId||(k?.coil?'coil':'baton');
     const active=k?.tool===0&&!!(g.gasBattle?.swarm||k?.meleeId||baton&&fx.variant);
-    const action=active?motion(t,variant):null;
+    const dedicated=g.gasBattle?.swarm?.personal&&g.gasBattle.swarm.crew.major;
+    const form=dedicated|| (baton&&variant==='gravity'?fx.stroke:null);
+    const movement=phase=>dedicated?PersonalRig.stroke(dedicated,phase,baton?fx:null):motion(phase,variant,form);
+    const action=active?movement(t):null;
     const previous=fx?.previous??g.gasBattle?.practice?.previous;
-    const track=action&&!previous&&typeof SloActions!=='undefined'?SloActions.sample(variant,t):null;
-    const take=action&&!fx?.classic?capture(variant,t):null;
+    const track=action&&!form&&!previous&&typeof SloActions!=='undefined'?SloActions.sample(variant,t):null;
+    const take=action&&!form&&!fx?.classic?capture(variant,t):null;
     const mix=(a,b,amount=1)=>a+(b-a)*take.fade*amount;
     const hips=action?.hips??loadCurve(t,.28,.54),shoulders=action?.shoulders??loadCurve(t,.37,.62);
     const drive=action?.drive??ease((t-.29)/.28)*(1-ease((t-.69)/.31));
     const age=fx?.tool===1?Math.max(0,(fx.duration??.24)-fx.life):0;
-    const impulse=fx?.recoil??(fx?.enhanced?1.4:1);
+    const major=g.gasBattle?.swarm?.crew?.major;
+    const style=major==='rush'?1:major==='gun'?-1:0;
+    const weaponMotion=dedicated&&rifle?PersonalRig.firingPose(dedicated,g.gasBattle.swarm.personal,g.gasBattle.time):null;
+    const pattern=fx?.pattern&&CrewStroke.set[fx.pattern];
+    const personalKick={rush:.77,gun:1.38,bot:.34,matter:.2,well:1.03,life:1.13,wall:.52,time:.22};
+    const impulse=pattern?pattern.kick:(fx?.recoil??(fx?.enhanced?1.4:1))*(1+.34*style);
+    const recoilAt=(peak,len)=>dedicated&&pattern?
+      personalKick[dedicated]*ease(age/peak)*(1-ease((age-peak)/len)):
+      pattern?pattern.fire.reduce((v,[start])=>{
+      const elapsed=age-start;
+      return v+ease(elapsed/peak)*(1-ease((elapsed-peak)/len));
+    },0)*impulse:0;
     const heavy=fx?.variant==='scatter';
     const carriage=heavy?ease(age/.032)*(1-ease((age-.07)/.28)):0;
     // The stock loads one shoulder before the rib cage yields. The support hand
@@ -123,8 +158,8 @@ const Surveyor=(()=>{
     const foldArm=heavy?ease((age-.042)/.095)*(1-ease((age-.17)/.255)):0;
     const sag=heavy?ease((age-.135)/.14)*(1-ease((age-.402)/.195)):0;
     const lift=heavy?ease((age-.315)/.10)*(1-ease((age-.51)/.15)):0;
-    const kick=heavy?1.12*ease((age-.032)/.063)*(1-ease((age-.115)/.16)):rifle&&fx?.tool===1?impulse*ease(age/.042)*(1-ease((age-.042)/.195)):0;
-    const absorb=heavy?1.18*ease((age-.056)/.083)*(1-ease((age-.16)/.33)):rifle&&fx?.tool===1?impulse*ease(age/.083)*(1-ease((age-.083)/.157)):0;
+    const kick=pattern?recoilAt(.034,.117):heavy?1.12*ease((age-.032)/.063)*(1-ease((age-.115)/.16)):rifle&&fx?.tool===1?impulse*ease(age/.042)*(1-ease((age-.042)/.195)):0;
+    const absorb=weaponMotion?0:pattern?recoilAt(.072,.158):heavy?1.18*ease((age-.056)/.083)*(1-ease((age-.16)/.33)):rifle&&fx?.tool===1?impulse*ease(age/.083)*(1-ease((age-.083)/.157)):0;
     const brace=rifle?1:0,runTime=fx?.runTime??0;
     const load=fx?.vein?ease(runTime/.065)*ease(fx.life/.12):0;
     const hammer=load*(.34*Math.sin(runTime*77)+.19*Math.sin(runTime*43)+
@@ -138,7 +173,7 @@ const Surveyor=(()=>{
     const rest=active?(1-ease(t/.18)+ease((t-.81)/.19))*(1-Math.min(1,(g.speed||0)/4.8)):0;
     const breath=rest*Math.sin(clock*2.47),swayIdle=rest*Math.sin(clock*1.37);
     const delay=.058*(track?1-ease((t-.88)/.12):1);
-    const lag=active?motion(Math.max(0,t-delay),variant):null;
+    const lag=active?movement(Math.max(0,t-delay)):null;
     let roll=active?.093*shoulders-.14*drive+.066*lag.drive+.018*swayIdle:0;
     if(action){
       const transfer=Math.sin(Math.PI*action.plant);
@@ -161,9 +196,11 @@ const Surveyor=(()=>{
       roll+=track.bank;
     }
     const shouldered=!!(rifle&&battle?.swarm&&battle.mode==='combat');
-    const hipTurn=shouldered?(g.footYaw??g.facing)-g.facing:0;
+    const footOffset=(g.footYaw??g.facing)-g.facing;
+    const hipTurn=shouldered?Math.atan2(Math.sin(footOffset),Math.cos(footOffset)):0;
     const ageHit=impact?battle.time-impact.time:2;
-    const force=impact?.kind==='strike'?(impact.force??1):0;
+    // A small hit can rock the shoulders without adding stun, slide or camera kick.
+    const force=impact?.kind==='strike'?(impact.small?(impact.material==='quartz'?.84:.69):impact.force??1):0;
     const pulse=(start,peak,end)=>force*ease((ageHit-start)/(peak-start))*(1-ease((ageHit-peak)/(end-peak)));
     // The chest takes the blow first. Weight settles on the catching leg later.
     const recoil=pulse(0,.082,.32)-.27*pulse(.20,.36,.59);
@@ -177,6 +214,39 @@ const Surveyor=(()=>{
     let hipYaw=take?mix(.29*hips+.055,take.hip,.79):action ? .29*hips+.055 : .47*hips-.10*brace+hipTurn;
     let torsoYaw=take?mix(.65*shoulders+.09,take.chest,.82):action ? .65*shoulders+.09 : 1.06*shoulders+(shouldered?.52:rifle&&k.ranged==='scatter'?.38:-.31)*brace+(heavy?.055:.19)*absorb+.36*hipTurn;
     if(track){hipYaw+=track.hip;torsoYaw+=track.turn}
+    if(form&&action){
+      hipYaw=(dedicated?.64:.43)*hips+.055;torsoYaw=shoulders+.09;
+      roll=dedicated?.062*hips+action.bank:.16*hips-.074*drive;
+    }else if(action&&style){
+      // Stagger the hip lead, chest rotation and return around the same contact phase.
+      const load=ease(t/.29)*(1-ease((t-.29)/.19));
+      const pass=ease((t-.36)/.21)*(1-ease((t-.64)/.31));
+      const weight=ease((t-.14)/.26)*(1-ease((t-.54)/.36));
+      torsoYaw+=style*(.25*load-.25*pass);
+      hipYaw+=style*(.14*load-.19*pass);
+      shift[0]+=style*(.037*pass-.029*load);
+      shift[1]+=style*(.056*load-.075*pass);
+      shift[2]-=(style>0?.052:-.03)*weight;
+      roll+=style*(.105*load-.125*pass);
+    }else if(rifle&&style&&!weaponMotion){
+      torsoYaw+=style*(.095+.14*absorb);
+      shift[1]+=style*.047*absorb;
+      shift[2]-=style*.032*absorb;
+    }
+    if(weaponMotion){
+      const r=weaponMotion;
+      torsoYaw+=r.twist;hipYaw+=r.twist*.29;
+      shift[0]+=.38*r.reach-.046*r.load;
+      shift[1]+=.036*r.twist;
+      shift[2]-=r.sink;
+    }else if(pattern){
+      const load=ease(age/.098)*(1-ease((age-.20)/.215));
+      const braced=fx.pattern==='well'?load:fx.pattern==='wall'?absorb*.45:0;
+      torsoYaw+=pattern.cant*(.65*absorb+.24*load);
+      shift[0]+=.102*braced-.055*absorb;
+      shift[2]-=.13*braced+.036*absorb;
+      roll+=pattern.cant*load*.42;
+    }
     const walk=g.locomotion||g.surfaceStep,carryWeight=fieldCarry(g,k);
     if(walk){
       const {wave,gait,run,sway,turn,brake}=walk;
@@ -194,6 +264,92 @@ const Surveyor=(()=>{
     }else if(g.fitting){
       shift[2]+=.035-.046*g.gait;
     }
+    const profile=!assets.character&&typeof CrewSuit!=='undefined'?CrewSuit.motion(g,k):null;
+    if(action&&variant==='baton'&&passes[profile?.id]){
+      const {turn,drop}=passes[profile.id];
+      const load=ease(t/.29)-ease((t-.31)/.205);
+      const follow=ease((t-.39)/.215)*(1-ease((t-.66)/.31));
+      const pass=ease((t-.27)/.22)*(1-ease((t-.565)/.25));
+      torsoYaw+=turn*(load-follow);
+      hipYaw+=turn*.42*(load-follow);
+      roll+=drop*(.21*follow-.24*load);
+      shift[0]+=.19*turn*pass;
+      shift[2]+=.12*drop*(follow-load);
+    }
+    const running=profile?.loco;
+    const arms=running?.arms;
+    const recorded=profile?.take;
+    const swing=recorded?Math.max(profile.gait,running.carry)*(1-recorded.ready):
+      arms&&shouldered&&!fx?running.carry:0;
+    const strideLoad=action&&arms?Math.max(profile.gait,running.carry)*(1-ease(t/.22)+ease((t-.73)/.27)):0;
+    const inertia=running?.load;
+    const carrying=swing+strideLoad;
+    const fit=running?.style;
+    const weightBias=(inertia?.mass||0)*carrying;
+    const runBrace=fit?carrying*(fit.brace+.69*profile.runTilt)+weightBias*fit.give*(.058*arms.load-.042*inertia.drop):0;
+    const overrun=carrying*(inertia?.reach||0);
+    const press=weightBias*(inertia?.press||0);
+    if(profile){
+      // Keep the pelvis over the feet, let the ribs tip into the load and
+      // check the forward travel before the hands finish settling.
+      shift[0]-=.057*weightBias+.096*overrun;
+      shift[2]+=profile.z-.054*weightBias-.024*press-.042*overrun;
+      shift[1]+=profile.sway;
+      if(carrying&&fit){
+        shift[2]-=weightBias*(fit.brace*.48+.026*arms.load*fit.give);
+        // Short legs have less vertical travel before the trailing knee
+        // meets the ground. Limit the extra squat, retaining the foot lock.
+        const shortLeg=Math.max(0,Math.min(1,(-profile.rise-.052)/.084));
+        shift[2]+=shortLeg*weightBias*(.081+.036*arms.load);
+        shift[1]+=.031*weightBias*(arms.roll-.48*inertia.rock);
+        torsoYaw+=carrying*fit.twist+.064*weightBias*fit.give*inertia.rock;
+      }
+      shift[0]-=profile.recoil*.08;
+      torsoYaw+=profile.twist;
+      if(recorded){
+        torsoYaw-=.15+.10*recorded.ready;
+        shift[1]-=.031*recorded.bank;
+      }
+      hipYaw-=profile.twist*.23;
+      if(strideLoad){
+        hipYaw+=strideLoad*running.hipYaw;
+        torsoYaw+=strideLoad*((.19*inertia.mass-.17)*arms.drive-.09*arms.swing)
+          -weightBias*(.71*running.twist+.23+.13*inertia.turn);
+      }
+      if(profile.loco&&!action){
+        hipYaw+=profile.loco.hipYaw-hipTurn;
+        torsoYaw-=.36*hipTurn+(shouldered?.13:0)*profile.gait;
+        if(swing)torsoYaw-=swing*(1-(recorded?.blend||0))*((.24+.7*inertia.mass)*running.twist+.033*arms.drive+.025*arms.fold+.12*(running.turn-arms.turn)+.026*arms.roll)
+          +weightBias*(.19+.085*inertia.turn);
+      }
+    }
+    const dual=dedicated==='rush'&&rifle&&profile;
+    const pair=dual?battle.swarm.personal:null;
+    const wrist=side=>PersonalRig.response(pair,battle.time,side);
+    const follow=dual?wrist(1).shoulder:0,returning=dual?wrist(-1).shoulder:0;
+    const focus=pair?.focus||0;
+    if(dual){
+      // Decouple the sight line from the existing two-handed rifle kick.
+      torsoYaw=.22+.272*focus+.079*(follow-returning)+.042*profile.wave;
+      hipYaw=.046+.17*profile.wave+(running?.stance??.38*hipTurn);
+      shift[0]=-.047-.017*(follow+returning)-.067*profile.gait+.015*profile.wave;
+      shift[1]=.032*profile.wave+.038*(running?.transfer||0)+.032*(running?.turn||0);
+      shift[2]=profile.z-.018-.026*focus-.014*(follow+returning);
+    }
+    if(running?.sideWeight&&!action){
+      const w=running.sideWeight;
+      shift[0]+=running.fore;
+      if(dual){
+        shift[1]+=(running.sway-shift[1])*w;
+        hipYaw+=w*(.046+running.hipYaw-hipYaw);
+        torsoYaw+=.72*running.twist*w;
+      }
+    }
+    if(running&&!action){
+      // Ribs follow the pivot at a shorter delay than the belt. The hands
+      // still use the weapon bearing, even when the pilot is backing away.
+      torsoYaw+=.32*running.stance;
+    }
     const contact=Math.min(1,(fx?.contactAge||0)/.20);
     const check=Math.sin(contact*Math.PI)*(1-contact)*(fx?.enhanced?1.35:1);
     const lean=action?action.tilt+(track?.tilt||0)+(take?take.fade*(.39*take.bend+.034*drive-.11*action.raise):0)+.47*strain+.11*shock-.072*settle-.022*breath:.19*drive+(shouldered?.24:.105)*brace-(heavy?.080:.29)*absorb-.18*check+.28*load-.13*hammer+.47*strain+.11*shock;
@@ -202,15 +358,45 @@ const Surveyor=(()=>{
       return [shift[0]+forward*Math.cos(a)-y*Math.sin(a),shift[1]+forward*Math.sin(a)+y*Math.cos(a),
         .94+shift[2]+h*Math.cos(b)-x*Math.sin(b)];
     }
+    // Keep a slight knee bend at full reach. A world-locked boot on the
+    // downhill side must pull the pelvis with it, not stretch the shin.
+    if(action&&dedicated&&profile?.loco&&g.crewStep?.footwork){
+      const len=.862+profile.rise+1.22*(profile.pelvisLift||0)-.014;
+      for(let pass=0;pass<3;pass++){
+        for(const [i,foot] of profile.loco.feet.entries()){
+          const y=(i?1:-1)*profile.hips*.67;
+          const hip=frame([-.025,y,.925+(profile.pelvisLift||0)+y*profile.loco.hipRoll],hipYaw,0);
+          const toe=.116*Math.sin(foot.roll);
+          const dx=hip[0]-foot.x+toe*Math.cos(foot.yaw),dy=hip[1]-foot.y+toe*Math.sin(foot.yaw);
+          const dz=hip[2]-.116-foot.lift-Math.abs(Math.sin(foot.roll))*(foot.roll<0?.18:.084);
+          const span=Math.hypot(dx,dy,dz);
+          if(span<=len)continue;
+          const correction=(span-len)/span;
+          shift[0]-=dx*correction;
+          shift[1]-=dy*correction;
+          shift[2]-=dz*correction;
+        }
+      }
+    }
     const upper=p=>{
       // Hinge the ribs at the waist. Keep the pelvis on its own rotation.
       const h0=p[2]-.94;
       const ribs=action?[p[0],p[1]*Math.cos(roll)-h0*Math.sin(roll),
         .94+h0*Math.cos(roll)+p[1]*Math.sin(roll)+.006*breath]:p;
-      const v=frame(ribs,torsoYaw+.22*sway*recoil,lean+(walk?.lean||0)-.115*carryWeight);
+      const dip=action&&profile?.id==='rush'?-.18*drive:swing ? swing*(.031*arms.load-.016*arms.catchUp-.136) : 0;
+      const v=frame(ribs,torsoYaw+.22*sway*recoil,dual?.11+.081*profile.gait+.72*(running?.sideWeight||0)*(running?.lean||0)-.047*(follow+returning)+.47*strain:lean+(weaponMotion?.bend||0)+dip+runBrace+.156*weightBias+.26*overrun+.045*press+(profile?.lean||0)+(walk?.lean||0)-.115*carryWeight);
       if(walk){
         v[1]+=(p[2]-.94)*(.215*walk.turn-.31*walk.sway-walk.chestRoll+(walk.sideLean||0));
         v[2]+=p[1]*walk.chestRoll;
+      }
+      if(profile?.loco){
+        v[1]-=h0*profile.loco.roll;
+        v[2]+=p[1]*profile.loco.roll;
+        if(swing){
+          const roll=swing*(.045*arms.fold-.024*arms.drive-.047*arms.roll);
+          v[1]-=h0*roll;
+          v[2]+=p[1]*roll-h0*swing*(.31*arms.compression+.022*arms.load);
+        }
       }
       if(!recoil)return v;
       // Rotate around the waist in the incoming direction, independent of stance yaw.
@@ -220,9 +406,17 @@ const Surveyor=(()=>{
       return v;
     };
     const head=p=>{
+      if(dual){
+        const neck=upper([.015,0,1.54]),pitch=.105+.073*focus-.027*follow;
+        const yaw=.051+.029*profile.wave+.58*(g.lookLead||0);
+        const h=p[2]-1.54,x=(p[0]-.015)*Math.cos(pitch)+h*Math.sin(pitch);
+        return [neck[0]+.018+x*Math.cos(yaw)-p[1]*Math.sin(yaw),
+          neck[1]+x*Math.sin(yaw)+p[1]*Math.cos(yaw),
+          neck[2]+h*Math.cos(pitch)-(p[0]-.015)*Math.sin(pitch)];
+      }
       if(action){
         const neck=upper([.015,0,1.54]),yaw=.064*shoulders-.095*(shoulders-lag.shoulders)+.12*(g.lookLead||0)+.029*swayIdle;
-        const pitch=.083+(track?.look||0)+(take?.fade||0)*.30*(take?.gaze||0)+.13*lag.drive-.075*action.raise+.23*nod+.048*settle-.012*breath;
+        const pitch=(dedicated?.165+.15*action.raise:.083)+(track?.look||0)+(take?.fade||0)*.30*(take?.gaze||0)+.13*lag.drive-.075*action.raise+.23*nod+.048*settle-.012*breath;
         const h=p[2]-1.54,x=(p[0]-.015)*Math.cos(pitch)+h*Math.sin(pitch);
         return [neck[0]+x*Math.cos(yaw)-p[1]*Math.sin(yaw),neck[1]+x*Math.sin(yaw)+p[1]*Math.cos(yaw),
           neck[2]+h*Math.cos(pitch)-(p[0]-.015)*Math.sin(pitch)];
@@ -236,17 +430,51 @@ const Surveyor=(()=>{
       }
       if(!shouldered)return upper(p);
       const neck=upper([.015,0,1.55]),a=(g.lookLead||0)+.18*nod*sway;
-      const tilt=.24*nod,x=p[0]-.015,h=p[2]-1.55,dx=x*Math.cos(tilt)+h*Math.sin(tilt);
+      if(swing){
+        // Steady the gaze while the shoulders compress and rotate underneath.
+        neck[1]-=.065*swing;
+        neck[2]+=swing*(.015*arms.load+.013-.32*running.bob);
+      }
+      const tilt=.24*nod+(recorded?.head||0)+(swing ? .035*swing*arms.bend : 0),x=p[0]-.015,h=p[2]-1.55,dx=x*Math.cos(tilt)+h*Math.sin(tilt);
       return [neck[0]+.083+dx*Math.cos(a)-p[1]*Math.sin(a),neck[1]+.076+dx*Math.sin(a)+p[1]*Math.cos(a),neck[2]+h*Math.cos(tilt)-x*Math.sin(tilt)-.036];
     };
     function socket(point,sign){
-      const pos=upper(point);
+      const pos=upper(profile?[point[0],point[1]*profile.width,point[2]]:point);
+      if(dual){
+        const load=sign>0?follow:returning;
+        pos[0]+=(sign>0?.038:-.008)*focus-.042*load;
+        pos[2]+=(sign>0?.038:.031)*focus+.007*load;
+        return pos;
+      }
       if(action){
         const reach=sign>0?drive:-.54*lag.drive+.36*shoulders;
         pos[0]+=.057*reach-.028*settle;
         pos[2]+=.046*action.raise+.019*reach+.007*breath-.014*settle;
       }
       if(shouldered){pos[2]+=(sign===1?.074:.036);pos[0]+=sign<0?.085:.042}
+      if(recorded){
+        const arm=sign>0?recorded.right:recorded.left;
+        pos[0]+=.045*arm[0]+.026*recorded.forward;
+        pos[2]+=.036*arm[2]+.019*recorded.ready;
+      }
+      if(strideLoad){
+        pos[0]+=sign*.061*arms.drive*(strideLoad-.85*weightBias);
+        pos[2]+=strideLoad*(sign*.016*arms.fold-.023*arms.load+.009*arms.bend);
+      }
+      if(swing){
+        pos[0]+=swing*(sign*.034*arms.drive-.021+.021*arms.load-.015*arms.catchUp);
+        pos[1]-=sign*.021*swing;
+        pos[2]+=swing*(sign*.015*arms.fold-.022-.017*arms.load+.012*arms.bend);
+      }
+      if(carrying){
+        pos[0]+=(sign<0?.054:-.014)*weightBias+.055*overrun;
+        pos[2]-=.024*weightBias+.034*press+.028*overrun;
+      }
+      if(weaponMotion){
+        const r=weaponMotion;
+        pos[0]+=sign>0?r.reach-.061*r.load:-.32*r.reach+.027*r.load;
+        pos[2]-=sign>0?.034*r.load:.014*r.load;
+      }
       if(k?.ranged==='scatter'&&rifle){
         if(sign===1){pos[0]-=.090*compression;pos[2]-=.024*foldArm}
         else{pos[0]+=.11-.025*foldArm;pos[1]+=.075}
@@ -264,18 +492,63 @@ const Surveyor=(()=>{
       heel[0]+=stride*push;heel[1]+=stride*sway;heel[2]+=.145*lift;
       knee[0]+=.5*stride*push+.086*lift;knee[1]+=.5*stride*sway;knee[2]+=.09*lift;
     }
-    return {action,variant,take,track,previous,lag,breath,swayIdle,settle,shouldered,hipTurn,head,shock,strain,catchStep,hip:p=>frame(walk?[p[0],p[1],p[2]+p[1]*walk.hipRoll]:p,hipYaw,0),upper,socket,compression,foldArm,sag,lift,
+    return {profile,weaponMotion,strideLoad,action,variant,sweepTargets:fx?.sweepTargets,take,track,previous,lag,breath,swayIdle,settle,shouldered,hipTurn,head,shock,strain,catchStep,hip:p=>frame([p[0],p[1],p[2]+(profile?.pelvisLift||0)+p[1]*(walk?.hipRoll??profile?.loco?.hipRoll??0)],hipYaw,0),upper,socket,compression,foldArm,sag,lift,
       hips,shoulders,drive,kick,absorb,carriage,t,brace,load,hammer};
   }
   // Carry the entire hand from the forearm. The shaft passes across the curled
   // fingers; its sweep comes from the upper arm and forearm turning together.
   // Grip centres in suit space. Monotone cubic tangents keep a pass moving through
   // the strike while allowing each component to turn at a different instant.
+  // Neutral contact relative to the suit waist, lead step, chest turn and
+  // pitch through the pass. Keep these independent of combat tempo and range.
+  const passes={
+    rush:  {level:.07,step:.25,turn: .20,drop: .01},
+    gun:   {level:.02,step:.10,turn:-.13,drop:-.42},
+    bot:   {level:.10,step:.12,turn:-.19,drop: .26},
+    matter:{level:.04,step:.21,turn: .12,drop:-.21},
+    well:  {level:.00,step:.18,turn: .09,drop: .39},
+    life:  {level:.09,step:.15,turn:-.11,drop:-.10},
+    wall:  {level:.14,step:.13,turn: .22,drop:-.32},
+    time:  {level:.00,step:.26,turn: .27,drop: .19}
+  };
   const guard=[.395,.335,1.125,.09,.78];
   const swings={
-    baton:[[0,...guard],[.19,.205,.54,1.34,.9,1.07],[.32,.06,.66,1.465,1.88,.93],
-      [.405,.382,.67,1.38,1.53,.44],[.515,.75,.095,1.13,.12,-.12],
-      [.635,.534,-.284,1.005,-1.19,-.2],[.705,.452,-.266,1.01,-1.39,-.28],
+    // Both start and finish at guard. Raon sweeps low through the waist,
+    // Sion lifts close to the shoulder and cuts back on a steep diagonal.
+    sweep:[[0,...guard],[.17,.14,.58,1.10,1.21,.39],[.31,-.08,.71,.98,2.02,-.215],
+      [.405,.36,.75,1.01,1.58,-.13],[.515,.86,.085,.98,.12,-.22],
+      [.645,.62,-.36,1.055,-1.34,.18],[.705,.54,-.32,1.05,-1.56,-.08],
+      [.86,.43,.055,1.085,-.46,.25],[1,...guard]],
+    diagonal:[[0,...guard],[.19,.32,.45,1.27,.68,.63],[.285,.28,.49,1.34,1.73,.52],
+      [.41,.48,.44,1.15,1.40,-.05],[.515,.70,.11,1.06,.12,-.33],
+      [.624,.52,-.12,.95,-1.07,-.66],[.712,.45,-.09,.99,-1.32,-.71],
+      [.86,.395,.24,1.09,-.25,.13],[1,...guard]],
+    // Compact rising return, measured cross-body pass, lifting circle,
+    // tucked guard, heavy shoulder lead and fast, long follow-through.
+    bot:[[0,...guard],[.28,.18,.49,.95,1.73,-.18],[.417,.46,.55,.96,1.24,-.19],
+      [.515,.68,.14,1.06,.06,-.09],[.63,.54,-.15,1.22,-1.32,.33],
+      [.77,.48,.02,1.23,-.93,.55],[1,...guard]],
+    matter:[[0,...guard],[.23,.24,.60,1.31,1.42,.47],[.345,.12,.71,1.32,1.99,.15],
+      [.42,.43,.64,1.21,1.44,-.05],[.515,.84,.08,1.14,.11,-.2],
+      [.657,.59,-.31,1.01,-1.42,-.30],[.79,.48,-.02,1.06,-.86,.03],[1,...guard]],
+    well:[[0,...guard],[.2,.31,.48,1.12,.94,.21],[.318,.10,.67,1.01,1.85,-.17],
+      [.424,.42,.67,1.02,1.41,-.26],[.515,.78,.12,1.16,.08,-.08],
+      [.65,.55,-.24,1.39,-1.39,.4],[.76,.49,-.16,1.42,-1.14,.55],[1,...guard]],
+    life:[[0,...guard],[.21,.30,.45,1.18,1.08,.28],[.36,.28,.55,1.13,1.77,.18],
+      [.44,.44,.52,1.05,1.20,.01],[.515,.71,.15,1.01,.04,-.12],
+      [.61,.61,-.16,.96,-1.19,-.25],[.71,.49,-.13,1.02,-1.35,-.18],
+      [.82,.36,.19,1.09,-.15,.46],[1,...guard]],
+    wall:[[0,...guard],[.22,.18,.63,1.31,1.17,.66],[.36,-.04,.73,1.42,2.03,.45],
+      [.433,.38,.74,1.32,1.55,.10],[.515,.79,.13,1.17,.13,-.16],
+      [.654,.61,-.29,1.01,-1.36,-.42],[.747,.55,-.26,.98,-1.46,-.34],
+      [.88,.43,.15,1.08,-.23,.32],[1,...guard]],
+    time:[[0,...guard],[.19,.16,.64,1.12,1.66,.18],[.30,.07,.71,1.16,2,.12],
+      [.415,.44,.70,.99,1.48,-.22],[.505,.87,.12,1.04,.10,-.16],
+      [.61,.58,-.36,1.22,-1.32,.15],[.69,.51,-.30,1.23,-1.56,.25],
+      [.805,.46,.12,1.06,-.24,.25],[1,...guard]],
+    baton:[[0,...guard],[.19,.205,.54,1.19,.9,.52],[.30,.06,.66,1.19,1.88,.23],
+      [.405,.382,.67,1.12,1.53,-.1],[.515,.75,.095,1.055,.12,-.325],
+      [.635,.534,-.284,1.005,-1.19,-.36],[.705,.452,-.266,1.01,-1.39,-.38],
       [.846,.465,.057,1.108,-.52,.12],[1,...guard]],
     moon:[[0,...guard],[.15,.24,.609,1.396,1.39,.71],[.285,.73,.117,1.17,.08,-.055],
       [.414,.496,-.291,.997,-1.33,-.28],[.473,.468,-.255,.999,-1.43,-.17],
@@ -293,7 +566,9 @@ const Surveyor=(()=>{
       [.91,.421,.086,1.036,-.32,.29],[1,.422,.055,1.145,-.34,.72]]
   };
   function gripCurve(id,t){
-    const path=swings[id]||swings.baton;
+    return sampleGrip(swings[id]||swings.baton,t);
+  }
+  function sampleGrip(path,t){
     const i=path.findIndex(row=>row[0]>t);
     if(i<=0)return path.at(-1).slice(1);
     const left=path[i-1],right=path[i],dt=right[0]-left[0],u=(t-left[0])/dt;
@@ -307,16 +582,44 @@ const Surveyor=(()=>{
       dt*u*(1-u)*((1-u)*slope(i-1,j+1)-u*slope(i,j+1)));
   }
   function swingMount(g,pose){
-    const {variant:id,t,action}=pose,slam=action.slam;
+    const {variant:id,t,action}=pose;
+    const slam=action.slam;
     const pace=Math.min(1,(g.speed||0)/4.8),step=Math.sin(g.stride||0)*pace;
-    const [x,y,z,turn,angle]=gripCurve(id,t);
+    const lead=pose.profile?.id;
+    const style=id==='baton'?passes[lead]:null;
+    const path=!style?id:lead==='rush'?'sweep':lead==='gun'?'diagonal':lead;
+    const [x,y,z,turn,angle]=action.stroke?.grip||gripCurve(path,t);
     const {lag,settle,breath,swayIdle,take}=pose;
     // Lift the return arc before the two axes can become collinear.
     const returnLift=id==='moon'?.49*ease((t-.30)/.13)*(1-ease((t-.61)/.125)):0;
     const arc=!pose.track?0:id==='moon'?.34*ease((t-.30)/.11)*(1-ease((t-.54)/.14)):
       id==='coil'?-.19*ease((t-.32)/.09)*(1-ease((t-.47)/.10)):0;
-    const yaw=turn+.045*swayIdle,pitch=angle+arc+returnLift+.034*breath+(slam?0:.081*settle);
-    const axis=[Math.cos(pitch)*Math.cos(yaw),Math.cos(pitch)*Math.sin(yaw),Math.sin(pitch)];
+    // Blend out of the travelling pose during the wind-up. At the
+    // attack's contact frame the authored arc is always at full weight.
+    const carry=pose.strideLoad,arms=pose.profile?.loco?.arms;
+    const pump=arms?.swing||0,fold=arms?.fold||0,bend=arms?.bend||0;
+    const load=pose.profile?.loco?.load;
+    const mass=load?.mass||0,drag=load?.reach||0,press=load?.press||0;
+    const freedom=1-mass;
+    const clip=pose.profile?.loco?.melee;
+    const blend=clip?.id===id?clip.amount:0;
+    const fit=pose.profile?.loco?.style,give=fit?.give??1;
+    const [headingBase,headAngle,depth,lateralBias]=fit?.hammer??[-1.08,-.045,.163,.084];
+    const [handPitch,reach,drop]=id==='baton'&&fit?fit.baton:[-.27,.14,.322];
+    // The wrists move with the chest on contact. The far end keeps
+    // descending until both elbows recover, alternating with the lead leg.
+    const rock=give*(load?.rock||0),lagDrop=give*(load?.drop||0);
+    const travelYaw=slam?headingBase-.23*(load?.turn||0)+.31*drag-.139*rock:id==='moon'?.32:id==='coil'?.38:.24;
+    const clearance=Math.max(0,-(pose.profile?.rise||0));
+    const travelPitch=slam?headAngle+.065*give*(arms?.load||0)-.192*lagDrop+.077*rock-.33*drag:
+      id==='moon'?-.19:id==='coil'?-.29:handPitch;
+    const heading=blend?travelYaw+.06*clip.side+.045*clip.reach:travelYaw;
+    const elevation=blend?(slam?.046+.14*clip.angle+.032*clip.wrist:
+      -.19+.22*clip.angle+.07*clip.fold)+.45*clearance-.10*drag:0;
+    const yaw=turn+.045*swayIdle+carry*(travelYaw-turn+.084*pump+blend*(heading-travelYaw));
+    let pitch=angle+arc+returnLift+.034*breath+(slam?0:.081*settle)
+      +carry*(travelPitch-angle+(.025+.26*freedom*give)*pump*(1-blend)-.043*bend
+        +blend*(elevation-travelPitch));
     const center=[x-.046*step,y+.037*step,z+.038*pace*Math.cos(2*(g.stride||0))];
     // The grip follows a stagger or a crouch without applying the torso yaw twice.
     center[0]+=.014*swayIdle-.045*settle;
@@ -337,14 +640,63 @@ const Surveyor=(()=>{
       center[2]+=free*(slam?.16*(h-.26):.43*(h-.18))+.54*take.fade*take.root[2];
     }
     if(pose.track)for(let i=0;i<3;i++)center[i]+=pose.track.grip[i];
-    const shoulder=sign=>pose.socket([.035+.052*pace,sign*.26+.037*step,
-      1.395+.038*pace*Math.cos(2*(g.stride||0))],sign);
-    const handOffset=slam?.103:0;
+    if(carry){
+      const pivot=pose.socket([.035,.26,1.395],1);
+      const travel=slam?[pivot[0]+.316+.035*pump+.19*drag-.034*lagDrop,
+          lateralBias+.027*fold+.052*rock-.055*load.turn,
+          pivot[2]-depth+.042*arms.load-.052*lagDrop-.018*bend-.047*drag]:
+        [pivot[0]+reach+(.13+.149*freedom)*give*pump+.04*fold+.16*drag,pivot[1]+.165+.035*pump,
+          pivot[2]-drop+(.053+.065*freedom)*give*pump-.027*bend-.041*mass*press+.38*clearance];
+      if(blend){
+        // Transfer the measured wrist motion to one rigid virtual handle.
+        // For the staff use the near guard for both hands, not the occluded wrist.
+        const recorded=slam?
+          [pivot[0]+.33+.046*clip.reach+.19*drag,.08+.04*clip.side-.055*load.turn,
+           pivot[2]-.18+.045*clip.fold+.021*clip.lift-.038*press-.023*bend]:
+          [pivot[0]+.18+.152*clip.reach+.16*drag,pivot[1]+.145+.033*clip.side,
+           pivot[2]-.307+.076*clip.fold+.048*clip.lift-.027*bend+.38*clearance];
+        for(let i=0;i<3;i++)travel[i]+=blend*(recorded[i]-travel[i]);
+      }
+      for(let i=0;i<3;i++)center[i]+=(travel[i]-center[i])*carry;
+    }
+    if(slam&&carry){
+      // Bring the head up before the low corner would drag through the ground.
+      const minPitch=Math.asin(Math.max(-1,Math.min(1,(.52-center[2])/1.18)));
+      if(pitch<minPitch)pitch+=carry*(minPitch-pitch);
+    }
+    if(id==='baton'){
+      // The suit determines the main arc. Only adjust near the contact,
+      // leaving the entry and follow-through free to rise or fall.
+      const rise=pose.profile?.rise||0;
+      const level=.94+rise+(style?.level||0);
+      const phase=Math.max(-1,Math.min(1,(t-.515)/.113));
+      const pass=ease((t-.308)/.14)*(1-ease((t-.561)/.126));
+      const targets=pose.sweepTargets;
+      const guide=targets?targets[1]+ease(Math.abs(phase))*(targets[phase<0?0:2]-targets[1]):
+        level;
+      const adjust=Math.max(-.24,Math.min(.29,.68*(guide-level)));
+      const height=level+adjust+phase*(style?.drop||0);
+      center[2]+=pass*(.55*rise+.32*adjust);
+      const target=Math.asin(Math.max(-.86,Math.min(.86,(height-center[2])/.85)));
+      pitch+=pass*(target-pitch);
+    }
+    const axis=[Math.cos(pitch)*Math.cos(yaw),Math.cos(pitch)*Math.sin(yaw),Math.sin(pitch)];
+    const shoulder=sign=>arms?pose.socket([.035,sign*.26,1.395],sign):
+      pose.socket([.035+.052*pace,sign*.26+.037*step,1.395+.038*pace*Math.cos(2*(g.stride||0))],sign);
+    const handOffset=slam?.103+.042*carry:0;
     const sub=(a,b)=>a.map((v,i)=>v-b[i]);
     const dot=(a,b)=>a.reduce((n,v,i)=>n+v*b[i],0);
     // Both glove anchors belong to the same rigid handle. Project the handle
     // into reach first, so neither arm stretches at the top of the lift.
     const hands=slam?[1,-1]:[1];
+    // Keep clearance for a folded forearm as the shoulder rolls through.
+    // Shift the rigid handle as one piece, then project onto both reach spheres.
+    const unfold=slam?ease((t-.404)/.11)*(1-ease((t-.73)/.19)):across;
+    if(lead&&unfold>0){
+      const ahead=shoulder(1)[0]+handOffset*axis[0]+(slam?.265:.16);
+      const gap=ahead-center[0];
+      center[0]+=unfold*.5*(gap+Math.hypot(gap,.048));
+    }
     const upper=.295,lower=.255+.091;
     for(let j=0;j<4;j++)for(const sign of hands){
       const reach=sub(offset(center,axis,-sign*handOffset),shoulder(sign));
@@ -354,12 +706,31 @@ const Surveyor=(()=>{
         for(let i=0;i<3;i++)center[i]-=excess*dir[i];
       }
     }
+    // After reach projection keep the lowest corner of the hammer on
+    // or above the local ground plane throughout the impact and rebound.
+    if(lead&&slam){
+      const floor=.399*Math.cos(pitch)-(pitch<0?1.21:.73)*Math.sin(pitch);
+      center[2]=Math.max(center[2],floor);
+    }
     function elbowFor(socket,target,sign){
       const v=sub(target,socket),dir=unit(v),dist=Math.max(.001,Math.hypot(...v));
       const along=(upper**2-lower**2+dist**2)/(2*dist);
       const bend=Math.sqrt(Math.max(0,upper**2-along**2));
       const pole=slam?[-.54,sign*(.94+.26*lag.raise),-.88]:[-.59-.25*lag.drive+1.42*across,.91+.23*lag.shoulders,-.83+.25*lag.drive];
-      const guide=take?between(pole,sign>0?take.elbow:take.off,.18*take.fade):pole;
+      const key=take?between(pole,sign>0?take.elbow:take.off,.18*take.fade):pole;
+      const brace=slam?[-.84-.45*press,sign*(.46+.43*press+.29*drag+.33*lagDrop+.29*sign*rock+depth),-1+.21*bend+.27*lagDrop]:
+        [-1+.16*pump,sign*.34,-.56-.16*pump];
+      if(blend){
+        brace[0]+=.31*blend*(sign>0?clip.elbow:clip.off);
+        brace[2]+=.18*blend*clip.lift;
+      }
+      const guide=between(key,brace,carry);
+      // As the arms go overhead, keep the bend guide away from the
+      // shoulder-to-hand line, including on broad-shouldered suits.
+      if(lead&&slam){
+        guide[0]+=.78*ease((dir[2]+.08)/.72);
+        guide[1]+=sign*.43;
+      }
       const normal=unit(offset(guide,dir,-dot(dir,guide)));
       return offset(offset(socket,dir,along),normal,bend);
     }
@@ -368,7 +739,22 @@ const Surveyor=(()=>{
       // First find which side of the handle the glove lies on. Solve again
       // to the palm centre so the cuff, wrist and knuckles stay collinear.
       const guide=elbowFor(socket,grip,sign);
-      const side=unit(cross(axis,sub(grip,guide))).map(n=>n*sign);
+      const raw=cross(axis,sub(grip,guide)).map(n=>n*sign);
+      let side=unit(raw);
+      if(lead){
+        // The forearm may align with the shaft. Bias the unnormalised
+        // cross product with the glove roll in handle space. Near alignment
+        // its influence then fades to zero instead of reversing the hand.
+        const ramp=(a,b)=>ease((t-a)/(b-a));
+        const roll=slam
+          ?sign<0?-1.66+.42*(ramp(.41,.59)-ramp(.69,.9)):
+            -.33+.26*ramp(.1,.24)-2.25*ramp(.33,.60)+1.99*ramp(.68,.96)
+          :id==='moon'?-1.20-1.14*ramp(.16,.31)+2.08*ramp(.31,.439)-.94*ramp(.59,.74)
+          :-.24-1.32*ramp(.12,.31)-.88*ramp(.33,.48)+2.20*ramp(.67,.94);
+        const lateral=[-Math.sin(yaw),Math.cos(yaw),0],normal=cross(axis,lateral);
+        const target=lateral.map((v,i)=>v*Math.cos(roll)+normal[i]*Math.sin(roll));
+        side=unit(offset(raw,target,.48));
+      }
       const palm=offset(grip,side,.036);
       const elbow=elbowFor(socket,palm,sign);
       const forward=unit(sub(palm,elbow));
@@ -391,10 +777,26 @@ const Surveyor=(()=>{
       const openAngle=pose.track?.open||0;
       const armDir=take?unit(between(upperDir,take.off,.38*take.fade)):upperDir;
       const rotate=([x,y,z],a)=>[x*Math.cos(a)-z*Math.sin(a),y,z*Math.cos(a)+x*Math.sin(a)];
-      const elbow=offset(root,rotate(armDir,openAngle),upper);
+      const runArm=unit([-.23-.91*give*pump,-.34,-.97+.25*fold]);
+      const off=blend?between(runArm,unit([-.18+.78*clip.off,-.34,-.96+.19*clip.wrist]),blend):runArm;
+      const direction=between(rotate(armDir,openAngle),off,carry);
+      if(lead){
+        const radial=sub(root,pose.upper([.035,0,1.16]));
+        const radius=Math.max(.001,Math.hypot(...radial)),outer=unit(radial);
+        // Keep the free sleeve outside the breastplate on narrow suits.
+        const limit=Math.min(1,(.298**2-upper**2-radius**2)/(2*upper*radius));
+        const dir=unit(direction),projection=dot(dir,outer);
+        if(projection<limit){
+          const tangent=unit(offset(dir,outer,-projection));
+          for(let j=0;j<3;j++)direction[j]=outer[j]*limit+tangent[j]*Math.sqrt(1-limit**2);
+        }
+      }
+      const elbow=offset(root,unit(direction),upper);
       let fore=unit([.92-.29*open,.24+.16*wind-.31*open,.15+.37*wind+.21*open+.13*breath-.21*settle]);
       if(take)fore=unit(between(fore,take.fore,.39*take.fade));
-      fore=rotate(fore,openAngle*.59);
+      const foreRun=unit([.87,.13-.16*pump,.51-.83*give*pump+.13*bend]);
+      const foreClip=blend?between(foreRun,unit([.86+.2*clip.wrist,.13-.16*clip.reach,.51-.66*clip.lift+.13*bend]),blend):foreRun;
+      fore=unit(between(rotate(fore,openAngle*.59),foreClip,carry));
       const wrist=offset(elbow,fore,.255),palm=offset(wrist,fore,.091);
       const outside=unit(cross(fore,[0,.14+.22*wind,1])),thumb=cross(outside,fore);
       const frame=(u,v,w)=>offset(offset(offset(palm,thumb,u),outside,v),fore,w);
@@ -470,30 +872,106 @@ const Surveyor=(()=>{
   // Both the fitted gloves and the skeleton use the prop's local frame.
   function gripFrame(at,tool,sign,k,pose){
     if(sign===1)return (u,v,w)=>at(-.015+.25*u+w,.034+v,-.104+u);
+    if(tool===1&&pose.profile?.loco){
+      // The supporting glove wraps under the prop. Its cuff faces the
+      // underside of the forearm instead of sticking out sideways.
+      const wide=k.ranged==='scatter';
+      return (u,v,w)=>at((wide?.31:.275)+u,(wide?-.018:0)-.82*(v+.032)-.572*w,
+        (wide?-.17:-.08)-.572*(v+.032)+.82*w);
+    }
     if(tool===1&&k.ranged==='scatter')return (u,v,w)=>at(.310+u,-.018-w,-.170-.033-v);
     return (u,v,w)=>at((pose.shouldered?.285:.235)+u,-w,-.080-.033-v);
+  }
+  function restArm(shoulder,palmHeel,sign,pose,scatter,carrying=false,hand=between(palmHeel,shoulder,.145)){
+    const axis=unit(hand.map((v,i)=>v-shoulder[i]));
+    const pole=scatter?[-.32-.97*pose.foldArm,.72-.40*pose.foldArm,-.94+.22*pose.foldArm]:carrying?[-1,sign*.18,-.28]:
+      pose.shouldered&&sign>0?[-.64,1.02+.25*pose.kick,-.31]:[-.45,sign*(.55+.30*pose.kick),-.78];
+    const dot=pole.reduce((sum,v,i)=>sum+v*axis[i],0);
+    const bend=unit(pole.map((v,i)=>v-dot*axis[i]));
+    const half=Math.hypot(...hand.map((v,i)=>v-shoulder[i]))*.5;
+    const depth=Math.sqrt(Math.max(.0009,(carrying?.288:.365)**2-half**2));
+    const elbow=between(shoulder,hand,.5).map((v,i)=>v+bend[i]*depth);
+    return {elbow,wrist:hand};
   }
   // Only the field locomotion renderer uses this pose. Both gloves follow
   // the same rigid prop, while the elbows can move independently of it.
   function carryMount(g,k,pose,weight,aim){
-    const walk=g.surfaceStep,heavy=k.ranged==='scatter';
-    const shoulder=sign=>pose.socket([.035,.26*sign,1.395+walk.bob],sign);
+    const take=pose.profile?.take;
+    const walk=pose.profile?.loco??g.surfaceStep,heavy=k.ranged==='scatter';
+    const bob=pose.profile?.loco?0:walk.bob;
+    const shoulder=sign=>pose.socket([.035,.26*sign,1.395+bob],sign);
     const rear=shoulder(1),front=shoulder(-1);
-    const follow=heavy?(walk.carryTurn??walk.turn):walk.turn;
+    const arms=pose.profile?.loco?.arms;
+    const flex=take?1:arms?ease(weight/.36):1;
+    const follow=arms?arms.turn:heavy?(walk.carryTurn??walk.turn):walk.turn;
     const lag=walk.turn-follow;
     const step=walk.wave;
-    const yaw=weight*((heavy?-.76:-.60)+step*(heavy?.023:.041)-.27*lag+.058*follow);
-    const pitch=aim*(1-weight)+weight*((heavy?-.33:-.44)-.48*walk.bob+
-      (heavy?.012:.022)*step-.085*Math.abs(follow));
-    const roll=(heavy?-.12:0)-weight*(.17+.085*follow);
+    const style=pose.profile?.id;
+    const gun=style==='gun',rush=style==='rush';
+    const load=walk.load,bulk=load?.mass||0;
+    const mass=heavy||k.ranged==='nova'||k.heavySelected;
+    const compact=k.ranged==='hush'||k.ranged==='prism';
+    // Pivot the whole prop from the moving collar. Keep the pad by the
+    // shoulder while changing elevation, even during the braking step.
+    const stride=take?1-take.ready:arms?ease(weight/.82):weight;
+    const carryYaw=arms?(mass?-.64:compact?-.42:gun?-.39:-.49):(heavy?-.76:-.60);
+    const tracked=take?.blend||0,track=take?.track;
+    let yaw=stride*(carryYaw+(take?.swing??arms?.swing??0)*(.088-.051*bulk)-.19*lag+.049*follow+(arms?0:.041*step)
+      +.14*(load?.reach||0)-bulk*.11*(walk.turn-(load?.turn||0)));
+    const drop=mass?-.37:k.ranged==='lance'?-.31:rush?-.46:gun?-.28:-.39;
+    const basePitch=arms?aim*(1-stride)+stride*(drop+(.087-.06*bulk)*arms.swing+.032*arms.fold
+      -bulk*.097*load.press-.20*load.reach
+      -.036*arms.bend+.024*arms.catchUp-.042*Math.abs(follow)):
+      aim*(1-weight)+weight*((heavy?-.33:-.44)-.48*walk.bob+(heavy?.012:.022)*step-.085*Math.abs(follow));
+    let pitch=take?basePitch+stride*(.18*take.rise+.24*take.lift-.044)
+      -.175*pose.sag+.086*pose.lift:basePitch;
+    if(tracked){
+      const lateral=heavy?-.54:-.45;
+      const damping=heavy?.52:1;
+      yaw+=tracked*(lateral+damping*(.085*track.side+.046*track.fold)-.16*lag-yaw);
+      pitch+=tracked*((heavy?-.60+.39*(track.pitch+.60):track.pitch)-.058*load.press-.15*load.reach-pitch);
+    }
+    if(walk.style&&stride){
+      const {give,ranged}=walk.style;
+      const travel=stride*weight;
+      yaw+=travel*(ranged[0]+.077*give*load.rock);
+      pitch+=travel*(ranged[1]+.05*give*arms.load-.097*bulk*give*load.drop);
+    }
+    const roll=(heavy?-.12:0)-stride*(.10+.058*follow+(arms?.swing||0)*.049);
     const dir=[Math.cos(pitch)*Math.cos(yaw),Math.cos(pitch)*Math.sin(yaw),Math.sin(pitch)];
     const flat=[-Math.sin(yaw),Math.cos(yaw),0],vertical=cross(dir,flat);
     const right=flat.map((v,i)=>v*Math.cos(roll)+vertical[i]*Math.sin(roll));
     const up=cross(dir,right);
-    const grip=offset(offset(rear,dir,heavy?.45-.045*weight:.38),up,-.04);
+    const kick=take?pose.kick:0;
+    const extension=heavy?.45-.045*weight-.071*pose.carriage-.041*pose.foldArm:.38-.055*kick;
+    const grip=offset(offset(rear,dir,extension),up,-.04);
     grip[0]+=weight*(.075-.045*step);
     grip[1]+=.042*weight;
     grip[2]-=weight*((heavy?.123:.085)+.38*walk.bob+.044*Math.abs(follow));
+    if(arms){
+      const fore=.446+(.043-.018*bulk)*arms.swing-.016*arms.bend+.012*arms.catchUp+.064*load.reach;
+      const target=offset(offset(rear,dir,fore),up,-.018);
+      target[0]+=.109+.012*arms.fold;
+      target[1]+=.016-.015*lag;
+      if(take){
+        target[0]+=(.12-.045*bulk)*take.forward+(.105-.10*bulk)*take.swing;
+        target[1]+=.106*take.side;
+        target[2]+=.052*take.rise;
+        if(tracked){
+          const motion=heavy?.034:.145;
+          const center=offset(rear,dir,.462+motion*track.reach+.07*load.reach);
+          center[1]+=.012+(heavy?.015:.034)*track.side;
+          center[2]+=(heavy?.018:.042)*track.lift-.018;
+          for(let j=0;j<3;j++)target[j]+=tracked*(center[j]-target[j]);
+        }
+        // Clamp the movement of the back of the prop to the collar padding.
+        const pad=offset(target,dir,-.39);
+        const gap=Math.hypot(...pad.map((v,i)=>v-rear[i]));
+        if(gap>.186)for(let i=0;i<3;i++)target[i]+=(rear[i]-pad[i])*(1-.186/gap);
+      }
+      target[2]+=.041+.52*arms.compression+.012*arms.load-.025*bulk*load.press;
+      for(let j=0;j<3;j++)grip[j]+=(target[j]-grip[j])*stride;
+    }
     const at=(f,s=0,z=0)=>grip.map((v,i)=>v+dir[i]*f+right[i]*s+up[i]*z);
     // During the first step the shoulders are still turning. Bring the
     // entire prop inward before either elbow reaches full extension.
@@ -501,7 +979,7 @@ const Surveyor=(()=>{
     for(const [i,socket] of [front,rear].entries()){
       const delta=frames[i](-.045,.012,-.022).map((v,j)=>v-socket[j]);
       const span=Math.hypot(...delta);
-      if(span>.736)for(let j=0;j<3;j++)grip[j]-=delta[j]*(1-.736/span);
+      if(span>.736)for(let j=0;j<3;j++)grip[j]-=delta[j]*flex*(1-.736/span);
     }
     function solve(sign){
       const socket=sign>0?rear:front;
@@ -512,19 +990,39 @@ const Surveyor=(()=>{
       const along=(span*span+upper*upper-lower*lower)/(2*span);
       const radius=Math.sqrt(Math.max(0,upper*upper-along*along));
       const pole=[sign>0?-.64:-.25,sign*(.42+.12*weight),-1];
+      if(arms){
+        const pump=weight*(1-.72*tracked);
+        pole[0]+=pump*(sign*(.35*arms.drive+.13*arms.swing)-.28-.24*arms.bend+.14*arms.catchUp);
+        pole[1]+=pump*(sign*(.19+.27*arms.bend+.31*bulk*load.press+.26*load.reach)-.28*arms.fold+.18*lag);
+        pole[2]+=pump*(.16-sign*.14*arms.swing);
+      }
+      if(take){
+        const lead=sign>0?take.right:take.left;
+        for(let i=0;i<3;i++)pole[i]=.57*pole[i]+.86*lead[i]*(1-(heavy?.47:0)*tracked);
+        pole[1]+=sign*(.19+.22*kick);
+        pole[0]-=.44*pose.foldArm;
+      }
       const bend=unit(offset(pole,axis,-pole.reduce((n,v,i)=>n+v*axis[i],0)));
       const elbow=offset(offset(socket,axis,along),bend,radius);
       const wrist=offset(palmHeel,unit(elbow.map((v,i)=>v-palmHeel[i])),.08);
+      if(flex<1){
+        // Match the resting sleeve before the carry solver hands it back.
+        const rest=restArm(socket,palmHeel,sign,pose,heavy);
+        return {shoulder:socket,elbow:between(rest.elbow,elbow,flex),
+          wrist:between(rest.wrist,wrist,flex),palmHeel,frame};
+      }
       return {shoulder:socket,elbow,wrist,palmHeel,frame};
     }
-    return {at,grip,arm:solve(1),support:solve(-1),kick:0,progress:0};
+    return {at,grip,arm:solve(1),support:solve(-1),kick,progress:0};
   }
   // Local tool coordinates: the grip is the origin and the barrel points forward.
   function mount(g,kit,pose=bodyPose(g,kit)){
     const fx=kit?.fx,tool=kit?.tool??-1,live=fx?.tool===tool;
+    const personal=g.gasBattle?.swarm?.personal;
+    if(personal&&(tool===0||tool===1))return PersonalRig.mount(g,kit,pose);
     if(tool===0)return batonMount(g,pose);
     const kick=pose.kick;
-    const walking=g.surfaceStep?.wave??(Math.sin(g.stride||0)*Math.min(1,(g.speed||0)/4));
+    const walking=pose.profile?.loco?0:g.surfaceStep?.wave??(Math.sin(g.stride||0)*Math.min(1,(g.speed||0)/4));
     if(tool===2&&fx?.socketTarget){
       const grip=pose.upper([.33-.085*pose.hammer,.19,1.22+.015*walking]);
       const delta=fx.socketTarget.map((v,i)=>v-grip[i]),dir=unit(delta);
@@ -535,9 +1033,15 @@ const Surveyor=(()=>{
     }
     const scatter=tool===1&&kit.ranged==='scatter';
     const aim=((live?fx.pitch:(kit?.aimPitch??-g.tilt))||0)+(scatter?.155*kick:kick*.23);
-    const carry=fieldCarry(g,kit);
-    if(carry)return carryMount(g,kit,pose,carry,aim);
-    const cant=scatter?-.12-.045*kick:0;
+    const travel=pose.profile?.loco;
+    const delivery=live&&fx.pattern&&CrewStroke.set[fx.pattern];
+    if(tool===1&&pose.profile?.take&&!delivery)return carryMount(g,kit,pose,.82*(1-pose.profile.take.ready),aim);
+    const carry=travel&&tool===1&&!fx&&travel.carry>.01?travel.carry*.82:fieldCarry(g,kit);
+    if(carry)return carryMount(g,kit,pose,carry,aim+(pose.profile?.carryPitch||0));
+    const age=delivery?fx.duration-fx.life:0;
+    const load=delivery?ease(age/.076)*ease(fx.life/.14):0;
+    const swivel=delivery&&fx.pattern==='life'?-.165+.33*ease(age/.135)-.165*ease((age-.14)/.16):0;
+    const cant=delivery?delivery.cant*load:scatter?-.12-.045*kick:pose.profile?.id==='rush'?-.18*kick:0;
     const shoulder=pose.socket([.035,.26,1.395+(g.surfaceStep?.bob??(.015*walking))],1);
     const forward=scatter?.45-.071*pose.carriage-.041*pose.foldArm:.38-.055*kick;
     let support=null;
@@ -549,9 +1053,10 @@ const Surveyor=(()=>{
       const y=.004,z=-.255;
       support=supportLoad(pose,offShoulder,shoulder,forward+.265,y*Math.cos(cant)-z*Math.sin(cant),y*Math.sin(cant)+z*Math.cos(cant),aim);
     }
-    const pitch=support?.pitch??aim;
-    const dir=[Math.cos(pitch),0,Math.sin(pitch)];
-    const right=[-dir[2]*Math.sin(cant),Math.cos(cant),dir[0]*Math.sin(cant)],up=cross(dir,right);
+    const pitch=support?.pitch??(aim+(tool===1?(pose.profile?.carryPitch||0):0));
+    const dir=[Math.cos(pitch)*Math.cos(swivel),Math.cos(pitch)*Math.sin(swivel),Math.sin(pitch)];
+    const right=offset(offset([0,0,0],[-Math.sin(swivel),Math.cos(swivel),0],Math.cos(cant)),
+      [-Math.sin(pitch)*Math.cos(swivel),-Math.sin(pitch)*Math.sin(swivel),Math.cos(pitch)],Math.sin(cant)),up=cross(dir,right);
     const grip=tool===1?shoulder.map((n,i)=>n+forward*dir[i]-.04*up[i]):
       [.36,.245,1.32+.015*walking];
     const at=(f,s=0,z=0)=>grip.map((n,i)=>n+f*dir[i]+s*right[i]+z*up[i]);
@@ -597,6 +1102,12 @@ const Surveyor=(()=>{
     return items.get(id);
   }
   function muzzle(g,k){
+    if(g.gasBattle?.swarm?.personal){
+      const {crew,personal}=g.gasBattle.swarm,m=mount(g,k);
+      const outlet=personal.side<0&&m.other||m.at;
+      if(crew.major==='rush'&&typeof FieldArms!=='undefined'&&FieldArms.ready)return outlet(.213,0,-.06);
+      return outlet(PersonalModels.tips[crew.major]);
+    }
     const local=equipmentAsset(k)?.muzzle??[k.ranged==='lance'?.96:.72,0,0];
     return mount(g,k).at(...local);
   }
@@ -624,7 +1135,8 @@ const Surveyor=(()=>{
     let joint=null;
     const world=p=>{const [f,r,z]=joint?joint(p):p;return [base[0]+c*f-s*r,base[1]+s*f+c*r,base[2]+z]};
     const character=player&&assets.character;
-    const skinned=player&&!character&&!armsOnly&&typeof SloSuit!=='undefined'&&
+    const fit=player&&!armsOnly&&pose.profile;
+    const skinned=player&&!fit&&!character&&!armsOnly&&typeof SloSuit!=='undefined'&&
       !pose.previous;
     const stage=skinned&&typeof SuitLayers!=='undefined'?(g.suitStage||SuitLayers.stage):0;
     const tailored=stage&&typeof SloEVA!=='undefined'&&SloEVA.ready;
@@ -751,13 +1263,14 @@ const Surveyor=(()=>{
       sweep([tip(-.039,.036,-.033),tip(.012,.040,-.031),tip(.043,.031,-.018)],[.006,.007,.005],orange,enamel,7);
       sweep(thumb.slice(1,3).map(q=>tip(...q)),[.022,.019],chalk,enamel,8);
     }
-    const stride=g.stride||0,pace=Math.min(1,(g.speed||0)/4.8),air=g.airborne||g.jump>.03;
-    const bob=(g.locomotion||g.surfaceStep)?.bob??(pace*(g.fitting?.019:.038)*Math.cos(2*stride)),step=(g.locomotion||g.surfaceStep)?.wave??(Math.sin(stride)*pace);
-    const waist=[-.025,(g.locomotion||g.surfaceStep)?0:-.024*step,.94+bob],chest=(g.locomotion||g.surfaceStep)?[.035,0,1.30+bob]:[.035+.052*pace,.037*step,1.30+bob];
+    const stride=fit?.loco?fit.phase*Math.PI*2:g.stride||0,pace=Math.min(1,(g.speed||0)/4.8),air=g.airborne||g.jump>.03;
+    const bob=fit?.loco?0:(g.locomotion||g.surfaceStep)?.bob??(pace*(g.fitting?.019:.038)*Math.cos(2*stride)),step=fit?.loco?fit.wave:(g.locomotion||g.surfaceStep)?.wave??(Math.sin(stride)*pace);
+    const suit=fit&&CrewSuit.tailor(fit,g,pose,bob,{world,list,tube,body,skin});
+    const waist=[-.025,(fit?.loco||g.locomotion||g.surfaceStep)?0:-.024*step,.94+bob],chest=(fit?.loco||g.locomotion||g.surfaceStep)?[.035,0,1.30+bob]:[.035+.052*pace,.037*step,1.30+bob];
     if(!armsOnly){
       for(const sign of [-1,1]){
         const swing=step*sign,phase=Math.cos(stride)*sign;
-        const thigh=pose.hip(plus(waist,[0,sign*.135,-.015]));
+        const thigh=pose.hip(plus(waist,[0,sign*(fit?fit.hips*.67:.135),-.015]));
         const stance=(pose.action?1.13:k?.tool===0?.46:k?.tool===1?1:k?.tool===2?.45+.55*pose.load:0)*(1-pace);
         const knee=[.09+.16*swing+(air?.10:0)-sign*.09*stance+.11*Math.abs(pose.hips)+.06*pose.absorb,
           sign*.165+.085*pose.hips,.51+.075*Math.max(0,swing)+bob-.07*Math.abs(pose.hips)];
@@ -809,6 +1322,58 @@ const Surveyor=(()=>{
           const a=pose.hipTurn+(foot?.yaw??(foot?sign*(.17-.115*(g.locomotion||g.surfaceStep).gait):g.fitting?sign*(.26-.18*g.gait):0)),c=Math.cos(a),s=Math.sin(a);
           return [heel[0]+v[0]*c-v[1]*s,heel[1]+v[0]*s+v[1]*c,heel[2]+v[2]];
         });
+        if(suit){
+          const foot=fit.walk?.feet[sign>0?1:0],move=fit.gait,travel=(g.walkYaw??g.facing)-g.facing;
+          const spread=fit.hips*(fit.id==='wall'?1.19:1)+.064*(1-move);
+          const turn=pose.hipTurn,dx=foot?.x??0;
+          const tracked=fit.loco&&!air;
+          const balance=planted?stepWeight(g,k):1;
+          if(tracked){
+            heel[0]+=(foot.x-heel[0])*balance;
+            heel[1]+=(foot.y-heel[1])*balance;
+            heel[2]+=(.116+foot.lift-heel[2])*balance;
+            pose.catchStep(sign,heel,knee);
+          }else if(!air&&(!planted||move)){
+            heel[0]=-.04-sign*.11*(1-move)-sign*spread*Math.sin(turn)+dx*Math.cos(travel);
+            heel[1]=sign*spread*Math.cos(turn)+dx*Math.sin(travel);
+            heel[2]=.116+(foot?.lift||0)*fit.lift+(fit.id==='well'?.051+.021*Math.sin(3*fit.t):0);
+            pose.catchStep(sign,heel,knee);
+          }
+          const baseAngle=planted?.yaw??(turn+sign*.12);
+          const deltaYaw=tracked?foot.yaw-baseAngle:0;
+          const angle=baseAngle+Math.atan2(Math.sin(deltaYaw),Math.cos(deltaYaw))*balance;
+          const roll=(planted?.roll||0)*(1-balance)+(tracked?foot.roll*balance:(foot?.roll||0)*.65);
+          // Rotate around the sole using the fore-aft and transverse gradients.
+          const pitch=tracked?Math.atan(foot.slope*balance):0;
+          const bank=tracked?Math.atan(foot.camber*balance*Math.cos(pitch)):0;
+          const cp=Math.cos(pitch),sp=Math.sin(pitch),cb=Math.cos(bank),sb=Math.sin(bank);
+          const cr=Math.cos(roll),sr=Math.sin(roll),ca=Math.cos(angle),sa=Math.sin(angle);
+          const shoe=([x,y,z])=>{
+            const u=x*cr-z*sr,h=.116+z*cr+x*sr+Math.abs(sr)*(roll<0?.18:.084);
+            const v=y*cb-h*sb,w=y*sb+h*cb,along=u*cp-w*sp;
+            return [heel[0]+along*ca-v*sa,heel[1]+along*sa+v*ca,heel[2]-.116+u*sp+w*cp];
+          };
+          // The boot rotates about the sole. Its moving ankle must also
+          // be the endpoint of the shin when the heel lifts off the ground.
+          const ankle=fit.id==='rush'||pitch||bank||roll?shoe([0,0,0]):heel;
+          const delta=ankle.map((v,i)=>v-thigh[i]),span=Math.hypot(...delta);
+          // Project the knee pole onto the plane normal to the hip-ankle
+          // line. Crouching changes the bend, not the length of the leg.
+          const kneeYaw=angle+(foot?.pole||0)*.68;
+          const axis=unit(delta),pole=[Math.cos(kneeYaw),Math.sin(kneeYaw),0];
+          const bend=unit(offset(pole,axis,-axis[0]*pole[0]-axis[1]*pole[1]));
+          const segment=.431+fit.rise*.5;
+          // Raon's higher pelvis gives more of the extra reach to the shin.
+          // Solve both lengths against the rolled boot, keeping the knee
+          // forward on the recovery arc without translating the contact foot.
+          const femur=segment+(fit.pelvisLift||0)*.4;
+          const shin=segment+(fit.pelvisLift||0)*.82;
+          const along=span*.5+(femur**2-shin**2)/(2*Math.max(span,.001));
+          const flex=Math.sqrt(Math.max(.001,femur**2-along**2));
+          for(let j=0;j<3;j++)knee[j]=thigh[j]+axis[j]*along+flex*bend[j];
+          suit.leg(sign,thigh,knee,ankle,shoe);
+          continue;
+        }
         if(character){
           const side=sign===1?'Right':'Left';
           mesh(character['thigh'+side],boneFrame(thigh,knee));
@@ -877,7 +1442,8 @@ const Surveyor=(()=>{
         mesh(character.pelvis,v=>pose.hip(plus(waist,v)));
         mesh(character.chest,v=>pose.upper(plus(chest,v)));
         mesh(character.head,v=>pose.head(plus([.045,0,1.73+bob],v)));
-      }else if(!tailored)drawSuit();
+      }else if(suit)suit.torso();
+      else if(!tailored)drawSuit();
       function drawSuit(){
         const start=list.length;
         // The harness and pack share the same rib transform as the pressure layer.
@@ -1002,8 +1568,9 @@ const Surveyor=(()=>{
       }
     }
     joint=null;
-    const tool=k?.tool??-1,{at,arm,support,free,drillLength=.76}=mount(g,k,pose);
+    const tool=k?.tool??-1,{at,other,arm,support,free,drillLength=.76}=mount(g,k,pose);
     function otherArm(sign){
+      if(sign===-1&&support?.grasp)return support;
       if(sign===-1&&free)return free;
       const shoulder=pose.socket(plus(chest,[0,sign*.26,.095]),sign);
       if(g.fitting||(g.surfaceStep&&(tool<0||tool===0&&sign<0))){
@@ -1050,20 +1617,26 @@ const Surveyor=(()=>{
       // The wrist enters the palm opposite the knuckles. The pommel is beside
       // the little finger, so it must not be used as the wrist attachment.
       const palmHeel=carrying?frame(-.009,.014,-.053):frame(-.045,.012,-.022);
-      const hand=carrying?frame(-.039,.014,-.104):between(palmHeel,shoulder,.145);
-      const axis=unit(hand.map((v,i)=>v-shoulder[i]));
-      const scatter=tool===1&&k.ranged==='scatter';
-      const pole=scatter?[-.32-.97*pose.foldArm,.72-.40*pose.foldArm,-.94+.22*pose.foldArm]:carrying?[-1,sign*.18,-.28]:
-        pose.shouldered&&sign>0?[-.64,1.02+.25*pose.kick,-.31]:[-.45,sign*(.55+.30*pose.kick),-.78];
-      const dot=pole.reduce((sum,v,i)=>sum+v*axis[i],0);
-      const bend=unit(pole.map((v,i)=>v-dot*axis[i]));
-      const half=Math.hypot(...hand.map((v,i)=>v-shoulder[i]))*.5;
-      const depth=Math.sqrt(Math.max(.0009,(carrying?.288:.365)**2-half**2));
-      const elbow=between(shoulder,hand,.5).map((v,i)=>v+bend[i]*depth);
-      return {shoulder,elbow,wrist:hand,palmHeel,frame};
+      const hand=carrying?frame(-.039,.014,-.104):undefined;
+      return {shoulder,palmHeel,frame,...restArm(shoulder,palmHeel,sign,pose,tool===1&&k.ranged==='scatter',carrying,hand)};
     }
     for(const sign of [-1,1]){
-      const {shoulder,elbow,wrist:hand,palmHeel,frame}=sign===1&&arm?arm:otherArm(sign);
+      const chain=sign===1&&arm?arm:otherArm(sign);
+      const {shoulder,elbow,wrist:hand,palmHeel,frame}=suit&&!chain.grasp?CrewSuit.gesture(fit,chain,sign):chain;
+      if(suit){
+        suit.sleeve(sign,shoulder,elbow,hand);
+        if(chain.grasp){
+          PersonalRig.glove(chain,tube,skin,sweep,world,fit.id,pose.kick,list,sign);
+          continue;
+        }
+        tube(hand,palmHeel,.057,.039,seal,leather,16);
+        const relaxed=tool<0||sign===-1&&(tool===0&&!support||fit.id!=='gun'&&fit.cast>.4);
+        if(typeof SloEVA!=='undefined'&&SloEVA.ready){
+          SloEVA.hand(list,world,frame,relaxed,fit.gait*.38*(1-fit.cast));
+          suit.gauntlet(frame);
+        }else glove(frame,relaxed);
+        continue;
+      }
       if(character){
         const side=sign===1?'Right':'Left';
         mesh(character['upperArm'+side],boneFrame(shoulder,elbow));
@@ -1106,7 +1679,8 @@ const Surveyor=(()=>{
       sweep([hand,between(hand,palmHeel,.36),between(hand,palmHeel,.65),palmHeel],
         [.069,.065,.053,.041],fold,fabric,12,.88);
       const relaxed=tool<0||(tool===0&&sign===-1&&!support);
-      if(tailored)Object.assign(rig[sign===-1?0:1],{handFrame:frame,relaxed,curl:g.fitting&&g.locomotion?g.locomotion.gait*(.25+.59*g.locomotion.run):0});
+      if(armsOnly&&chain.grasp)PersonalRig.glove(chain,tube,skin,sweep,world,g.gasBattle.swarm.crew.major,pose.kick,list,sign);
+      else if(tailored)Object.assign(rig[sign===-1?0:1],{handFrame:frame,relaxed,curl:g.fitting&&g.locomotion?g.locomotion.gait*(.25+.59*g.locomotion.run):0});
       else if(armsOnly&&player&&!pose.previous&&typeof SloEVA!=='undefined'&&SloEVA.ready)
         SloEVA.hand(list,world,frame,relaxed);
       else glove(frame,relaxed);
@@ -1118,6 +1692,9 @@ const Surveyor=(()=>{
     if(tailored)SloEVA.draw(list,world,stage,pose,bob,rig,g.cloth);
     if(stage&&(!tailored||stage>1))SuitLayers.draw(stage,pose,bob,rig,{world,skin,list,tube,body,sweep,plus,between,unit,cross,tailored});
     if(tool<0)return;
+    if(g.gasBattle?.swarm?.personal&&tool<=1){
+      PersonalModels.draw({g,k,at,other,body,tube,skin,list,world});return;
+    }
     const barrel=(a,b,r1,r2,color,mat=0)=>tube(at(a),at(b),r1,r2,color,mat,12);
     // Hull sections are authored along the tool's axis, independent of
     // the arm pose. A narrow inlay must never turn inside out at a bevel.
@@ -1483,5 +2060,5 @@ const Surveyor=(()=>{
       drillHead();
     }
   }
-  return {model,mount,bodyPose,bootShadows,footPose,muzzle,batonTip,collectorNozzle,instrumentState,registerAssets,get assetRevision(){return assetRevision+(typeof SloEVA!=='undefined'&&SloEVA.ready?1:0)}};
+  return {model,mount,sampleGrip,bodyPose,bootShadows,footPose,muzzle,batonTip,collectorNozzle,instrumentState,registerAssets,get assetRevision(){return assetRevision+(typeof SloEVA!=='undefined'&&SloEVA.ready?1:0)+(typeof FieldTailoring!=='undefined'&&FieldTailoring.ready?2:0)+(typeof FieldArms!=='undefined'&&FieldArms.ready?4:0)}};
 })();

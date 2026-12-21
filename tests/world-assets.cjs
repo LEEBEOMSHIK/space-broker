@@ -1,6 +1,6 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
-const {readFileSync}=require('node:fs');
+const {readFileSync,existsSync}=require('node:fs');
 const {join}=require('node:path');
 const {runInNewContext}=require('node:vm');
 
@@ -9,6 +9,76 @@ function load(files,result,context={}){
   return runInNewContext(source+'\n;'+result,context);
 }
 const marker=[{p:[[0,0,0],[1,0,0],[0,0,1]],color:[220,130,60],mat:3}];
+
+test('Ruan portrait meshes use the resident rig and stay inside their texture sheet',()=>{
+  const {assets,actor,village}=load(['river-village.js','assets/ruan/merchant.js'],
+    '({assets:WorldAssets,actor:RuanModel,village:RiverVillage})');
+  const sheet=join(__dirname,'../assets/ruan/merchant.png');
+  if(existsSync(sheet)){
+    const png=readFileSync(sheet);
+    assert.deepEqual([png.readUInt32BE(16),png.readUInt32BE(20)],[1024,1536]);
+  }
+  const slots=new Set();
+  village.life(3,()=>0,name=>slots.add(name));
+  for(const name of ['head.ruan','ruan','sleeve.ruan','forearm.ruan']){
+    assert.ok(slots.has(name));
+    const mesh=actor.model(name);
+    assets.validateMesh(mesh);
+    assert.equal(mesh,actor.model(name));
+    const panels=mesh.filter(f=>f.mat<0);
+    assert.ok(panels.length>0);
+    for(const f of panels)assert.ok(f.uv.flat().every(n=>n>=0&&n<=1));
+  }
+  assert.equal(actor.model('head.buyer'),undefined);
+  assert.ok(actor.model('head.ruan').some(f=>f.mat===-9));
+});
+
+const localMesh=join(__dirname,'../assets/ruan/ruan-local.glb');
+test('Ruan sleeve lining and enclosed wrist share a rigid forearm transform',{skip:!existsSync(localMesh)},()=>{
+  const {decode}=load(['assets/ruan/rig.js'],'RuanRig',{TextDecoder});
+  const file=readFileSync(localMesh);
+  const {attrib:a,joints}=decode(file.buffer.slice(file.byteOffset,file.byteOffset+file.length));
+  for(const side of ['L','R']){
+    const twist=joints['twist.'+side],wrist=joints['wrist.'+side].origin;
+    const fore=wrist.map((x,i)=>x-joints['elbow.'+side].origin[i]);
+    const unit=fore.map(x=>x/Math.hypot(...fore));
+    let lining=0,skin=0;
+    for(let i=0;i<a.POSITION.length;i+=3){
+      const tag=a._PORTRAIT[i+2];
+      if(tag>-.5)continue;
+      const point=[a.POSITION[i],-a.POSITION[i+2],a.POSITION[i+1]];
+      if(point[1]*wrist[1]<0)continue;
+      const depth=point.reduce((sum,x,k)=>sum+(x-wrist[k])*unit[k],0);
+      if(tag<=-2)lining++;
+      else if(depth<-.055)skin++;
+      else continue;
+      const index=i/3*4;
+      assert.equal(a.JOINTS_0[index],twist.index);
+      assert.equal(a.WEIGHTS_0[index],1);
+    }
+    assert.ok(lining>0&&skin>0);
+  }
+});
+
+test('Ruan opens the fingers independently of her wrist during a bid',{skip:!existsSync(localMesh)},()=>{
+  const {decode,pose}=load(['assets/ruan/rig.js'],'RuanRig',{TextDecoder});
+  const file=readFileSync(localMesh);
+  const rig=decode(file.buffer.slice(file.byteOffset,file.byteOffset+file.length));
+  assert.equal(rig.bones.length,33);
+  const used=new Set(rig.attrib.JOINTS_0);
+  for(const bone of rig.bones)assert.ok(used.has(bone.index),bone.name);
+  function flex(bidAge){
+    assert.ok(pose(rig,6.1,{bid:1,bidAge}).every(Number.isFinite));
+    const wrist=rig.joints['wrist.L'].rotation.flat();
+    return ['outer3.L','index3.L','thumb2.L'].map(name=>{
+      const rotation=rig.joints[name].rotation.flat();
+      return Math.hypot(...rotation.map((v,i)=>v-wrist[i]));
+    });
+  }
+  const closed=flex(0),partial=flex(.54),open=flex(1.4);
+  for(let i=0;i<3;i++)assert.ok(closed[i]>open[i]+.04);
+  assert.ok(closed[0]-partial[0]>closed[1]-partial[1]);
+});
 
 test('village skins preserve gait, handoffs, expressions, building footprints and unselected parts',()=>{
   const {assets,village}=load(['river-village.js'],'({assets:WorldAssets,village:RiverVillage})');

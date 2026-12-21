@@ -18,15 +18,106 @@ function setup(saved,search='?scene=broker') {
     return nodes.get(id);
   }
   const document = {getElementById:get,createElement:element};
-  let storage=JSON.stringify(saved);
-  const sessionStorage = {getItem:()=>storage,setItem:(_,value)=>{storage=value}};
-  const {desk,talk} = runInNewContext(source+'\n;({desk:BrokerDesk,talk:Conversation})',{document,sessionStorage,localStorage:sessionStorage,location:{search},URLSearchParams});
+  let storage=JSON.stringify(saved),key;
+  const sessionStorage = {getItem:()=>storage,setItem:(k,value)=>{key=k;storage=value}};
+  const {desk,talk,voyage} = runInNewContext(source+'\n;({desk:BrokerDesk,talk:Conversation,voyage:Voyage})',{document,sessionStorage,localStorage:sessionStorage,location:{search},URLSearchParams});
   let nearby=false;
   desk.init({canTrade:()=>nearby===true?'slo':nearby,message(){},refresh(){},resume(){}});
   const finish=()=>{for(let n=0;n<12&&!get('talkNext').hidden;n++)get('talkNext').onclick()};
   const pick=text=>get('talkChoices').children.find(b=>b.textContent.includes(text)).onclick();
-  return {desk,talk,finish,pick,save:()=>JSON.parse(storage),get,approach(value){nearby=value},buttons:()=>get(desk.talking?'talkChoices':'offerActions').children};
+  return {desk,talk,voyage,storageKey:()=>key,finish,pick,save:()=>JSON.parse(storage),get,approach(value){nearby=value},buttons:()=>get(desk.talking?'talkChoices':'offerActions').children};
 }
+
+test('C can sell an analysis to Ruan only after recovering two different natural materials',()=>{
+  const {desk,pick,finish,approach,get,save}=setup({},'?scene=voyage');
+  desk.state.voyage.craft='C';
+  const js=['ship-modules','flight-craft','hybrid','debris'].map(f=>readFileSync(join(__dirname,'..',f+'.js'),'utf8')).join('\n');
+  const {field,pilot}=runInNewContext(js+
+    '\nconst field=new DebrisField();field.rocks=[];field.sortie=HybridFlight.start();FlightCraft.equip(field,"C");'+
+    '({field,pilot:{x:3000,y:10,z:0,vx:0,vy:0,vz:0,pitch:0,a:0,bank:0,hull:100}})');
+  const collect=type=>{
+    const rock=field.addRock(pilot.x+70,pilot.y,13,type);rock.z=0;
+    field.damageRock(rock,rock.hp,1,0,()=>{});
+    for(let i=0;i<24;i++)field.update(1/60,pilot,false,()=>{});
+  };
+  collect(2);collect(2);assert.equal(field.intel,null);
+  collect(1);assert.equal(field.intel.materials.join('/'),'얼음/규산염');
+  assert.ok(desk.recordSpecial(field.intel));
+  approach(true);desk.open(true);finish();pick(desk.specialTitle());finish();
+  assert.match(get('talkEvidence').textContent,/얼음.*규산염/);
+  pick('92 아크에 넘기죠');finish();
+  assert.equal(desk.credits(),107);
+  const restored=setup(save(),'?scene=voyage');
+  assert.equal(restored.desk.hasStock,false);
+  restored.desk.open(false);
+  assert.match(restored.get('archiveList').textContent,/얼음.*규산염.*92 아크 판매 완료/);
+});
+test('flight specialties need evidence, use local demand, and sell once at a counter',()=>{
+  for(const [id,count,material,port,price] of [
+    ['A',520,null,'slo',103],['B',3,null,'neve',108],
+    ['C',2,['얼음','규산염'],'neve',109],['D',3,null,'tal',116],
+    ['F',2,null,'neve',126],['G',4,null,'slo',112],['H',1,null,'neve',119],
+    ['I',2,null,'slo',105],['J',3,null,'neve',104],['K',5,null,'tal',116],['L',5,null,'neve',135]
+  ]){
+    const run=setup({},'?scene=voyage'),desk=run.desk;
+    desk.state.voyage.craft=id;
+    const r={id,x:3000,y:110,z:0,count,materials:material};
+    assert.equal(desk.hasStock,false);
+    assert.equal(desk.recordSpecial({...r,count:0}),false);
+    assert.equal(desk.recordSpecial(r),true);
+    assert.equal(desk.recordSpecial(r),false);
+    const name=desk.specialTitle();
+    assert.ok(name);
+    const saved=setup(run.save(),'?scene=voyage');
+    assert.equal(saved.desk.specialTitle(),name);
+    assert.equal(saved.desk.hasStock,true);
+    saved.approach(port);saved.desk.open(true);saved.finish();
+    saved.pick(name+' 제시');saved.finish();
+    saved.pick(price+' 아크에 넘기죠');saved.finish();
+    assert.equal(saved.desk.credits(),15+price);
+    const restored=setup(saved.save(),'?scene=voyage').desk;
+    assert.equal(restored.hasStock,false);
+    assert.equal(restored.specialTitle(),name);
+    assert.equal(restored.recordSpecial(r),false);
+    assert.equal(restored.credits(),15+price);
+  }
+});
+test('Slo cycle isolates its ledger and requires both receipts, equipment and the Neve departure',()=>{
+  const scene='?scene=cycle',run=setup({},scene),{desk,voyage}=run,state=desk.state;
+  const progress=()=>voyage.cycleProgress(state);
+  const mods={thermal:true,cryo:true};
+  assert.equal(progress().stage,0);
+  assert.equal(desk.hasStock,false);
+  for(const [x,y] of [[1490,85],[2240,195]])assert.ok(desk.surveyRoute({x,y,z:0},[]));
+  assert.equal(progress().stage,1);
+  const main=setup({},'?scene=voyage');main.desk.checkpoint();
+  assert.notEqual(run.storageKey(),main.storageKey());
+  state.voyage.dock={x:8,y:12};
+  assert.equal(progress().stage,2);
+  const report={key:'slo/liquid',x:12,y:23};
+  assert.equal(desk.recordAssay(report),false);
+  state.voyage.fights.push({reports:[report.key]});assert.ok(desk.recordAssay(report));
+  assert.equal(progress().stage,3);
+  run.approach(true);desk.open(true);run.finish();
+  for(const label of ['원수 채취 지점 제시','파편 수 제시']){
+    assert.equal(voyage.finishCycle(state,'neve',mods),false);
+    run.pick(label);run.finish();run.pick('넘기죠');run.finish();
+  }
+  assert.equal(progress().stage,4);
+  assert.equal(progress().earned,174);
+  assert.equal(desk.credits(),189);
+  assert.equal(voyage.finishCycle(state,'slo',mods),false);
+  assert.equal(voyage.finishCycle(state,'neve',{thermal:true}),false);
+  assert.equal(voyage.finishCycle(state,'neve',mods),true);
+  assert.equal(voyage.finishCycle(state,'neve',mods),false);
+  desk.checkpoint();
+  const copy=setup(run.save(),scene);
+  assert.equal(voyage.cycleProgress(copy.desk.state).stage,5);
+  assert.equal(copy.desk.hasStock,false);
+  copy.desk.reset();
+  assert.equal(voyage.cycleProgress(copy.desk.state).stage,0);
+  assert.equal(copy.desk.credits(),15);
+});
 
 test('the two on-site scans survive a reload and travel to the counter as one record',()=>{
   const first=setup({}), ship={x:0,y:85,z:0};

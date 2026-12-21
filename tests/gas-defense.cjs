@@ -3,6 +3,30 @@ const src=['world-assets','field-environment','surveyor','field-kit','gear-hud',
 const {game,sightPoint,hud,events,signals,fx,practice}=vm.runInNewContext(src+'\n({game:GasDefense,practice:BankPractice,fx:BankFx,events:BankEvents,signals:BankSignals,hud:GearHud,sightPoint:BankSwarm.sightPoint})',{Image:class{},SceneGraphics:null});
 const idle={forward:0,side:0,run:false,fire:false};
 const advance=(b,seconds,input=idle)=>{for(let i=0;i<seconds*60;i++)game.tick(b,input,1/60)};
+test('the suit light follows facing, fades at cover and disappears with the guide',()=>{
+ const b=swarmFixture([]);
+ b.swarm.crew={};b.g.vx=-4;b.g.vy=0;
+ const project=([x,y])=>[x*20,-y*10],open=(_,to)=>to;
+ const draws=[],ctx={globalAlpha:1,save(){},restore(){},translate(){},
+   rotate(a){this.angle=a},scale(x,y){this.reach=2*x},
+   createRadialGradient(){return {addColorStop(t,c){if(t===1)assert.match(c,/,0\)$/)}}},
+   fillRect(){draws.push([this.angle,this.reach])}};
+ for(const yaw of [0,Math.PI/4,Math.PI/2,Math.PI,-Math.PI/2]){
+   b.g.facing=yaw;draws.length=0;
+   signals.bearing(ctx,b,project,1,open);
+   const [angle,reach]=draws[0];
+   const screenYaw=Math.atan2(-10*Math.sin(yaw),20*Math.cos(yaw));
+   assert.ok(Math.cos(angle-screenYaw)>.999);
+   assert.ok(Math.abs(reach-3.8*Math.hypot(20*Math.cos(yaw),10*Math.sin(yaw)))<1e-6);
+ }
+ draws.length=0;b.g.facing=0;
+ signals.bearing(ctx,b,project,1,([x,y,h])=>[x+1,y,h]);
+ assert.equal(draws[0][1],20);
+ draws.length=0;b.hideGuide=true;signals.bearing(ctx,b,project,1,open);
+ b.hideGuide=false;signals.bearing(ctx,b,()=>null,1,open);
+ signals.bearing(ctx,b,project,1,from=>from);
+ assert.equal(draws.length,0);
+});
 test('carbon dioxide flanks the low channel and stays below a player who retreats up the bank',()=>{
  const b=game.start();game.begin(b);b.p.y=9;advance(b,9);
  assert.equal(b.enemies.length,4);assert.ok(b.enemies.every(e=>e.y>14.5));assert.equal(b.hp,100);
@@ -110,6 +134,45 @@ function swarmFixture(units){
  }
  return b;
 }
+test('one draft per cleared wave, no repeats, including after a voyage reload',()=>{
+ const {run,voyage}=vm.runInNewContext(['field-run','voyage'].map(n=>fs.readFileSync(path.join(__dirname,'..',n+'.js'),'utf8')).join('\n')+';({run:FieldRun,voyage:Voyage})',{structuredClone});
+ for(let i=0;i<27;i++){
+   let b=swarmFixture([]);
+   assert.equal(run.offer(b),false);
+   b.mode='intermission';
+   for(let wave=0;wave<3;wave++){
+     b.swarm.wave=wave;
+     assert.ok(run.offer(b,()=>.82));
+     const {options,picks}=b.swarm.run;
+     assert.equal(new Set([...picks,...options]).size,wave+3);
+     const copy=game.start(6);
+     voyage.resumeBattle(copy,voyage.battleSnapshot(b));b=copy;
+     assert.ok(run.offer(b,()=>assert.fail('rerolled')));
+     assert.equal(options.join(),b.swarm.run.options.join());
+     assert.ok(run.select(b,Math.floor(i/3**wave)%3));
+     assert.ok(!run.select(b,0)&&!run.offer(b));
+   }
+   b.swarm.wave=3;assert.ok(!run.offer(b));
+   assert.equal(game.start(6).swarm.run,undefined);
+ }
+});
+test('field modifications affect actual cooldowns, resource pull, power and guard',()=>{
+ const b=swarmFixture([]),base=swarmFixture([]);
+ b.swarm.run={picks:['pulse','ward']};b.kit.shield=50;
+ for(const x of [base,b])game.tick(x,{...idle,fire:true},1/60);
+ assert.equal(b.cycle,base.cycle*.85);
+ signals.guard(b);signals.blocked(b,signals.contact);signals.blocked(b,signals.contact);
+ assert.equal(b.kit.shield,53);
+ const scav=swarmFixture([]);
+ scav.swarm.run={picks:['flux','pull']};scav.kit.shield=50;
+ Object.assign(scav.p,{x:23,y:12});scav.drops.push({x:28,y:12,type:'quartz',amount:2});
+ advance(scav,1);assert.equal(scav.bag.quartz,2);assert.equal(scav.kit.shield,52);
+ const blade=swarmFixture([[1.5,0,'brine'],[1.5,.5,'brine'],[1.5,-.5,'brine']]);
+ blade.swarm.run={picks:['edge','recycle']};blade.kit.ammo=14;
+ game.tick(blade,{...idle,melee:true},1/60);
+ assert.equal(blade.swarm.meleeCycle,1.36*.82);
+ advance(blade,1);assert.equal(blade.kit.ammo,15);
+});
 test('bank impacts, repair and the shared suit readout use the same durability',()=>{
  const b=swarmFixture([[-1.2,0,'quartz',false,2]]);
  b.kit.shield=0;
@@ -496,19 +559,157 @@ test('the final chief alternates wave fronts and rushes and adds two fronts at h
  advance(b,.1);const e=b.swarm.chief;assert.ok(e.chief.final);
  Object.assign(e,{x:b.p.x+5,y:b.p.y,age:1,wait:0});advance(b,.1);assert.equal(e.lanes.length,3);
  advance(b,1.1);assert.ok(e.recover>0);assert.equal(b.surges.length,3);
- e.hp=18;e.wait=e.recover=0;advance(b,.1);assert.equal(e.rush,true);
+ assert.equal(e.floor.id,'mark');
+ e.hp=18;e.wait=e.recover=0;advance(b,.1);assert.equal(e.attack,0);
+ advance(b,e.floor.due-b.time+.05);assert.equal(e.rush,true);
  advance(b,1.25);assert.ok(e.dash>0);
  advance(b,.8);assert.ok(e.recover>0);
  e.wait=e.recover=0;advance(b,.1);assert.equal(e.lanes.length,5);
 });
 
+test('a brine chief warns both flanks before sending a guardable pair across the original lane',()=>{
+ const b=swarmFixture([[-5,0,'brine',false,13]]),e=b.enemies[0];
+ Object.assign(e,{chief:{hp:13},wait:0,pattern:0});
+ advance(b,1.17);
+ const {lines,due}=e.flanks;
+ assert.equal(lines.length,2);
+ assert.ok(Math.abs(lines[0].dx*e.line.dx+lines[0].dy*e.line.dy)<1e-6);
+ assert.ok(Math.abs(lines[0].dy+lines[1].dy)<1e-6);
+ assert.ok(due-b.time>.9);
+ const x=lines[0].x;
+ b.p.x+=2;advance(b,.8);
+ assert.ok(!b.surges.some(f=>f.flank));
+ advance(b,.3);
+ assert.equal(e.flanks,null);
+ assert.equal(b.surges.filter(f=>f.flank).length,2);
+ assert.equal(b.surges.find(f=>f.flank).x,x);
+});
+test('crystal fissures follow the completed charge and leave four diagonal exits',()=>{
+ const b=swarmFixture([[-3,0,'quartz',false,16]]),e=b.enemies[0];
+ Object.assign(e,{chief:{hp:16},wait:0,pattern:0});
+ advance(b,1.2);assert.ok(!e.floor);
+ advance(b,.39);
+ const f=e.floor;
+ assert.equal(f.id,'cross');
+ assert.ok(signals.clearance(f,f.x+3,f.y)<0);
+ assert.ok(signals.clearance(f,f.x+2,f.y-2)>0);
+ const arrow=signals.escape(b,e,()=>true);
+ assert.ok(arrow&&signals.clearance(f,arrow.x,arrow.y)>0);
+ b.p.x=f.x+2;b.p.y=f.y-2;
+ const shield=b.kit.shield;
+ advance(b,1.22);
+ assert.equal(b.kit.shield,shield);assert.equal(e.floor,null);
+});
+test('a locked vent is evadable, ignores guard, and cannot hit again or outlive the owner',()=>{
+ for(const action of ['stay','leave','kill']){
+  const b=swarmFixture([[-6,0,'brine',false,38]]),e=b.enemies[0];
+  Object.assign(e,{chief:{hp:38,final:true},wait:0,pattern:0});
+  b.swarm.chief=e;
+  advance(b,1.18);
+  assert.equal(e.floor.id,'mark');
+  b.surges=[]; // Isolate the delayed ground hit from the already released crests.
+  if(action==='leave')b.p.y-=3;
+  if(action==='kill'){e.hp=0;events.fallen(b,e)}
+  advance(b,.61);signals.guard(b);
+  assert.equal(b.kit.shield,100);
+  advance(b,signals.patterns.mark.windup-.6);assert.equal(b.kit.shield,action==='stay'?100-signals.patterns.mark.power:100);
+  if(action==='stay')assert.equal(b.lastHit,'수압 분출');
+  advance(b,.8);assert.equal(b.kit.shield,action==='stay'?100-signals.patterns.mark.power:100);
+ }
+});
+test('after a slam, only the annulus is dangerous and both rims are safe exits',()=>{
+ for(const d of [3,6.3,9.6]){
+  const b=swarmFixture([[-6,0,'brine',false,18]]),e=b.enemies[0];
+  Object.assign(e,{chief:{hp:38,final:true},slam:.01,slamUsed:true,pattern:0,wait:4});
+  advance(b,.04);
+  assert.equal(e.floor.id,'tide');
+  b.p.x=e.floor.x+d;
+  advance(b,.88);assert.equal(b.kit.shield,100);
+  advance(b,.31);
+  assert.equal(b.kit.shield,d===6.3?100-signals.patterns.tide.power:100);
+ }
+});
+test('the first tide adds two fully signalled side waves with two open radial exits',()=>{
+ for(const [step,returnEarly] of [[-2.5,false],[0,false],[2.5,false],[2.5,true]]){
+  const b=swarmFixture([[-6.3,0,'brine',false,18]]),e=b.enemies[0];
+  Object.assign(e,{chief:{hp:38,final:true},slam:.01,slamUsed:true,pattern:0,wait:4});
+  game.tick(b,idle,1/60);
+  assert.equal(e.flanks.lines.length,2);
+  assert.ok(Math.abs(e.flanks.due-b.time-signals.surge.windup)<1e-6);
+  assert.equal(e.flanks.lines[0].dy,-e.flanks.lines[1].dy);
+  b.p.x+=step;
+  advance(b,1.05);assert.equal(b.surges.length,0);
+  advance(b,.10);assert.equal(b.surges.filter(f=>f.pincer).length,2);
+  // Stepping back too early catches the crests. A stationary pilot has
+  // already taken the ring hit and still has its ordinary hit immunity.
+  if(returnEarly)b.p.x-=step;
+  advance(b,.93);
+  assert.equal(b.kit.shield,returnEarly?73:step?100:100-signals.patterns.tide.power);
+  if(returnEarly)assert.equal(b.lastHit,'왕관 협공');
+  e.slam=.01;advance(b,.04);assert.equal(e.flanks,null);
+ }
+});
+test('the last quarter respects the exposed core, re-aims once, then opens for retaliation',()=>{
+ const b=swarmFixture([[-5,0,'brine',false,10]]),e=b.enemies[0];
+ Object.assign(e,{chief:{final:true,hp:38},slamUsed:true,splitAt:-5,pattern:0});
+ b.swarm.chief=e;
+ advance(b,.1);assert.ok(!e.lastStand);
+ e.hp=9;e.recover=.4;
+ advance(b,.3);assert.ok(!e.lastStand);
+ advance(b,.15);
+ assert.equal(e.lastStand,1);assert.equal(e.floor.id,'mark');
+ assert.equal(e.flanks.lines.filter(l=>l.pincer).length,2);
+ const origin=e.floor.x;
+ b.p.x-=3;
+ advance(b,signals.patterns.mark.windup-.1);assert.equal(e.lastStand,1);assert.ok(!e.attack);
+ advance(b,.13);
+ assert.equal(e.lastStand,2);assert.equal(e.floor.id,'cross');
+ assert.equal(e.floor.x,origin-3);assert.equal(b.surges.length,2);
+ b.p.x-=2;b.p.y-=2;
+ advance(b,1.15);
+ assert.ok(e.recover>1);assert.equal(e.lastStand,3);
+ assert.equal(b.kit.shield,100);
+ advance(b,1.8);
+ assert.ok(e.attack>0);assert.ok(!e.floor);assert.ok(!e.flanks);
+});
+test('a pilot can break the last sequence by killing the crown in its first tell',()=>{
+ const b=swarmFixture([[3,0,'brine',false,1]]),e=b.enemies[0];
+ Object.assign(e,{chief:{final:true,hp:38},slamUsed:true,splitAt:-4,pattern:0});
+ b.swarm.chief=e;
+ advance(b,.06);assert.equal(e.lastStand,1);
+ game.tick(b,{...idle,fire:true},1/60);
+ advance(b,2.4);
+ assert.equal(b.swarm.chief,null);assert.equal(b.surges.length,0);
+ assert.equal(b.kit.shield,100);
+});
+test('undertow only flanks distant pilots and stops short of the exposed core',()=>{
+ for(const [d,side] of [[3,0],[6,-1],[6,1]]){
+  const b=swarmFixture([[-d,0,'brine',false,14]]),e=b.enemies[0];
+  Object.assign(e,{chief:{final:true,hp:38},attack:.01,returnWave:true,lanes:[],pattern:1,slamUsed:true,yaw:0,rush:false});
+  advance(b,.05);
+  if(d===3){assert.ok(!e.flanks);continue}
+  assert.ok(e.flanks.undertow);
+  assert.equal(e.flanks.lines.length,3);
+  const center=e.flanks.lines[1];
+  assert.ok(center.x>b.p.x&&center.dx<0);
+  assert.ok(Math.abs(center.x+center.dx*center.length-e.x-3.35)<1e-6);
+  b.p.y+=4*side;advance(b,.85);
+  assert.equal(b.surges.length,0);
+  advance(b,.22);
+  assert.equal(b.surges.filter(l=>l.undertow).length,3);
+  assert.equal(b.surges[1].y,center.y);
+  // The upper boundary clips a move toward +y, leaving the pilot in the outer lane.
+  advance(b,1);assert.equal(b.kit.shield,side<0?100:86);
+  if(side>0)assert.equal(b.lastHit,'회수 쇄파');
+ }
+});
 test('the split crown telegraphs a separate return front before its next charge',()=>{
  const b=swarmFixture([[5,0,'brine',false,16]]),e=b.enemies[0];
  Object.assign(e,{chief:{hp:38,final:true},slamUsed:true,pattern:0,wait:0,age:1});
  b.swarm.chief=e;
  advance(b,.1);assert.equal(e.lanes.length,5);
  advance(b,1.1);assert.ok(e.repeatWave);
- advance(b,1.1);assert.ok(e.returnWave&&e.attack>.75&&!e.rush);
+ advance(b,e.floor.due-b.time+.1);assert.ok(e.returnWave&&e.attack>.75&&!e.rush);
  assert.ok(e.lanes.every(l=>l.returnWave));
  advance(b,1.1);assert.ok(!e.repeatWave);
  advance(b,1.2);assert.ok(e.rush&&!e.returnWave);
@@ -532,6 +733,137 @@ test('an enhanced sweep reaches the outer ring and keeps its original power duri
  advance(b,.6);assert.equal(b.swarm.total,1);
 });
 
+test('crossfire overlaps full tells from opposite sides with two separate shield impacts',()=>{
+ for(const fps of [30,60,72,120])for(const wave of [0,1,2,3]){
+  const b=swarmFixture([[-1,0,'brine'],[1,0,'quartz']]),cues=[];
+  b.swarm.wave=wave;
+  b.onCue=id=>cues.push({id,t:b.time});
+  for(const e of b.enemies)e.wait=0;
+  const yellow=new Map();
+  let overlap=0;
+  for(let j=0;j<fps*2;j++){
+   game.tick(b,idle,1/fps);
+   if(b.enemies.every(e=>e.attack>0))overlap+=1/fps;
+   for(const e of b.enemies)if(e.attack>0&&!signals.contactLate(b,e))
+     yellow.set(e.type,(yellow.get(e.type)||0)+1/fps);
+  }
+  const hits=cues.filter(c=>c.id==='shieldHit');
+  assert.deepEqual(cues.map(c=>c.id),['brineCoil','geodeLift','brineSnap','shieldHit','geodeSlam','shieldHit']);
+  assert.ok(overlap>.15);
+  for(const [i,j] of [[0,2],[1,4]])assert.ok(Math.abs(cues[j].t-cues[i].t-1)<1.1/fps);
+  for(const type of ['brine','quartz'])assert.ok(yellow.get(type)>=.75,type+' at '+fps+' fps');
+  const gap=hits[1].t-hits[0].t;
+  assert.ok(gap>=.60-1e-6&&gap<=.78+1/fps);
+  assert.equal(b.kit.shield,92);assert.equal(b.hp,100);
+ }
+});
+test('only outer lanes gain pace on the late approach and both keep the full contact tell',()=>{
+ const sample=(lane,wave)=>{
+   const b=swarmFixture([[5,0,'brine']]),e=b.enemies[0];
+   b.swarm.wave=wave;e.wait=0;e.lane=lane;
+   const {x,y}=e;
+   game.tick(b,idle,1/60);
+   const speed=Math.hypot(e.x-x,e.y-y)*60,dy=e.y-y;
+   for(let i=0;i<240&&!e.attack;i++)game.tick(b,idle,1/60);
+   assert.ok(Math.abs(e.attack+1/60-1)<1e-6);
+   return {speed,dy};
+ };
+ const first=sample(0,0),mid=sample(0,3),left=sample(-1,3),right=sample(1,3);
+ assert.ok(Math.abs(mid.speed-first.speed-.66)<.001);
+ assert.ok(left.dy*right.dy<0);
+ assert.ok(Math.abs(left.speed-mid.speed-.78)<.001);
+ assert.ok(Math.abs(right.speed-left.speed)<.001);
+});
+test('same-side ranks wait, and a third attacker cannot stack a simultaneous warning',()=>{
+ for(const third of [false,true]){
+  const b=swarmFixture([[.93,0,'brine'],[.95,.14,'quartz'],[-1.1,0,'quartz']]);
+  b.swarm.wave=3;
+  for(const e of b.enemies)e.wait=0;
+  if(!third)b.enemies.pop();
+  // Freeze the formation to test the scheduler independently of separation.
+  for(let i=0;i<54;i++){
+   b.enemies[0].x=b.p.x+.93;b.enemies[0].y=b.p.y;
+   b.enemies[1].x=b.p.x+.95;b.enemies[1].y=b.p.y+.14;
+   game.tick(b,idle,1/60);
+  }
+  assert.equal(b.enemies.filter(e=>e.attack>0).length,third?2:1);
+  assert.equal(b.enemies[1].attack,0);
+ }
+});
+test('a perpendicular step clears both converging attacks after both tells appear',()=>{
+ const b=swarmFixture([[-1,0,'brine'],[1,0,'quartz']]);
+ b.swarm.wave=3;
+ for(const e of b.enemies)e.wait=0;
+ advance(b,.66);
+ assert.ok(b.enemies.every(e=>e.attack>0));
+ advance(b,1.1,{...idle,forward:1});
+ assert.equal(b.kit.shield,100);
+});
+test('an isolated brine unit rounds the intake instead of firing across the pipe forever',()=>{
+ const b=swarmFixture([[0,0,'brine',false,3]]),e=b.enemies[0];
+ Object.assign(b.p,{x:24,y:15.8});
+ Object.assign(e,{x:24.2,y:17.05,wait:0});
+ advance(b,.5);assert.equal(e.attack,0);assert.ok(e.x>25);
+ advance(b,.5);assert.ok(e.x>=26.5);
+ advance(b,.65);assert.ok(e.y<16&&e.attack>0);
+});
+test('the brine chief rounds the intake between casts without changing a committed warning',()=>{
+ const b=swarmFixture([[0,0,'brine',false,13]]),e=b.enemies[0];
+ Object.assign(b.p,{x:24,y:15.8});
+ Object.assign(e,{chief:{hp:13},x:24.2,y:17.05,wait:0});
+ advance(b,.5);
+ assert.ok(e.detour&&e.x>25);assert.equal(e.attack,0);
+ advance(b,1.1);
+ assert.ok(e.y<16&&e.attack>0);
+ const warning=e.attack,x=e.x,y=e.y;
+ b.p.y=17.3;
+ advance(b,.1);
+ assert.ok(Math.abs(e.attack-warning+.1)<.02);
+ assert.equal(e.x,x);assert.equal(e.y,y);
+});
+test('crowd separation cannot push a planted attacker out of its own warning',()=>{
+ for(const sign of [-1,1]){
+  const b=swarmFixture([[sign*.8,0,'brine'],[sign*.98,0,'quartz']]);
+  const e=b.enemies[1],origin=[e.x,e.y];e.wait=0;
+  for(let i=0;i<45;i++){
+   game.tick(b,idle,1/60);
+   assert.ok(e.attack>0);
+   assert.deepEqual([e.x,e.y],origin);
+  }
+  advance(b,.34);
+  assert.equal(b.kit.shield,96);
+ }
+});
+test('the player can notice a contact tell for half a second then leave on foot',()=>{
+ for(const fps of [30,60,72,120])for(const type of ['brine','quartz']){
+  const b=swarmFixture([[-1,0,type]]),e=b.enemies[0];
+  e.wait=0;
+  const cues=[];b.onCue=id=>cues.push(id);
+  for(let j=0;j<fps*1.1;j++){
+   if(j===fps/2){assert.ok(e.attack>0);assert.equal(signals.contactLate(b,e),false)}
+   game.tick(b,j<fps/2?idle:{...idle,forward:1},1/fps);
+  }
+  assert.ok(cues.includes(type==='brine'?'brineSnap':'geodeSlam'));
+  assert.equal(b.kit.shield,100);
+  assert.equal(b.impact,undefined);
+ }
+});
+test('contact immunity is short, guard and distance still avoid damage and large attacks retain protection',()=>{
+ const b=swarmFixture([[-1,0,'quartz']]),e=b.enemies[0];
+ b.kit.shield=4;e.attack=.01;b.swarm.buffer=true;
+ const cues=[];b.onCue=id=>cues.push(id);
+ game.tick(b,idle,1/60);
+ assert.ok(b.impact.broken);assert.equal(b.hurt,.52);assert.ok(cues.includes('shieldCrack'));
+ assert.equal(b.kit.shield,25,'emergency recharge follows the break');
+ assert.equal(b.hp,100);
+ const other=swarmFixture([[-1,0,'brine']]);
+ other.enemies[0].attack=.01;other.p.x+=2;
+ game.tick(other,idle,1/60);
+ assert.equal(other.kit.shield,100);assert.equal(other.hurt,0);
+ const heavy=swarmFixture([[-1,0,'quartz',false,4]]);
+ Object.assign(heavy.enemies[0],{dash:.4,dx:6,dy:0});
+ game.tick(heavy,idle,1/60);assert.equal(heavy.hurt,.70);
+});
 test('G blocks both contact and incoming fronts, without consuming the suit shield or starting hit immunity',()=>{
  const b=swarmFixture([[-1,0,'brine']]);b.enemies[0].attack=.01;
  assert.equal(signals.guard(b),true);assert.equal(signals.guard(b),false);
@@ -579,7 +911,7 @@ test('rupture does not cancel a committed lane, then the crown warns once before
  assert.ok(e.dash&&!e.slam);
  advance(b,.65);
  assert.ok(e.slam>1);
- advance(b,.55);signals.guard(b);
+ advance(b,e.slam-.55);signals.guard(b);
  advance(b,.37);
  assert.equal(b.kit.shield,70);
  advance(b,.27);
@@ -588,7 +920,58 @@ test('rupture does not cancel a committed lane, then the crown warns once before
  advance(b,1.7);
  assert.deepEqual(cues.filter(id=>id.startsWith('slam')),['slamWarn','slamHit']);
 });
-test('the red circle is stationary and a sprint can clear it during the warning',()=>{
+test('contact warning tracks time, momentum and stamina independently of guard',()=>{
+ const b=swarmFixture([[.9,0,'brine']]),e=b.enemies[0];
+ e.attack=.4;
+ assert.equal(signals.contactLate(b,e),false);
+ e.attack=.16;
+ assert.equal(signals.contactLate(b,e),false);
+ b.kit.winded=true;
+ assert.equal(signals.contactLate(b,e),true);
+ assert.ok(signals.guard(b));assert.equal(signals.contactLate(b,e),true);
+ b.g.vx=-7;
+ assert.equal(signals.contactLate(b,e),false);
+ b.g.vx=0;e.attack=.02;b.p.x-=2;
+ assert.equal(signals.contactLate(b,e),false);
+});
+test('guardable fronts and unguardable charges both change colour on arrival, never for a safe bystander',()=>{
+ const b=swarmFixture([]);
+ const line={x:b.p.x-4,y:b.p.y,dx:1,dy:0,length:8,bend:0};
+ for(const [rule,speed] of [[signals.surge,5.6],[signals.charge,8.4],[signals.chiefCharge,9.6]]){
+   assert.equal(signals.laneLate(b,line,rule,0,0,speed),false);
+   assert.equal(signals.laneLate(b,line,rule,0,.47,speed),true);
+   assert.equal(signals.laneLate(b,line,rule,0,.85,speed),false);
+   assert.equal(signals.laneLate(b,{...line,y:line.y+2},rule,0,.47,speed),false);
+ }
+ const tide={id:'tide',x:b.p.x,y:b.p.y};
+ const margin=(x,y)=>signals.clearance(tide,x,y);
+ assert.equal(signals.late(b,.01,margin),false);
+ b.p.x+=6;
+ assert.equal(signals.late(b,.8,margin),false);
+ assert.equal(signals.late(b,.05,margin),true);
+});
+test('projected monster warnings use yellow then red without changing guard dashes',()=>{
+ const b=swarmFixture([]),pt=(x,y)=>[x*24,y*24];
+ const ctx={canvas:{width:1280,height:720},measureText:()=>({width:100})};
+ for(const method of ['save','restore','beginPath','moveTo','lineTo','closePath','fill','stroke','translate','scale','fillText','fillRect','rect','ellipse','clip'])ctx[method]=()=>{};
+ const line={x:b.p.x-.35,y:b.p.y,dx:1,dy:0,length:6,bend:0};
+ const route=(l,u,v)=>pt(l.x+u*l.length,l.y+v);
+ for(const type of ['quartz','steam','brine','slam','mark']){
+   for(const locked of [false,true]){
+     const time=locked?.02:.9;
+     const e={...line,type,hp:1,attack:time,line,mark:{x:line.x+6,y:line.y}};
+     if(type==='slam')e.slam=locked?.02:signals.slam.windup;
+     if(type==='mark')e.floor={...line,id:'mark',due:b.time+time,start:b.time+time-signals.patterns.mark.windup};
+     b.enemies=[e];
+     const colors=[],dashes=[];
+     ctx.setLineDash=a=>{if(a.length)dashes.push(a)};
+     signals.draw(ctx,b,pt,route,1,(_,c)=>colors.push(c),()=>{});
+     assert.ok(colors.includes(locked?signals.red:signals.yellow),type);
+     assert.equal(dashes.length>0,type==='brine');
+   }
+ }
+});
+test('the slam circle is stationary and a sprint can clear it during the warning',()=>{
  const b=swarmFixture([[2,0,'brine',false,19]]);
  b.p.x=26;b.p.y=12;
  const e=b.enemies[0];
@@ -596,7 +979,9 @@ test('the red circle is stationary and a sprint can clear it during the warning'
  advance(b,.12);
  assert.ok(e.slam>1);
  assert.equal(signals.kind(e),signals.slam);
- advance(b,1.12,{...idle,side:1,run:true});
+ advance(b,.45);
+ assert.ok(e.slam>0);assert.equal(signals.late(b,e.slam,(x,y)=>Math.hypot(x-e.x,y-e.y)-signals.slam.radius),false);
+ advance(b,signals.slam.windup-.5,{...idle,side:1,run:true});
  assert.ok(b.p.x<28-signals.slam.radius);
  assert.equal(b.swarm.slamHit.x,28);
  assert.equal(b.kit.shield,100);
@@ -755,6 +1140,16 @@ test('the two search caches survive chiefs and remain available after the last w
  b.mode='won';const c=b.swarm.cases[1];
  Object.assign(b.p,{x:c.x,y:c.y});advance(b,.1);events.take(b);
  assert.equal(events.secondary(b.kit),c.item);
+});
+test('a basic baton cannot sweep through the intake or double damage on the open crown',()=>{
+ for(const behind of [false,true]){
+  const b=swarmFixture([[2,0,'brine',false,16]]),e=b.enemies[0];
+  Object.assign(b.p,{x:26,y:15.25});b.g.facing=Math.PI/2;
+  Object.assign(e,{x:26,y:behind?17.45:16,chief:{final:true,hp:38},recover:2,slamUsed:true});
+  game.tick(b,{...idle,melee:true},1/60);
+  advance(b,.72);
+  assert.equal(e.hp,behind?16:15);
+ }
 });
 test('a nova impact cannot blast through the intake and a hammer cannot land on the far side',()=>{
  for(const id of ['nova','gravity']){

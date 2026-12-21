@@ -241,6 +241,8 @@ html,body{margin:0;height:100%;overflow:hidden}
 .cockpit.river-run{grid-template-rows:auto auto minmax(0,1fr)}
 #runOrders{display:flex;align-items:baseline;gap:.8em;padding:6px clamp(10px,2vw,28px);border-bottom:1px solid #36544e;background:#10242a;color:#cfddd9;font-size:clamp(11px,1vw,14px);line-height:1.45;word-break:keep-all}
 #runOrders[hidden]{display:none}
+#flightMode{margin-left:auto;flex:none;padding:4px 12px;color:#a6efd9;border:1px solid #49857f;background:#143339;font:inherit;cursor:pointer}
+#flightMode:hover,#flightMode:focus-visible{color:#0c2227;background:#acecda}
 #runTitle{color:#9fe0cc;flex-shrink:0}
 
 .fitting-controls:not([hidden]){position:absolute;z-index:2;top:12px;left:50%;transform:translateX(-50%);display:flex;gap:3px;white-space:nowrap;padding:3px;background:#101820ed;border:1px solid #506268;border-radius:6px}
@@ -277,7 +279,7 @@ html,body{margin:0;height:100%;overflow:hidden}
 
 .helm.probe-ground{display:block}
 .helm.probe-ground .viewport{height:100%;width:100%}
-.helm.probe-ground .viewport>:not(#view):not(#probeGround):not(#crawlerHUD):not(#gasHUD):not(#gearHud):not(#suitHud):not(#fieldMap),.helm.probe-ground>:not(.viewport){display:none!important}
+.helm.probe-ground .viewport>:not(#view):not(.link-demo):not(#probeGround):not(#crawlerHUD):not(#gasHUD):not(#gearHud):not(#suitHud):not(#fieldMap),.helm.probe-ground>:not(.viewport){display:none!important}
 #probeGround{position:absolute;inset:0;pointer-events:none;color:#eef6ef}
 .ground-top,.ground-panel{position:absolute;background:#122126ed;border:1px solid #87aeaa80;border-radius:5px}
 .ground-top{top:12px;left:14px;display:flex;gap:16px;padding:7px 12px;font-size:13px}

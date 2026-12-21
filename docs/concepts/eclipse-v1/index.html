@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>이클립스 · 우주전 보스 디자인 비교</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#070b15;color:#ecf3fa;font:15px/1.55 system-ui,sans-serif;word-break:keep-all}
+main{max-width:1680px;margin:auto;padding:clamp(14px,3vw,54px)}
+header,nav,.stages{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+header{justify-content:space-between;border-bottom:1px solid #273549;margin-bottom:24px;padding-bottom:20px}
+h1,h2,p{margin:0}h1{font-size:clamp(22px,2.4vw,34px)}h2{font-size:20px}
+small,b{color:#8ee7de;letter-spacing:.09em}p{color:#bfccdc;margin-top:8px}
+button{font:inherit;border:1px solid #354257;color:#e1e8fa;background:#101a29;padding:7px 14px;border-radius:6px;cursor:pointer}
+button[aria-pressed=true]{background:#99e6d9;color:#071524}
+section{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,380px),1fr));gap:24px}
+article{min-width:0}img{display:block;width:100%;height:auto;border:1px solid #263246}
+.stages{margin-top:12px;font-size:13px;justify-content:space-around;color:#c0d2e8}
+section.detail{grid-template-columns:1fr;max-width:1120px;margin:auto}
+section.small{grid-template-columns:repeat(auto-fit,minmax(min(100%,264px),1fr))}
+.small img,.small .stages{max-width:264px;margin-inline:auto}
+footer{color:#92a5be;margin-top:28px;font-size:13px}
+</style>
+<main>
+<header><div><small>원점 궤도　/　우주전 보스 시안 01</small>
+<h1>기함 이클립스</h1></div>
+<nav aria-label="크기 비교"><button data-mode="" aria-pressed="true">나란히 보기</button>
+<button data-mode="small" aria-pressed="false">축소 보기</button>
+<button data-mode="detail" aria-pressed="false">세부 보기</button></nav></header>
+<section>
+<article><h2><b>A</b>　초승달형</h2><div class="stages"><span>Ⅰ　장갑 닫힘</span><span>Ⅱ　코어 노출</span></div>
+<a href="A-crescent.png"><img src="A-crescent.png" alt="흰 초승달 모양의 날개가 두 갈래로 펼쳐지고 중앙에 주황빛 코어가 드러난다."></a>
+<p>날개 끝에 불이 켜지면 교차 탄막을, 중앙 장갑이 열리면 주포 공격을 예상할 수 있다.</p></article>
+<article><h2><b>B</b>　이동 요새형</h2><div class="stages"><span>Ⅰ　쐐기형 선체</span><span>Ⅱ　측면 전개</span></div>
+<a href="B-citadel.png"><img src="B-citadel.png" alt="붉은 쐐기형 선체의 양옆이 벌어지고 길게 빛나는 중앙부가 노출된다."></a>
+<p>한쪽 장갑이 먼저 열리며 공격 방향을 예고한다. 양쪽이 모두 열리면 중앙의 빛이 뱃머리까지 차오른다.</p></article>
+<article><h2><b>C</b>　고대 관측기형</h2><div class="stages"><span>Ⅰ　닫힌 고리</span><span>Ⅱ　중력장 형성</span></div>
+<a href="C-occultation.png"><img src="C-occultation.png" alt="고리가 세 갈래로 펼쳐지며 중심의 별빛이 보라색 중력장에 휘어진다."></a>
+<p>고리의 세 조각이 돌아가며 안전 구역이 이동한다. 관측기 중앙에서 별빛이 휘면 중력장이 작동한다.</p></article>
+</section>
+<footer>각 이미지를 누르면 원본이 열립니다. 기체 비율과 공격 방식은 검토용이며 실제 게임 화면과 다를 수 있습니다.</footer>
+</main>
+<script>
+const buttons=document.querySelectorAll('button');
+for(const button of buttons)button.onclick=()=>{
+  document.querySelector('section').className=button.dataset.mode;
+  for(const item of buttons)item.setAttribute('aria-pressed',String(item===button));
+};
+</script>
+</html>

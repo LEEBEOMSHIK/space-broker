@@ -62,20 +62,62 @@ const Art = (() => {
     glow.addColorStop(.55,'#53c7dd75');glow.addColorStop(1,'#3487dd00');
     c.fillStyle=glow;c.fillRect(-1,-1,1.06,2);c.restore();
   }
-  function ship(c,x,y,angle,thrust,t,size=1,turn=0,strafe=0,pitch=0,bank=0){
-    const replacement=WorldAssets.get('ship','hull')||ExpeditionVessel.fitting||ExpeditionVessel.weapon;
+  // Reuse the actual ship silhouette, including its current deployed modules.
+  let dodgeMask;
+  function dodgeLight(c,image,width,height,dodge,angle,front){
+    if(!dodgeMask){
+      dodgeMask=document.createElement('canvas');
+      dodgeMask.width=dodgeMask.height=256;
+    }
+    const u=dodge.age/.7,fade=(1-u)**1.6;
+    const m=dodgeMask.getContext('2d');
+    m.globalCompositeOperation='copy';m.drawImage(image,0,0,256,256);
+    m.globalCompositeOperation='source-in';
+    c.save();c.globalCompositeOperation='lighter';
+    if(!front){
+      m.fillStyle='#29ffe6';m.fillRect(0,0,256,256);
+      const yaw=dodge.dir-angle,dx=Math.cos(yaw),dy=Math.sin(yaw);
+      for(const sign of [-1,1])for(let i=1;i<=3;i++){
+        const d=(1-(1-u)**4)*i*24+5;
+        c.globalAlpha=fade*(.48-i*.09);
+        c.drawImage(dodgeMask,-dx*d-sign*dy*d*.46-width/2,-dy*d+sign*dx*d*.46-height/2,width,height);
+      }
+      c.rotate(yaw);
+      for(let i=0;i<16;i++){
+        const side=i%2?1:-1,y=side*(19+(i*13%33)),x=34-u*(60+i*6);
+        c.globalAlpha=fade*.9;c.fillStyle=i%3?'#54ffdc':'#efffff';
+        c.beginPath();c.moveTo(x,y);c.lineTo(x-22-i*2,y+side*5);
+        c.lineTo(x-6,y+side*2);c.fill();
+      }
+    }else{
+      const x=-60+420*Math.min(1,u*1.55),g=m.createLinearGradient(x-68,0,x+68,0);
+      g.addColorStop(0,'#00ffe000');g.addColorStop(.43,'#1debe1');
+      g.addColorStop(.55,'#ffffff');g.addColorStop(1,'#00ffe000');
+      m.fillStyle=g;m.fillRect(0,0,256,256);
+      c.globalAlpha=Math.min(1,fade*2);
+      c.drawImage(dodgeMask,-width/2,-height/2,width,height);
+    }
+    c.restore();
+  }
+  function ship(c,x,y,angle,thrust,t,size=1,turn=0,strafe=0,pitch=0,bank=0,dodge=null){
+    const replacement=ExpeditionVessel.profile||WorldAssets.get('ship','hull')||ExpeditionVessel.fitting||ExpeditionVessel.weapon;
     c.save();c.translate(x,y);c.rotate(angle);c.scale(size*(replacement?1:Math.cos(pitch)),size*(replacement?1:Math.cos(bank)));
+    const craft=ExpeditionVessel.overhead;
+    if(craft&&BrokerArt.ship(c,craft,t,thrust,turn,strafe,pitch,bank,dodge,angle,dodgeLight)){
+      c.restore();return;
+    }
     if(replacement||hull.complete && hull.naturalWidth){
       const width=replacement?104:92,height=replacement?width:width*hull.naturalHeight/hull.naturalWidth;
-      for(const side of [-1,1]){
-        if(thrust>0)exhaust(c,-44,side*14.8,32*thrust,thrust>3?9:5,t);
+      if(thrust>0)for(const [px,py,pz,r] of ExpeditionVessel.engines){
+        const ox=px*104/120,oy=(py*Math.cos(bank)-pz*Math.sin(bank))*104/120;
+        exhaust(c,ox,oy,32*thrust,r*(thrust>3?2.2:1.28),t);
         if(thrust>3){
-          c.save();c.translate(-44,side*14.8);c.globalCompositeOperation='lighter';
+          c.save();c.translate(ox,oy);c.globalCompositeOperation='lighter';
           const len=88+8*Math.sin(t*48);
           poly(c,[[0,-3],[-len*.4,-2],[-len,0],[-len*.4,2],[0,3]],'#c8edffbf');c.restore();
         }
-        if(thrust<0)exhaust(c,-15,side*14.8,-14,2.7,t);
       }
+      if(thrust<0)for(const side of [-1,1])exhaust(c,-15,side*14.8,-14,2.7,t);
       if(Math.abs(turn)>.12){
         const side=Math.sign(turn);
         for(const [jx,jy,sign] of [[26,-side*8,side],[-32,side*21,-side]]){
@@ -90,8 +132,10 @@ const Art = (() => {
         }
       }
       c.imageSmoothingEnabled=true;c.imageSmoothingQuality='high';
-      const image=replacement?ExpeditionVessel.render(-Math.PI/2,Math.PI/2,pitch,bank,192):hull;
+      const image=replacement?ExpeditionVessel.render(-Math.PI/2,Math.PI/2,pitch,bank,256):hull;
+      if(dodge?.age<.7)dodgeLight(c,image,width,height,dodge,angle,false);
       c.drawImage(image,-width/2,-height/2,width,height);
+      if(dodge?.age<.7)dodgeLight(c,image,width,height,dodge,angle,true);
       c.restore();return;
     }
     for(const side of [-1,1]){
@@ -124,12 +168,13 @@ const Art = (() => {
   function space(c,camera,t,ship,boostGlow,frame){
     const dx=Math.sin(camera.x/4100)*88,dy=Math.sin(camera.y/3800)*62;
     const cover=Math.max((frame.width+200)/1200,(frame.height+160)/760);
-    c.drawImage(sky,500+dx-600*cover,300+dy-380*cover,1200*cover,760*cover);
+    if(!BrokerArt.sky(c,camera,frame))c.drawImage(sky,500+dx-600*cover,300+dy-380*cover,1200*cover,760*cover);
     const ox=((-camera.x*.68%1000)+1000)%1000,oy=((-camera.y*.68%600)+600)%600;
     const startX=ox+1000*Math.floor((frame.left-ox)/1000),startY=oy+600*Math.floor((frame.top-oy)/600);
+    c.save();c.globalAlpha*=.56;
     for(let x=startX;x<frame.left+frame.width;x+=1000)
       for(let y=startY;y<frame.top+frame.height;y+=600)c.drawImage(nearStars,x,y);
-    c.save();
+    c.restore();c.save();
     for(const mote of dust){
       const z=mote.depth;
       const x=frame.left+((mote.x*frame.width/1000+(t*13-camera.x)*z)%frame.width+frame.width)%frame.width;
@@ -208,5 +253,55 @@ const Art = (() => {
     }
     rockSprites.push(sprite);
   }
-  return {sky,planet,space,destination,surface,ship,marker,wreck,ore,poly,rockSprites};
+  // Atlas coordinates follow the visible outlines, not equal-width cells.
+  // Keep the procedural sprites available during loading and for the 3D LODs.
+  const fleet=[],salvage=[],scrap=[];
+  function sprites(atlas,rects,ships=0){
+    return rects.map(([x,y,w,h],id)=>{
+      const tile=layer(320,320),c=tile.getContext('2d');
+      c.translate(160,160);
+      if(id<ships)c.rotate(Math.PI/2);
+      const fit=Math.min(1,308/Math.max(w,h));
+      c.scale(fit,fit);
+      c.drawImage(atlas,x,y,w,h,-w/2,-h/2,w,h);
+      // Downsample once so the thin armor seams don't flicker during rotation.
+      const levels=[tile];
+      for(const size of [160,80,40]){
+        const small=layer(size,size);
+        small.getContext('2d').drawImage(levels.at(-1),0,0,size,size);
+        levels.push(small);
+      }
+      return levels;
+    });
+  }
+  const atlas=new Image(),wreckage=new Image();
+  atlas.onload=()=>{
+    const tiles=sprites(atlas,[
+      [30,8,291,298],[350,14,264,292],[630,11,309,295],[945,0,309,307],
+      [2,315,310,301],[317,315,304,301],[623,313,315,309],[942,313,310,306],
+      [3,624,303,310],[308,625,316,309],[625,625,316,310],[942,623,311,310],
+      [2,939,307,310],[311,939,311,310],[624,958,314,255],[941,940,313,302]
+    ],4);
+    fleet.push(...tiles.slice(0,4));
+    // Preserve the eight texture indices per mineral in existing saves.
+    for(let i=0;i<24;i++)salvage.push(tiles[i<16?4+4*(i>>3)+(i%4):12+i%2]);
+    salvage.push(tiles[14],tiles[15]);
+  };
+  wreckage.onload=()=>scrap.push(...sprites(wreckage,[
+    [8,50,400,314],[425,10,399,370],[852,22,402,343],
+    [4,420,402,377],[423,430,400,355],[844,428,406,361],
+    [6,827,383,392],[416,830,407,390],[850,827,404,403]
+  ]));
+  atlas.src='assets/orbit/slo-fleet.png';
+  wreckage.src='assets/orbit/slo-scrap.png';
+  function tileAt(levels,pixels){
+    return levels[pixels<=36?3:pixels<=72?2:pixels<=144?1:0];
+  }
+  function debrisSprite(index,diameter,variant=0){
+    const extra=variant&&scrap[(index===24?0:3)+variant-1];
+    const levels=extra||salvage[index];
+    return levels?tileAt(levels,diameter):rockSprites[index];
+  }
+  return {sky,planet,space,destination,surface,ship,marker,wreck,ore,poly,rockSprites,
+    debrisSprite,enemySprite:(id,diameter)=>fleet[id]&&tileAt(fleet[id],diameter)};
 })();

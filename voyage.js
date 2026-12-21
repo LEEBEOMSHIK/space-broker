@@ -91,7 +91,7 @@ const Voyage=(()=>{
     return !k.coil&&!k.meleeId&&!k.heavySelected&&!k.echo&&['pulse','scatter'].includes(k.ranged)?3:1;
   }
   function recover(b,amount){
-    if(b.kit.shield>=45)return;
+    if(b.kit.shield>=45||b.rules?.drain)return;
     const charge=(b.swarm.recycle||0)+amount;
     b.swarm.recycle=charge%10;
     b.kit.shield=Math.min(45,b.kit.shield+recoveryRate(b.kit)*Math.floor(charge/10));
@@ -124,6 +124,11 @@ const Voyage=(()=>{
     for(const ray of s.bolts){
       ray.pierced=actors(ray.pierced);
       ray.volley=volleys[ray.volley];
+    }
+    // Delayed groups and pulses already in flight share one trigger's hit budget.
+    if(s.firing){
+      const volley=volleys.find(v=>v.id===s.firing.volley.id);
+      if(volley)s.firing.volley=volley;
     }
     b.g.gasBattle=b;
   }
@@ -179,5 +184,19 @@ const Voyage=(()=>{
   function time(seconds){
     return Math.floor(seconds/60)+'분 '+String(Math.floor(seconds%60)).padStart(2,'0')+'초';
   }
-  return {encounters,survey,surveyText,reportReady,reports,recipes,craft,battleSnapshot,resumeBattle,route,titles,forms,zones,eruption,terrain,recoveryRate,recover,fresh,restore,task,clearance,time};
+  // The short run uses the normal first contract, including its departure checks.
+  function cycleProgress(state){
+    const v=state.voyage,water=state.assays.find(a=>a.key==='slo/liquid');
+    const fight=v.fights[0],scans=state.samples.length;
+    const sales=Number(!!state.sold)+Number(!!water?.sold);
+    const stage=scans<2?0:!v.dock?1:!fight?2:sales<2?3:v.completed?5:4;
+    return {stage,scans,sales,fight,water,earned:(state.sold?state.payments?.sold??120:0)+(water?.paid||0)};
+  }
+  function finishCycle(state,destination,mods){
+    const v=state.voyage;
+    if(destination!=='neve'||cycleProgress(state).stage!==4||clearance(v,state,destination,mods))return false;
+    v.completed=true;
+    return true;
+  }
+  return {cycleProgress,finishCycle,encounters,survey,surveyText,reportReady,reports,recipes,craft,battleSnapshot,resumeBattle,route,titles,forms,zones,eruption,terrain,recoveryRate,recover,fresh,restore,task,clearance,time};
 })();

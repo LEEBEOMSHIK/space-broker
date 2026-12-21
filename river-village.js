@@ -1062,7 +1062,9 @@ const RiverVillage=(()=>{
     if(u>1-ramp)return 1-(1-u)**2/(2*ramp*(1-ramp));
     return (u-ramp/2)/(1-ramp);
   }
-  function life(time,height,draw,expression){
+  function life(time,height,submit,expression){
+    let owner;
+    const draw=(name,pos,size,pitch,yaw,roll)=>submit(name,pos,size,pitch,yaw,roll,owner);
     function point(x,y,z,yaw,f,r,h){
       return [x+f*Math.cos(yaw)-r*Math.sin(yaw),y+f*Math.sin(yaw)+r*Math.cos(yaw),z+h];
     }
@@ -1071,6 +1073,7 @@ const RiverVillage=(()=>{
       draw(name,a.map((v,i)=>(v+b[i])/2),[Math.hypot(dx,dy,dz)/2+r*.45,r,r],Math.atan2(dz,Math.hypot(dx,dy)),Math.atan2(dy,dx));
     }
     function person(name,x,y,yaw,step,lift,grips,bend=0,feet=null,fingers=null,counterLean=0,gesture=0){
+      owner=name;
       const accessory=part=>WorldAssets.get('residents',part+'.'+name)?part+'.'+name:part;
       const rig=builds[name],ground=height(x,y),z=ground+lift-bend*.16;
       const local=(f,r,h)=>point(x,y,z,yaw,f,r,h);
@@ -1143,6 +1146,7 @@ const RiverVillage=(()=>{
           draw(WorldAssets.get('residents',grip)?grip:accessory('cuff'),hand,[.083,.074,.076],0,yaw);
         }
       }
+      owner=undefined;
     }
     // Sample fixed footprints from the path, including steps that turn in place.
     // The two feet have overlapping stance intervals, with heel lift only on the swing foot.

@@ -1,0 +1,103 @@
+#game.passage-flight :is(#viewModes,#flightMode,#signalPanel,#openDesk,#act),#game:not(.passage-flight) #pass-loadout{display:none!important}
+#pass-loadout small{display:block;color:#b7cad6;border-top:1px solid #8bb3d147;padding-top:1em;margin:1em 0 .55em}
+#pass-loadout :is(b,span){display:flex;align-items:center;gap:.55em;margin:.35em 0;color:#84eee6}
+#pass-loadout b{color:#ffcf87;font-size:1.15em}
+#pass-loadout svg{width:1.32em}
+#pass-loadout p{margin:.4em 0 1em}
+#game #passage{
+  --ice:#85f4ee;--gold:#ffcf87;--rule:#7aaeb449;--dim:#a7bdcd;
+  position:fixed;inset:0;z-index:300;display:grid;grid-template-rows:auto minmax(0,1fr) auto;
+  padding:4vh 4vw;gap:2.4vh;isolation:isolate;color:#eaf7fa;
+  background:linear-gradient(105deg,#03111dd6 0%,#051629af 47%,#08121df7 83%),url(assets/slo-limb.png) center/cover;
+  font:500 clamp(13px,1vw,19px)/1.45 system-ui,sans-serif;text-align:left;letter-spacing:0;
+}
+#game #passage[hidden]{display:none}
+#passage :is(h1,h2,b,small,span,strong,p){margin:0;line-height:1.35}
+#passage small{display:block;color:var(--dim);font-size:.86em}
+#passage .pass-head,#passage .pass-foot,#passage .pass-head section,#passage .pass-key,#passage .pass-key b,
+#passage .pass-foot span,#passage .pass-foot div div{display:flex;align-items:center;gap:1.4em}
+#passage .pass-head,#passage .pass-foot{justify-content:space-between}
+#passage .pass-head{padding-bottom:1.6vh;border-bottom:1px solid var(--rule)}
+#passage .pass-head small,#passage .pass-plan>small{font:600 .88em/1.3 monospace;letter-spacing:.16em;color:var(--gold)}
+#passage h1{font-size:2.2em;letter-spacing:-.04em;font-weight:750}
+#passage h2{font-size:1.7em;letter-spacing:-.04em;margin:.1em 0 .48em}
+#passage h2 span{float:right;color:var(--dim);font-size:.53em;letter-spacing:0;font-weight:500;margin-top:.8em}
+#passage .pass-head b{font:600 1.36em monospace;color:var(--ice)}
+#passage .pass-head a{color:var(--dim);text-decoration:none;border-left:1px solid var(--rule);padding-left:1.4em}
+#passage .pass-head a:hover{color:white}
+#passage .pass-body{display:grid;grid-template-columns:1fr minmax(310px,29%);gap:2.3vw;min-height:0}
+#passage .pass-field{position:relative;isolation:isolate;background:radial-gradient(ellipse at 54% 48%,#22859025,transparent 72%);overflow:hidden}
+#passage .pass-field:before,#passage .pass-field:after{content:"";position:absolute;inset:0;z-index:-1;pointer-events:none}
+#passage .pass-field:before{background:linear-gradient(#719fbb1c 1px,transparent 1px),linear-gradient(90deg,#719fbb1c 1px,transparent 1px);background-size:4.8vw 4.8vw;mask-image:radial-gradient(ellipse,#000 45%,transparent 78%)}
+#passage .pass-field:after{background:repeating-radial-gradient(ellipse 29% 38% at 93% 50%,transparent 0 39%,#77bdd026 39.15% 39.42%,transparent 39.62% 55%);mask-image:linear-gradient(0deg,transparent,#000 44% 57%,transparent)}
+#passage .pass-scroll{position:absolute;inset:0 0 10%;overflow-x:auto;overflow-y:hidden;scrollbar-width:thin;scrollbar-color:#508083 #0a1d2a}
+#passage .pass-map{position:relative;width:100%;min-width:calc(var(--steps)*5.65em);height:100%}
+#passage .pass-map>svg{position:absolute;width:100%;height:100%;overflow:visible}
+#passage .pass-map>svg path{vector-effect:non-scaling-stroke;stroke:#7495ab8c;fill:none;stroke-width:1.6;stroke-dasharray:5 6}
+#passage .pass-map>svg .skipped{opacity:.2}
+#passage .pass-map>svg .open{stroke:#80ddd7;stroke-dasharray:4 4}
+#passage .pass-map>svg .done{stroke:var(--ice);stroke-dasharray:none;stroke-width:2}
+#passage .pass-map>svg .course{stroke:var(--gold);stroke-width:3;stroke-dasharray:15 5;filter:drop-shadow(0 0 4px #ec9438)}
+#passage button{font:inherit;border-radius:0;cursor:pointer;box-shadow:none;margin:0;white-space:normal;letter-spacing:normal}
+#passage button.waypoint{position:absolute;transform:translate(-50%,-50%);display:block;text-align:center;padding:0;min-width:0;min-height:0;overflow:visible;border:0;background:none;color:var(--ice);opacity:1}
+#passage .waypoint i{width:min(3.3vw,6.2vh);aspect-ratio:1;display:grid;place-items:center;border-radius:50%;border:1px solid currentColor;background:#09192b;box-shadow:0 0 0 4px #12293b,0 0 0 5px #63859061}
+#passage .waypoint.boss:not(.here):not(.past){color:#ffa68c}
+#passage .waypoint.boss:not(.here):not(.past) i{background:#391d23;box-shadow:0 0 0 4px #110e18,0 0 0 5px #a55c4a,0 0 24px #ff6a4359}
+#passage .waypoint:not(:disabled) i{box-shadow:0 0 0 5px #12293b,0 0 0 6px #84ebea,0 0 35px #3ae6ed40}
+#passage .waypoint span{position:absolute;top:calc(100% + 11px);left:50%;transform:translateX(-50%);width:5.48em;word-break:keep-all;overflow-wrap:anywhere;white-space:normal;font-size:.88em;font-weight:650;text-shadow:0 2px 6px #000}
+#passage .waypoint em{display:block;font-style:normal;font-size:.88em;color:var(--gold)}
+#passage .waypoint.lower span{top:auto;bottom:calc(100% + 10px)}
+#passage .waypoint i svg{width:52%}
+#passage .waypoint.unknown{color:#a4bdd1}
+#passage .waypoint.unknown i{border-style:dashed;background:#101f33}
+#passage .waypoint.excluded{opacity:.33;color:#9eafba}
+#passage .waypoint.here i,#passage .waypoint.world i{width:min(4.85vw,8.3vh);background:#162536a1;box-shadow:0 0 28px #69adfb47}
+#passage .waypoint.world i{border-color:#fda86c;box-shadow:0 0 29px #ff9c5391}
+#passage .waypoint canvas{display:block;width:100%;height:auto}
+#passage .waypoint:disabled{cursor:default}
+#passage .waypoint[aria-pressed=true],#passage .waypoint:enabled:hover{color:var(--gold)}
+#passage .waypoint[aria-pressed=true] i{background:#392d20;box-shadow:0 0 0 5px #0a1725,0 0 0 7px var(--gold),0 0 42px #ffae4b7a}
+#passage .pass-key{position:absolute;bottom:0;left:1%;font-size:.93em;color:var(--dim)}
+#passage .pass-key b,#passage .pass-foot span{color:var(--ice);gap:.45em}
+#passage .pass-key svg,#passage .pass-foot svg{width:1.3em}
+#passage .pass-plan{border-left:1px solid var(--rule);padding:1vh 0 1vh 2.3vw;display:flex;flex-direction:column;justify-content:center;min-height:0;overflow:auto}
+#passage .pass-option{display:flex;align-items:center;text-align:left;gap:.8em;padding:1.65vh 1em;background:#10273bbd;border:1px solid var(--rule);margin-bottom:1vh;color:#d1e4ef}
+#passage .pass-option i{width:2em;flex-shrink:0;color:var(--ice);display:grid;place-items:center}
+#passage .pass-option svg{width:100%}
+#passage .pass-option b{font-size:1.12em}
+#passage .pass-option strong{margin-left:auto;color:var(--ice);font-size:.92em;max-width:38%;text-align:right}
+#passage .pass-option[aria-pressed=true],#passage .pass-option:hover{border-color:var(--gold);background:linear-gradient(105deg,#51372199,#211e21);color:white}
+#passage .pass-option[aria-pressed=true] :is(strong,i){color:var(--gold)}
+#passage .pass-info{color:#dce8f4;min-height:3.6em;padding:.5em .1em}
+#passage .pass-info b,#pass-loadout p b{display:block;margin-top:.5em;color:#85f4ee;font-variant-numeric:tabular-nums}
+#passage .pass-info em,#pass-loadout p em{display:block;opacity:1;border-left:2px solid #ffcf87;padding-left:.65em;margin:.65em 0;color:#ffcf87;font-style:normal;font-weight:600}
+#passage .pass-go{background:var(--gold);border:0;color:#0a1620;display:flex;align-items:center;justify-content:space-between;font-weight:800;font-size:1.17em;padding:.8em 1em;clip-path:polygon(0 0,100% 0,100% calc(100% - 12px),calc(100% - 12px) 100%,0 100%)}
+#passage .pass-go:hover{background:#ffe3ad}
+#passage .pass-go kbd{font-size:.85em;color:inherit;background:transparent;border:1px solid #67533475;padding:.06em .4em;box-shadow:none}
+#passage .pass-foot{padding-top:1.8vh;border-top:1px solid var(--rule);min-height:4.4em}
+#passage .pass-foot div div{margin-top:.52em;gap:.7em;flex-wrap:wrap}
+#passage .pass-foot strong{color:var(--gold);text-align:right;max-width:43%}
+#passage .pass-foot span{font-weight:600}
+@media (prefers-reduced-motion:no-preference){
+  #passage .course{animation:passage-flow 1s linear infinite}
+  @keyframes passage-flow{to{stroke-dashoffset:-40}}
+}
+@media(max-height:620px),(max-width:900px){
+  #game #passage{font-size:12px;padding:2vh 2vw;gap:1.4vh}
+  #passage .pass-body{grid-template-columns:1fr 32%}
+  #passage .pass-plan{justify-content:safe center}
+  #passage .pass-option{padding:.55em;gap:.4em}
+  #passage .pass-option i{width:1.55em}
+  #passage .pass-key{font-size:.85em;gap:.7em}
+  #passage h1,#passage h2{font-size:1.4em}
+}
+@media(max-aspect-ratio:1/1){
+  #game #passage{overflow:auto;display:block;padding:3vw}
+  #passage .pass-body{display:block}
+  #passage .pass-field{height:45vh;min-height:300px}
+  #passage .pass-plan{border-left:0;padding:2em 0}
+  #passage .pass-head section{gap:.5em;flex-wrap:wrap;justify-content:flex-end}
+  #passage .pass-head>div{flex-shrink:0}
+  #passage .waypoint span{font-size:min(2.5vw,1em)}
+  #passage .waypoint i{width:7vw}
+}

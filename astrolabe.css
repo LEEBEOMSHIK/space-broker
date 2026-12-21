@@ -1,0 +1,189 @@
+/* Origin Orbit · brass instruments. Geometry stays with the scene stylesheets. */
+:root{
+  --bg:#030914;--card:#091525;--line:#394151;--ice:#7cece5;--dim:#acbbc9;--coral:#ffbf77;
+  --paper:#fff2d6;--brass:#e7bc7a;--rim-gold:#a28153;--bevel:#d8ab6540;
+  --glass-blue:linear-gradient(155deg,#13263bee,#061223f7 58%,#040b18f7);
+  --fine:inset 0 0 0 3px #081222,inset 0 0 0 4px #bf985335,0 6px 22px #0006;
+  --display:Georgia,"Batang","Noto Serif CJK KR",serif;
+  --star:polygon(50% 0,61% 38%,100% 50%,61% 62%,50% 100%,39% 62%,0 50%,39% 38%);
+  scrollbar-color:#957343 #081321;
+}
+#origin{--sun:var(--brass);--white:var(--paper)}
+#origin .wordmark svg{color:var(--paper)}
+#origin .wordmark [stroke="#ff9553"]{stroke:var(--brass)}
+#origin .wordmark [fill="#ff9553"]{fill:var(--brass)}
+#origin .game-kicker i,.talk-id:before,#originMenu button[aria-current]:before{
+  height:1em;width:1em;clip-path:var(--star);transform:none
+}
+#origin .game-kicker i{background:var(--brass)}
+#origin .latin{color:#f1d6ae}
+#origin .latin:after{background:linear-gradient(90deg,var(--brass),transparent)}
+#originMenu button,#origin #training button,#panelName,#fleetName,#game .brand strong,
+#game h2,#talkSpeaker,#cycleName,#hangarTitle,.desk-head h2{font-family:var(--display);font-weight:bold}
+#origin #originMenu button{padding-left:2.2em}
+#originMenu button[aria-current]:before{left:.65em}
+#origin #originMenu button[aria-current],#origin #training button:is(:hover,:focus),#origin #options :is(button:focus,label:focus-within){
+  background:linear-gradient(90deg,#061123ed,#142239cb 68%,transparent);
+  border-image:linear-gradient(90deg,var(--brass),#ad844d66,transparent) 1;
+  border-style:solid;border-width:1px 0;box-shadow:none;color:var(--paper)
+}
+#origin #titleFleet .fleet-line{color:var(--paper);border-bottom:1px solid #e9bd7f9c;margin-bottom:7px}
+#origin #fleetChoices button{border:1px solid #9f845d75;border-radius:16px 4px;background:var(--glass-blue)}
+#origin #fleetChoices button:is(:hover,:focus-visible,[aria-pressed=true]){
+  color:var(--paper);border-color:var(--brass);box-shadow:inset 0 0 14px #efba6a3d
+}
+#origin .sky-id{color:var(--paper)}
+#origin #introKeys,#introKeys span,#originHint{color:#f4ead9}
+#origin #options label,#origin #training button{border-bottom:1px solid var(--bevel)}
+#origin #toOrigin{color:var(--brass)}
+#game,#game .bridge-header,#game .control-strip{background-color:var(--bg);color:var(--paper)}
+#game .bridge-header,#game:has(.wave-view) .bridge-header{
+  background:linear-gradient(110deg,#142438,#030b17 60%,#0c192c);border-bottom:1px solid var(--rim-gold)
+}
+#game .brand .logo{color:var(--brass);border:1px solid var(--brass);border-radius:50%;background:#061223;box-shadow:0 0 0 3px var(--bevel)}
+#game .bridge-header h1,#game .panel-title,#game .eyebrow,.deck small,.desk-kicker,.plate-head,
+#game .cycle-sky small,#game .desk-ledger small,#game #hangarTitle,#game .lab-inner legend{color:var(--brass)}
+#game .viewport{border-color:var(--rim-gold);background-color:var(--bg)}
+#game .control-strip{border-color:var(--rim-gold)}
+#game :is(.deck,.deck section,.plate,.desk-ledger,#shipBench,#craftView,.lab-inner fieldset){
+  border-color:#8f744c88;background-color:#081421
+}
+#game .deck section{background-image:linear-gradient(130deg,#15263b88,transparent)}
+#game :is(.deck,.pause-console,.lab-inner,#brokerDesk,#probeConsole,#hangar,#fieldTalk,#pilotKeys,.ground-panel){
+  border-radius:19px;border:1px solid var(--rim-gold);color:var(--paper);background:var(--glass-blue);box-shadow:var(--fine)
+}
+#game #overlay{background:radial-gradient(ellipse at 50% 40%,#081b3066,#020818ea)}
+#game #overlay .pause-console{border-radius:20px;box-shadow:var(--fine);background:var(--glass-blue);border-color:var(--brass)}
+#game .cycle-sky{border-radius:20px 20px 0 0;border-bottom-color:var(--rim-gold)}
+#game #cycleSteps li{border-color:var(--bevel)}
+#game #cycleSteps li[data-status=past]:before{content:"✦";color:var(--brass)}
+#game #cycleSteps li[data-status=now] b{color:var(--brass)}
+#game :is(.deck,.control-strip,.tools,.pause-console,.lab-inner,#brokerDesk,#probeConsole,#talkChoices,.ground-panel) button,
+#game:has(.wave-view) .bridge-header button{
+  background:linear-gradient(#16283a,#0b1727);border:1px solid #977f5e91;color:#f4e6cb;border-radius:12px
+}
+#game :is(.deck,.control-strip,.tools,.pause-console,.lab-inner,#brokerDesk,#probeConsole,#talkChoices,.ground-panel) button:is(:hover,:focus-visible,[aria-pressed=true]):enabled{
+  color:var(--paper);background:linear-gradient(#403325,#201e20);border-color:var(--brass);box-shadow:inset 0 0 10px #d399451c
+}
+#game #overlay #resume,#game #act:enabled,#game #labDepart,#game #probeLink:enabled,#game #talkChoices button:focus-visible{
+  background:linear-gradient(165deg,#ffe6b1,#e0b172);color:#101929;border:1px solid #ffedc0;border-radius:20px;font-weight:700
+}
+#game button:focus-visible,#origin button:focus-visible{outline:2px solid var(--brass);outline-offset:2px}
+#game button:disabled{opacity:.55}
+#game :is(#fieldTalk,#fieldMap,#suitDetails,#gearHud,#surveyHUD,#radioCaption,.readout,#surveyReceiver,
+  .hull-status,.screen-label,#craftGauge,#orbitNav,#missileGuide,#targetInfo,.gas-mission,#bankLeader,#suitToggle){
+  box-shadow:var(--fine);background:var(--glass-blue);border:1px solid var(--rim-gold);border-radius:16px;clip-path:none
+}
+#game #fieldTalk{--speaker:var(--brass);border-color:var(--brass);border-radius:23px}
+#game #fieldTalk[data-speaker=pilot]{--speaker:var(--ice)}
+#game #talkCopy{color:var(--paper)}
+#game #talkEvidence{border-color:var(--brass)}
+#game .map-controls{border-bottom:1px solid var(--bevel);background-color:#071321}
+#game #mapPlanet,#game #gearName,#game #fieldTask{color:var(--paper)}
+#game .wave-view{--gold:var(--brass);--teal:var(--ice);--glass:var(--glass-blue);--rim:var(--rim-gold)}
+#game .wave-badge:before,#game .wave-badge:after{clip-path:circle(49%)}
+#game #fieldDps:not([hidden]){font:700 13px/1.7 Georgia,serif;color:var(--paper);letter-spacing:.05em}
+#game #gasHUD .gas-mission,#game #bankLeader,#game .wave-view #gearHud,#game .wave-view #suitToggle,#game .wave-view #fieldMap{
+  clip-path:none;border-radius:17px;border-color:var(--rim-gold)
+}
+#game #suitToggle:hover{border-color:var(--brass)}
+#game #suitToggle:focus-visible{outline:2px solid var(--brass)}
+#game #gearHud[data-state=empty],#game .hull-status.danger{border-color:#ff745d}
+#game #pilotKeys{padding:12px 16px}
+/* Open help in a separate grid track so it cannot cover the hull or boost dial. */
+#game .helm:not(.talking):has(#pilotKeys:not([hidden])) #pilotKeys{
+  grid-row:3;grid-column:1;justify-self:stretch;align-self:start;
+  margin:0;max-width:100%;max-height:min(22dvh,155px);overflow:auto;border-radius:0;
+  font-size:clamp(12px,.9vw,15px);line-height:1.5
+}
+#game .helm.talking #pilotKeys{display:none}
+#game kbd,#origin kbd,#game #fieldTalk kbd,#game #pilotKeys [data-key]{
+  font:600 .92em/1.25 "Segoe UI",sans-serif;display:inline-block;min-width:1.7em;padding:.13em .36em;
+  text-align:center;border-radius:5px;color:var(--paper);background:#101e30;border:1px solid #c7a675;
+  box-shadow:0 2px 0 #735538
+}
+#padKeys,html[data-input=pad] #game #pilotKeys>:not(#padKeys){display:none}
+html[data-input=pad] #game #padKeys{display:flex;flex-wrap:wrap;gap:10px 15px}
+#padKeys span{white-space:nowrap}
+html[data-input=pad] :is(#game,#origin) kbd{border-radius:20px;box-shadow:0 0 0 2px var(--bevel);color:var(--brass)}
+html[data-input=pad] #game .wave-view #suitToggle:before{content:var(--stick-click)}
+#game.cycle-start #overlay .pause-console{padding:clamp(14px,2.5vw,38px)}
+#game.cycle-start #overlay{background:linear-gradient(90deg,#030a10dc,#03080c55),url(assets/slo-cockpit.png) center/cover}
+/* During interception the canvas owns these readouts. Radio logs remain in the deck. */
+#game .viewport.intercept-hud :is(.screen-label,.sector,.scale,.readout,.attitude,#craftGauge,#orbitNav,#hullStatus,#radioCaption){
+  visibility:hidden;pointer-events:none
+}
+#game .viewport.intercept-hud #targetInfo{
+  top:26%;right:1.6%;max-width:24%;font-size:clamp(10px,1cqw,14px)
+}
+#game .viewport.intercept-hud:has(canvas[data-guide]) #targetInfo{visibility:hidden}
+#game .viewport.intercept-hud #missileGuide{top:38%}
+#game .viewport.intercept-hud:has(canvas[data-guide]) #missileGuide{visibility:hidden}
+@media(max-width:660px){
+  #game #pilotKeys{font-size:12px}
+  #origin #introKeys{flex-wrap:wrap;max-width:90%}
+}
+
+/* Use separate grid tracks for the viewport, controls, help and instruments. */
+#game .bridge-header{height:39px;gap:12px}
+#game .bridge-header .logo{width:23px;height:23px;font-size:17px}
+#game .bridge-header h1,#game #runOrders{font-size:clamp(11px,.91vw,13px)}
+#game #runOrders{padding-block:3px;background:#0b1727;border-color:#80664780}
+#game #flightMode{padding:3px 10px}
+#game .control-strip{padding:4px 8px;gap:5px}
+#game .control-strip .touch{display:none}
+#game .control-strip .view-modes{gap:4px}
+#game .control-strip .view-modes span{display:none}
+#game .helm #pilotKeys:not([hidden]){padding:8px 12px;line-height:1.4}
+#game .helm #padKeys{gap:7px 13px}
+#game .helm:not(.talking) #instrumentDeck{grid-row:1 / 4}
+@media (pointer:fine){
+  #game :is(.bridge-header,.control-strip) button{font-size:12px;min-height:26px;padding:4px 9px}
+}
+@media (any-pointer:coarse){
+  #game .control-strip .touch{display:flex}
+  #game .bridge-header{min-height:44px}
+}
+@media (orientation:portrait){
+  #game .helm.deck-open:not(.talking){
+    grid-template-columns:minmax(0,1fr);
+    grid-template-rows:minmax(0,1fr) auto auto clamp(98px,22dvh,270px)
+  }
+  #game .helm.deck-open:not(.talking) #instrumentDeck{grid-column:1;grid-row:4}
+}
+@media (max-width:760px){
+  #game .bridge-header h1{display:none}
+  #game .bridge-header{justify-content:space-between}
+  #game .control-strip{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:thin}
+  #game .control-strip>*{flex-shrink:0;white-space:nowrap}
+  #game #runOrders{flex-wrap:wrap;gap:4px 10px}
+  #game #runHint{order:3;flex-basis:100%}
+}
+@container play-area (min-width:1000px){
+  .wave-view #gasHUD .gas-mission{width:clamp(215px,17cqw,255px);padding:7px 11px;gap:4px}
+  .wave-view #fieldMap:not(.expanded):not(.folded){width:clamp(135px,12cqw,185px)}
+  .wave-view #bankLeader{width:clamp(306px,31cqw,495px);padding:7px 13px}
+  .wave-view #suitHud{width:clamp(250px,21cqw,302px)}
+  .wave-view #gearHud{width:clamp(225px,20cqw,286px)}
+}
+/* Keep the lower centre clear for the astronaut. Warnings follow the boss bar,
+   including when its translated phase name wraps onto a second line. */
+#game .wave-view #gasHUD:is([data-state=combat],[data-state=intermission]):not([hidden]){
+  display:grid;grid-template-rows:auto auto;align-content:start;
+  justify-items:center;gap:5px;padding-top:var(--edge)
+}
+#game .wave-view #gasHUD:is([data-state=combat],[data-state=intermission]) :is(#bankLeader,.gas-orders){
+  position:static;transform:none;margin:0;
+  max-width:min(47cqw,calc(100cqw - 490px));min-width:0
+}
+#game .wave-view #gasHUD:is([data-state=combat],[data-state=intermission]) .gas-orders{
+  padding:5px 13px;overflow-wrap:anywhere
+}
+#game .wave-view #waveKeys{bottom:clamp(7px,1.1cqh,14px)}
+#game .wave-view #waveKeys>div{padding-block:4px 6px;min-width:0}
+html[data-input=pad] #game .wave-view #gearHud:after{display:none}
+@container play-area (max-width:870px){
+  #game .wave-view #gasHUD:is([data-state=combat],[data-state=intermission]) :is(#bankLeader,.gas-orders){
+    max-width:36cqw;translate:3cqw 0
+  }
+}

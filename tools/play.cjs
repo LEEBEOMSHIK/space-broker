@@ -3,7 +3,7 @@ const http=require('node:http'),fs=require('node:fs'),path=require('node:path');
 const root=path.join(__dirname,'..');
 const types={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8',
   '.css':'text/css; charset=utf-8','.jpg':'image/jpeg','.png':'image/png',
-  '.glb':'model/gltf-binary','.ogg':'audio/ogg'};
+  '.glb':'model/gltf-binary','.ogg':'audio/ogg','.mp4':'video/mp4'};
 const port=Number(process.argv[2]||4178);
 http.createServer((req,res)=>{
   const url=req.url.split('?')[0],file=url==='/'?'index.html':url.slice(1);

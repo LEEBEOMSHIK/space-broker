@@ -20,7 +20,8 @@ const GearHud=(()=>{
     if(!k||k.tool===3)return null;
     const slot=b?.swarm?.meleeMain?0:b?1:k.tool,tool=FieldKit.equipped(k,slot),id=tool.assetId;
     const wait=b?.swarm?.meleeMain?b.swarm.melee:b?b.reload:k.cooldown;
-    const name=slot===1&&b?.swarm&&k.echo?'잔향 산탄':b?.swarm&&id==='pulse'?'관통 펄스':tool.name;
+    const personal=b?.swarm?.personal;
+    const name=personal?PersonalArms.slot(b,slot):slot===1&&b?.swarm&&k.echo?'잔향 산탄':b?.swarm&&id==='pulse'?'관통 펄스':tool.name;
     let count='',unit='',supply='',alert='',tone='ready';
     let state=wait>0?seconds(wait):'준비';
     let fill=1-wait/(b?.swarm?.meleeMain?(b.swarm.meleeCycle||tool.interval):b?b.cycle:tool.interval);
@@ -48,7 +49,8 @@ const GearHud=(()=>{
         const note=b.chargeNotice;
         if(note&&b.time-note.time<1.3)alert=note.source+' · 전지 +'+note.amount;
         if(b.mode==='ready')alert='시료 '+b.supply.perCharge+'개 회수 시 전지 +1';
-        if(b.swarm?.sweep)state=BankEvents.names[b.swarm.sweep.id];
+        if(b.swarm?.sweep)state=personal?'근접':BankEvents.names[b.swarm.sweep.id];
+        if(personal?.charge)state='충전 '+Math.round(personal.charge*100)+'%';
       }
       if(b&&['won','lost'].includes(b.mode)){alert='';state='종료';fill=0}
     }else if(slot===0){
@@ -60,15 +62,70 @@ const GearHud=(()=>{
       count=Math.round(fill*100);unit='%';supply='전도성 광석 '+k.ore+'개';
       state=!vein?'광맥 탐색':!vein.hp?'완료':k.fx?.vein&&!k.fx.released?'채굴 중':'대기';
     }
+    const combo=personal&&b.swarm.sweep;
+    if(combo?.name){
+      state=combo.last?'마무리':'연계';
+      supply=(combo.stage+1)+' / '+PersonalArms.chains[combo.stroke].length+'   '+combo.name;
+      if(!slot){count=String(combo.stage+1);unit='타'}
+    }
+    if(personal&&b.mode==='combat'){
+      const last=personal.lastLink;
+      if(personal.result&&b.time-personal.result.time<1.12){
+        const result=personal.result;
+        supply=result.hits?result.kills+' 격파 · '+(result.healed?'보호막 +'+result.healed:'궁극기 +'+Math.floor(result.bonus)+'%'):'연계기 빗나감';
+      }else if(personal.counterUntil>b.time){
+        supply='근접 반격 '+seconds(personal.counterUntil-b.time);
+      }else if(last&&b.time-last.time<.84){
+        supply=last.name+(last.cells?' +'+last.cells:'');
+      }
+    }
     const resonance=k.coil&&b?.swarm?.resonanceAt>b?.time?' · 공진 '+seconds(b.swarm.resonanceAt-b.time):'';
-    const melee=b?.swarm&&!['won','lost'].includes(b.mode)
+    const melee=personal?PersonalArms.slot(b,slot+2):b?.swarm&&!['won','lost'].includes(b.mode)
       ?slot===0?'R  '+BankEvents.names[BankEvents.primary(k)]+' · '+FieldKit.availableShots(k)+'발':'F  '+FieldKit.equipped(k,0).name+'  ·  '+(b.swarm.melee>0?seconds(b.swarm.melee):'준비'):'';
     return {id,name,count:String(count),unit,supply,state,alert,tone,melee:melee?melee+resonance:'',fill:Math.max(0,Math.min(1,fill))};
+  }
+  function linkPrompt(b){
+    const s=b?.swarm,w=s?.personal;
+    if(!w||b.mode!=='combat'||b.practice)return;
+    const key=text=>globalThis.PilotInput?.pad?PilotInput.waveHint(text):text;
+    const crew=FieldCrew.roster[s.crew.major].name;
+    const finish=PersonalArms.finishName(b);
+    const cue=(type,button,title,left,length)=>({type,button:key(button),title,crew,
+      timer:seconds(left),level:Math.max(0,Math.min(1,left/length))});
+    if(w.finish)return cue('cast','Q',finish,w.finish.len-(b.time-w.finish.start),w.finish.len);
+    if(PersonalArms.finishReady(b))return cue('ready','Q',finish,w.readyUntil-b.time,4);
+    if(w.coolUntil>b.time)return cue('cool','Q',finish,w.coolUntil-b.time,8);
+    if(!w.open||!PersonalArms.linkReady(b,!w.open.melee))return;
+    const shot=w.open.melee;
+    if(shot&&!b.kit.ammo)return;
+    const button=shot?(s.meleeMain?'R → Space':'Space'):'F';
+    const action=shot?(['gun','time'].includes(s.crew.major)?'눌렀다 놓기':'사격 적중'):
+      (s.crew.major==='well'?'눌렀다 놓기':'근접 적중');
+    return cue('next',button,action,w.open.until-b.time,2.4);
+  }
+  function updateLink(panel,b){
+    const bar=el('linkRibbon');
+    if(!bar)return;
+    const personal=b?.swarm?.personal&&b.mode==='combat'&&!b.practice;
+    if(personal){
+      const pad=globalThis.PilotInput;
+      const hint=pad?.pad?pad.waveHint('F 근접 · R 전환 · H 연계 안내'):'F 근접 · R 전환 · H 연계 안내';
+      if(panel.dataset.linkHint!==hint)panel.dataset.linkHint=hint;
+    }else if(panel.dataset.linkHint)delete panel.dataset.linkHint;
+    const p=linkPrompt(b);
+    if(!p){bar.hidden=true;return}
+    bar.hidden=false;
+    if(bar.dataset.phase!==p.type)bar.dataset.phase=p.type;
+    write('linkButton',p.button);write('linkName',p.title);
+    write('linkTimer',p.type==='cast'?'발동':p.timer);
+    write('linkPilot',p.crew);
+    progress(bar,p.level);
   }
   function update(k,b){
     const info=read(k,b),el=id=>document.getElementById(id),panel=el('gearHud');
     if(panel.hidden===!!info)panel.hidden=!info;
     if(!info)return;
+    updateLink(panel,b);
     if(panel.dataset.item!==info.id){
       panel.dataset.item=info.id;el('gearShape').setAttribute('d',shapes[info.id]);
     }
@@ -138,8 +195,8 @@ const GearHud=(()=>{
     }
     if(el('waveKeys').hidden)return;
     const melee=!s.meleeMain,aux=FieldKit.equipped(k,melee?0:1);
-    write('auxKey',melee?'F':'R');
-    write('auxName',melee?aux.name:BankEvents.names[BankEvents.primary(k)]);
+    write('auxKey',globalThis.PilotInput?.pad?PilotInput.buttons[melee?2:3]:melee?'F':'R');
+    write('auxName',s.personal?PersonalArms.slot(b,melee?0:1):melee?aux.name:BankEvents.names[BankEvents.primary(k)]);
     const shape=el('auxShape');
     if(shape.dataset.item!==aux.assetId){
       shape.dataset.item=aux.assetId;shape.setAttribute('d',shapes[aux.assetId]);
@@ -151,6 +208,9 @@ const GearHud=(()=>{
     const band=el('ammoBand');
     band.hidden=!melee;
     if(melee)progress(band,FieldKit.availableShots(k)/Math.floor(b.supply.capacity/FieldKit.equipped(k,1).cost));
+    const charge=melee?band.style.getPropertyValue('--level'):100*(1-s.melee/(s.meleeCycle||1))+'%';
+    const drum=el('gearHud').style;
+    if(drum.getPropertyValue('--charge')!==charge)drum.setProperty('--charge',charge);
   }
-  return {read,update,shapes,wave};
+  return {read,update,shapes,wave,linkPrompt};
 })();

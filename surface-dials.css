@@ -1,0 +1,237 @@
+/* Surface counterpart to the ship's brass navigation instruments. */
+#game .wave-view{
+  --unit:clamp(11px,min(1cqw,1.85cqh),15px);
+  --edge:clamp(9px,1.42cqw,29px);
+  --metal:linear-gradient(118deg,#ad7136,#ffdfa1 19%,#885125 40%,#f6c579 70%,#ab743b 85%,#ffe4a6);
+  --enamel:linear-gradient(160deg,#152c43 0%,#061327 45%,#040b17 85%,#152336);
+  --cast:0 3px 9px #0208149c,inset 0 0 0 2px #06101d,inset 0 0 0 3px #e2ad553f;
+}
+.etch,.suitLens,.ammoLens,#courseNeedle,#cycleDial{display:none;pointer-events:none}
+#game .wave-view .etch{display:block;position:absolute;overflow:visible;filter:none;margin:0}
+#game .wave-view .definitions{width:0;height:0}
+#game .wave-view .astrolabe{width:100%;height:100%;max-height:none;inset:0}
+#game .wave-view :is(.suitLens,.ammoLens,.skillLens,#cycleDial){
+  width:7.6em;height:7.6em;position:absolute;display:block;filter:drop-shadow(0 3px 3px #010917aa)
+}
+#game .wave-view :is(.suitLens,.ammoLens,.skillLens,#cycleDial)::after{
+  content:"";position:absolute;inset:12.5%;border-radius:50%;
+  background:conic-gradient(var(--lit) var(--reading),#294052 var(--reading));
+  mask:radial-gradient(closest-side,transparent 89%,black 90%) intersect,repeating-conic-gradient(#000 0deg 7deg,transparent 7.5deg 9deg)
+}
+#game .wave-view .gas-mission,#game .wave-view #suitToggle,#game .wave-view #gearHud,
+#game .wave-view #gasHUD #bankLeader{
+  background:var(--enamel) padding-box,var(--metal) border-box;
+  border:1px solid transparent;box-shadow:var(--cast);
+}
+/* An orrery for the local sun cycle, with a separate line for the field log. */
+#game .wave-view #gasHUD .gas-mission{
+  font-size:var(--unit);width:21.8em;max-width:32cqw;left:calc(var(--edge) + .45em);top:calc(var(--edge) + .35em);
+  padding:.58em 1.15em .7em 7.68em;gap:.22em .4em;min-height:9.2em;
+  border-radius:5em 3.2em 3.2em 5em;grid-template-columns:1fr auto;
+  background:var(--enamel) padding-box,var(--metal) border-box;
+  border:1px solid transparent;box-shadow:var(--cast);
+}
+#game .wave-view #gasHUD .gas-mission:after,#game .wave-view #suitToggle:after,
+#game .wave-view #gearHud:before{
+  content:'';position:absolute;top:50%;right:0;translate:50% -50%;width:1.7em;height:2em;
+  background:var(--metal);clip-path:var(--star);pointer-events:none
+}
+#game .wave-view .gas-mission #cycleDial{
+  position:absolute;top:-.75em;left:-.89em;grid-column:auto;width:8.5em;height:8.5em;
+  --lit:#ffe09f;--reading:var(--phase)
+}
+#game .wave-view #cycleDial:after{
+  mask:radial-gradient(closest-side,transparent 90%,black 91%) intersect,repeating-conic-gradient(#000 0deg 87deg,transparent 87deg 90deg)
+}
+#game .wave-view #wavePlanet .worldFace img{
+  position:absolute;display:block;top:.56em;left:.415em;z-index:1;width:5.88em;height:5.88em;
+  mask:radial-gradient(circle at 50% 43%,#000 30%,#0009 49%,transparent 68%)
+}
+#game .wave-view #wavePlanet .worldFace b{font:700 1.04em/1.35 var(--display);letter-spacing:.015em}
+#game .wave-view #wavePlanet .climate{font-size:.86em;margin:.15em 0 0;color:#cbdef0}
+#game .wave-view #gasHUD .gas-mission #wavePlanet{padding-bottom:.35em;border-image:linear-gradient(90deg,#f1bf73,#a4834340) 1}
+#game .wave-view #gasHUD .wave-badge{position:absolute;top:3.87em;left:.56em;width:5.6em;height:2.1em;z-index:1;display:flex;align-items:baseline;justify-content:center;gap:.3em;color:#fff2d0;text-shadow:0 1px 4px #000,0 0 5px #000}
+#game .wave-view #gasHUD .wave-badge span{font:700 .7em Georgia;letter-spacing:.07em;padding:0;color:#fff2d0}
+#game .wave-view #gasHUD .wave-badge b{font:700 1.66em Georgia}
+#game .wave-view #gasHUD .wave-badge:before,#game .wave-view #gasHUD .wave-badge:after{display:none}
+#game .wave-view #gasHUD .wave-data :is(b,time){font:700 1.33em/1.16 Georgia,serif;letter-spacing:.02em}
+#game .wave-view #gasHUD .wave-data span{font-size:.89em}
+#game .wave-view #gasHUD .wave-steps{margin:.25em 0;transform:none;gap:3px}
+#game .wave-view #gasHUD .wave-steps i{height:3px;border-radius:6px}
+#game .wave-view #gasHUD .gas-mission #runSlots{position:absolute;grid-column:auto;left:1.1em;top:7em;gap:.26em}
+#game .wave-view #gasHUD #runSlots span{display:none}
+#game .wave-view #gasHUD #runSlots i{width:1.53em;height:1.53em;background:var(--enamel) padding-box,var(--metal) border-box;border:1px solid transparent;box-shadow:0 2px 4px #0008;color:#b7a279}
+#game .wave-view #gasHUD #runSlots i:nth-child(3){translate:0 .4em}
+#game .wave-view #gasHUD .gas-mission .recorder{grid-column:1;position:relative;width:100%;max-width:7em;height:1.32em;filter:drop-shadow(0 0 3px #c47aff)}
+#game .wave-view #gasHUD .gas-mission:has(#fieldDps[hidden]) .recorder{display:none}
+#game .wave-view #gasHUD .gas-mission #fieldDps{color:#e5c2ff}
+#game .wave-view #gasHUD .gas-mission :is(#gasCargo,#gasSurvey){
+  position:absolute;top:calc(100% + .48em);left:1.3em;max-width:100%;grid-column:auto;
+  border:none;border-left:2px solid currentColor;
+  background:linear-gradient(90deg,#061123f5 15%,#091329dc 82%,transparent);
+  padding:.31em 1.6em .31em .68em;color:#ffe0a5;font-size:.92em
+}
+#game .wave-view #gasHUD .gas-mission #gasSurvey{color:#c8fbf8}
+#game .wave-view #gasHUD #gasSurvey:not([hidden])+#gasCargo{margin-top:2.08em}
+#game .wave-view #gasHUD[data-state=ready] .gas-mission{min-height:7.22em}
+#game .wave-view #gasHUD[data-state=ready] :is(#gasWave,#gasCount){font-size:.96em;word-break:keep-all}
+#game .wave-view #gasHUD #bankLeader{
+  border-radius:4em;padding:.4em 1.5em .5em .86em;--boss:#ffca85
+}
+#game .wave-view #gasHUD #bankLeader.ruptured{--boss:#ff805e}
+#game .wave-view #bankLeader .crown-track{height:7px;transform:none;border-radius:9px}
+#game .wave-view #gasHUD:is([data-state=combat],[data-state=intermission]) :is(#bankLeader,.gas-orders){
+  max-width:min(42cqw,calc(100cqw - 43 * var(--unit)));translate:3cqw 0
+}
+#game .wave-view #gasHUD .gas-orders{
+  background:linear-gradient(90deg,transparent,#050f21ed 14% 86%,transparent);
+  border-block:1px solid;border-image:linear-gradient(90deg,transparent,#d09a59 25%,#ffe5ac,#d09a59 75%,transparent) 1;
+  color:var(--paper);font-size:var(--unit)
+}
+/* North stays fixed. The marker on the rim follows the pilot's heading. */
+#game .wave-view #fieldMap:not(.expanded,.folded){
+  width:clamp(130px,min(13.1cqw,22cqh),207px);aspect-ratio:1;overflow:visible;
+  background:none;border:none;box-shadow:none;filter:drop-shadow(0 3px 6px #0009);
+}
+#game .wave-view #fieldMap:not(.expanded,.folded) #mapCanvas{
+  position:absolute;inset:5%;width:90%;height:90%;border-radius:50%;border:0;
+  mask:radial-gradient(closest-side,#000 98%,transparent)
+}
+#game .wave-view #fieldMap:not(.expanded,.folded):after{display:none}
+#game .wave-view #fieldMap:not(.expanded,.folded) .map-controls{
+  position:absolute;top:99%;left:50%;translate:-50% 0;width:max-content;
+  background:var(--enamel) padding-box,var(--metal) border-box;
+  box-shadow:var(--cast);border:1px solid transparent;border-radius:3em;padding:.1em .33em
+}
+#game .wave-view #fieldMap:not(.expanded,.folded) button{border-bottom:0;gap:.35em;padding:.37em .55em;font:600 max(10px,calc(.86 * var(--unit))) var(--digit)}
+#game .wave-view #fieldMap:is(.expanded,.folded) .radar{display:none}
+.wave-view #fieldMap:not(.expanded,.folded) #courseNeedle{
+  position:absolute;display:block;inset:0;filter:drop-shadow(0 0 4px #84fffc)
+}
+#courseNeedle:before{content:'';display:block;margin:4.8% auto;width:8%;height:7%;background:#94ffef;clip-path:polygon(50% 0,100% 100%,50% 75%,0 100%)}
+/* Paired wrist instruments. Keep all glyphs attached to the original live data. */
+#game .wave-view #suitHud,#game .wave-view #gearHud{font-size:var(--unit);width:23.3em;bottom:var(--edge)}
+#game .wave-view #suitHud{left:calc(var(--edge) + .5em)}
+#game .wave-view #suitToggle{
+  position:relative;min-height:7em;font-size:inherit;box-sizing:border-box;border-radius:5em 3em 3em 5em;
+  padding:.62em 1.6em .55em 7.33em;gap:.12em .46em;grid-template-columns:1fr repeat(3,1.67em);
+}
+#game .wave-view .suitLens{left:-.95em;top:50%;translate:0 -50%;width:8.5em;height:8.5em;--lit:#76eeff;--reading:var(--sweep)}
+#game .wave-view #suitToggle #suitVitals{gap:.24em}
+#game .wave-view #suitToggle #suitVitals>span{gap:.35em;grid-template-columns:1.2em 3em 1fr 3.1em;font-size:.97em}
+#game .wave-view #suitVitals svg{width:1.2em}
+#game .wave-view #suitVitals b{font:700 1em Georgia,serif}
+#game .wave-view #suitVitals i{transform:none;mask:none;height:.52em;border-radius:1em;background:#283449;box-shadow:0 0 4px color-mix(in srgb,var(--rail) 35%,transparent)}
+#game .wave-view #suitVitals i:before,#game .wave-view #suitVitals i:after{border-radius:1em}
+#game .wave-view #suitVitals i:after{background:linear-gradient(#fff9,transparent 45%,#0003),var(--rail)}
+#game .wave-view #suitToggle .dial{width:1.67em;height:1.67em;background-color:transparent}
+#game .wave-view #suitToggle .dial svg{width:1em;height:1em}
+#game .wave-view #suitToggle:before{color:#efcc90;font-size:.84em}
+#game .wave-view #gearHud{
+  right:calc(var(--edge) + .55em);padding:.6em 7.55em .65em 1.66em;min-height:6.6em;
+  border-radius:3em 5em 5em 3em;overflow:visible
+}
+#game .wave-view #gearHud:before{left:0;right:auto;translate:-50% -50%}
+#game .wave-view #gearHud .ammoLens{right:-1em;top:50%;translate:0 -50%;--lit:var(--ink);--reading:var(--charge);width:8.3em;height:8.3em}
+#game .wave-view #gearHud .gear-count{
+  position:absolute;right:.155em;top:50%;translate:0 -50%;z-index:1;width:6em;
+  display:flex;align-items:center;flex-direction:column;gap:0
+}
+#game .wave-view #gearHud #gearCount{font:700 2.65em/1 Georgia,serif;color:#fff2d4;text-shadow:0 0 10px #daab6266}
+#game .wave-view #gearHud:not([data-tone=ready]) #gearCount{color:var(--ink)}
+#game .wave-view #gearHud:has(#ammoBand[hidden]) #gearCount{font-size:1.4em}
+#game .wave-view #gearHud .gear-top{justify-content:center;gap:.6em}
+#game .wave-view #gearHud .gear-top svg{display:block;width:3.9em;height:1.85em;color:#ffdfa1;filter:drop-shadow(0 0 5px #ffbe5144)}
+#game .wave-view #gearName{font:700 1.15em var(--display)}
+#game .wave-view #gearHud .gear-line{font-size:.88em;margin:.38em 0;gap:3px;white-space:normal;word-break:keep-all}
+#game .wave-view #gearHud .gear-line b{white-space:nowrap}
+#game .wave-view #gearHud .gear-track{height:3px;border-radius:2px}
+#game .wave-view #gearHud #ammoBand{height:.44em;border-radius:.5em;transform:none;mask:none;box-shadow:0 0 5px #45f3d747}
+#game .wave-view #gearHud:after{font-size:.83em;margin-top:.37em;text-align:center;color:#f0d299}
+html[data-input=pad] #game .wave-view #gearHud:after{display:block;content:var(--pad-fire)}
+html[data-input=pad] #game .wave-view #gearHud:has(#ammoBand[hidden]):after{content:var(--pad-melee)}
+#game .wave-view #gearHud #gearAlert:not([hidden]){position:absolute;bottom:calc(100% + .75em);right:2em;padding:5px 14px;border-radius:3em;background:#210f14e6;color:#ffad85}
+/* Linked medallions show cooldown by both an arc and a numeric countdown. */
+#game .wave-view #waveKeys{font-size:var(--unit);gap:1.45em;bottom:var(--edge)}
+#game .wave-view #waveKeys:before{content:'';position:absolute;top:45%;left:5%;right:5%;height:3px;background:var(--metal)}
+#game .wave-view #waveKeys>div{
+  display:grid;grid-template-columns:4.9em auto;grid-template-rows:1fr 1fr;min-width:9.7em;
+  border-radius:5em;border:1px solid transparent;background:var(--enamel) padding-box,var(--metal) border-box;
+  box-shadow:var(--cast);gap:.1em .38em;padding:0 1.25em 0 0;height:3.9em;
+}
+#game .wave-view #waveKeys>div:after{display:none}
+#game .wave-view #waveKeys>div span{align-self:end;font:700 1.03em var(--display);color:var(--paper)}
+#game .wave-view #waveKeys>div b{align-self:start}
+#game .wave-view #waveKeys .skillLens{grid-column:1;grid-row:1/3;position:relative;width:5.35em;height:5.35em;margin:-1.5em 0 -1.5em -.63em;--lit:currentColor;--reading:var(--level)}
+#game .wave-view #waveKeys .skillLens:after{mask:radial-gradient(closest-side,transparent 92%,#000 93%)}
+#game .wave-view #waveKeys [data-status=active] .skillLens{--reading:100%;filter:drop-shadow(0 0 7px currentColor)}
+#game .wave-view #waveKeys .skillLens svg:not(.etch){position:absolute;display:block;inset:22% 28% 34%;height:44%;width:44%;max-height:none;filter:drop-shadow(0 0 3px currentColor)}
+#game .wave-view #waveKeys kbd{
+  position:absolute;bottom:-.7em;left:1.15em;background:#071528;border-radius:50%;color:var(--paper);
+  border:1px solid var(--brass);width:1.8em;height:1.8em;line-height:1.4;z-index:1
+}
+@container play-area (max-width:850px){
+  #game .wave-view #suitHud,#game .wave-view #gearHud{font-size:10px}
+  #game .wave-view #waveKeys>div{min-width:0;display:block;width:4.2em;height:4.2em;padding:0}
+  #game .wave-view #waveKeys .skillLens{margin:-.64em}
+  #game .wave-view #waveKeys>div span{display:none}
+  #game .wave-view #waveKeys>div b{position:absolute;bottom:calc(100% + .5em);left:50%;translate:-50%;text-shadow:0 1px 3px #000;background:#030b1be8;border-radius:1em;padding:2px 6px}
+  #game .wave-view #gasHUD:is([data-state=combat],[data-state=intermission]) :is(#bankLeader,.gas-orders){max-width:calc(100cqw - 419px);translate:6cqw 0}
+}
+@container play-area (max-width:700px){
+  #game .wave-view #suitHud .suitLens,#game .wave-view #gearHud .ammoLens,#game .wave-view #gasHUD #cycleDial,
+  #game .wave-view #wavePlanet .worldFace img,#game .wave-view #gasHUD .gas-mission #runSlots,
+  #game .wave-view #gasHUD .gas-mission .recorder,#game .wave-view #gearHud .gear-top svg{display:none}
+  #game .wave-view #suitHud,#game .wave-view #gearHud{width:30cqw}
+  #game .wave-view #suitToggle,#game .wave-view #gearHud{padding:.65em 1em;border-radius:2em}
+  #game .wave-view #gearHud .gear-count{position:static;translate:none;width:auto;flex-direction:row}
+  #game .wave-view #gearHud #gearCount{font-size:1.6em}
+  #game .wave-view #gasHUD .gas-mission{padding:.75em 1em;border-radius:1.65em;font-size:10px;min-height:0}
+  #game .wave-view #fieldMap:not(.expanded,.folded) .map-controls{left:auto;right:0;translate:0 0}
+  #game .wave-view #gearHud .gear-top{padding-bottom:.25em}
+  html[data-input=pad] #game .wave-view #gearHud:after{display:none}
+  #game .wave-view #gasHUD .wave-badge{position:static;width:auto;height:auto}
+  #game .wave-view #gasHUD .wave-badge span{display:none}
+  #game .wave-view #gasHUD .gas-mission #fieldDps{grid-column:1/-1}
+  #game .wave-view #fieldMap:not(.expanded,.folded){width:min(24cqw,112px)}
+  #game .wave-view #gasHUD:is([data-state=combat],[data-state=intermission]) :is(#bankLeader,.gas-orders){max-width:36cqw;translate:4cqw 0}
+}
+@container play-area (max-width:540px){
+  #game .wave-view #suitHud,#game .wave-view #gearHud{width:35cqw}
+  #game .wave-view #suitToggle #suitVitals>span{gap:2px;grid-template-columns:1.1em 2.8em 1fr 3.05em}
+  #game .wave-view #waveKeys{gap:.65em;font-size:9px;display:flex}
+  #game .wave-view #waveKeys>div b{font-size:9px}
+  #game .wave-view #gearHud .gear-top,#game .wave-view #gearHud .gear-line{white-space:normal}
+  #game .wave-view #waveKeys kbd{left:1.2em}
+  #game .wave-view #fieldMap:not(.expanded,.folded) button{font-size:9px;padding:.33em}
+}
+
+/* A separate channel above ammunition. Never displace the low-cell warning. */
+#game .wave-view #gearHud[data-link-hint]:after{content:attr(data-link-hint);display:block}
+#game .wave-view #gearHud #linkRibbon:not([hidden]){
+  --accent:#80ece8;position:absolute;right:0;bottom:calc(100% + .7em);
+  display:flex;align-items:center;gap:.63em;max-width:100%;box-sizing:border-box;
+  color:#fff7e5;font-weight:700;font-size:1.04em;white-space:nowrap;
+  background:linear-gradient(110deg,#132c40fc,#081425fa 64%);border:1px solid var(--accent);
+  padding:.44em .85em .6em .48em;box-shadow:0 2px 9px #020c18aa;
+  border-radius:1.4em .5em .5em 1.4em;overflow:hidden
+}
+#game .wave-view #gearHud:has(#gearAlert:not([hidden])) #linkRibbon{bottom:calc(100% + 3.4em)}
+#linkRibbon:after{content:"";position:absolute;bottom:0;left:0;height:.21em;width:var(--level);background:var(--accent)}
+#linkRibbon kbd{background:var(--accent);color:#081525;font:900 1em system-ui;min-width:1.8em;text-align:center;border-radius:1em;padding:.21em .42em}
+#linkTimer{font-variant-numeric:tabular-nums;color:var(--accent)}
+#linkPilot{color:#c7d8e4;font-size:.9em}
+#game #gearHud #linkRibbon[data-phase=ready]:not([hidden]),#game #gearHud #linkRibbon[data-phase=cast]:not([hidden]){
+ --accent:#ffd17e;background:linear-gradient(110deg,#5a3512fc,#111b2afb 78%);box-shadow:0 0 1em #f9ac4259
+}
+#game #gearHud #linkRibbon[data-phase=cool]:not([hidden]){--accent:#a3b6c8;font-size:.95em}
+#linkRibbon[data-phase=cool] #linkName:after{content:' · 재사용'}
+@container (width < 1040px){#linkPilot{display:none}#game .wave-view #gearHud #linkRibbon:not([hidden]){font-size:11px;gap:.4em;max-width:none}}
+#game .wave-view:has(canvas[data-guide]) > :not(canvas,.link-demo){visibility:hidden}
+.viewport > .link-demo{position:absolute;pointer-events:none;overflow:hidden;z-index:12;container-type:inline-size;border-radius:1.1% / 2.87%}
+.link-demo video{display:block;width:100%;height:100%;object-fit:fill}
+.link-demo::after{content:"";position:absolute;inset:auto 0 0;height:2px;background:#edc589;transform-origin:left;transform:scaleX(var(--lesson-progress,0))}
+#game .link-demo kbd{display:inline-block;min-width:4.2cqw;padding:0 .8cqw;border:1px solid #ac916a;border-radius:.7cqw;color:#ffe8bc;background:#17273a;font:inherit;line-height:3.9cqw;text-align:center;transition:background .08s,color .08s}
+#game .link-demo kbd:empty{display:none}
+#game .link-demo kbd.pressed{background:#f7d390;color:#101827;box-shadow:0 0 1.3cqw #ffa02b85}
+.link-demo span{display:flex;align-items:center;gap:1.5cqw;font-variant-numeric:tabular-nums;position:absolute;left:2%;bottom:4.6%;min-width:24.5%;padding:0 2%;line-height:5.8cqw;font-size:2.6cqw;font-weight:700;white-space:pre;color:#edc589;background:#081324ed;border:1px solid #e2b978;border-radius:1.1cqw}

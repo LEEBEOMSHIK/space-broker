@@ -94,6 +94,58 @@ const ExpeditionVessel=(()=>{
   const model=triangles.map(([i,j,k,color,paint,cap])=>({p:[vertices[i],vertices[j],vertices[k]],normals:!cap&&normals[i]?[normals[i],normals[j],normals[k]]:null,color,mat:color===glass?4:paint&&color===ivory?3:0}));
   const laserHull=model.filter((f,i)=>i>=pressureShellEnd||f.p.some(([x])=>x<8));
   const upload=WorldAssets.meshBuffer();
+  const driveUpload=WorldAssets.meshBuffer();
+  const ports={
+    base:[[-52,-16,0,3.95],[-52,16,0,3.95]],
+    A:[[-34,-8.5,.9,2.65],[-34,8.5,.9,2.65]],
+    B:[[-40,-6,0,2.9],[-40,0,0,3],[-40,6,0,2.9]],
+    C:[[-47,-18,0,5.6],[-47,18,0,5.6]],
+    F:[0,1,2].map(i=>[-32,-7*Math.sin(i*Math.PI*2/3),-7*Math.cos(i*Math.PI*2/3),2.8]),
+    G:[[-33,-7,0,2.35],[-33,7,0,2.35]],
+    H:[[-47,-11,0,8],[-35,15,0,4]],
+    I:[[-32,-17,-8,5],[-32,17,-8,5]],
+    J:[[-46,0,0,2.55]],
+    K:[-9,0,9].map(z=>[-40,0,z,4.32]),
+    L:[[-22,0,-1,4]],
+    D:[-19,19].flatMap(y=>[-5,5].map(z=>[-51,y,z,3.4]))
+  };
+  let craft='C',maxFit=false,fleetActive=false,extension=0,driveStep=0,lastDrive;
+  function profile(){
+    return maxFit||craft!=='C'||(fleetActive&&!WorldAssets.get('ship','hull')&&(!fitting||fitting==='base')&&weapon!=='laser');
+  }
+  const refitPorts={B:[[-41,-12,0,6.4],[-41,12,0,6.4]],H:[[-50,-19,0,6.2],[-50,19,0,6.2]]};
+  function engines(){return maxFit&&refitPorts[craft]||ports[profile()?craft:'base']}
+  // Finer detents keep the long refit wings from jumping at the tips.
+  function detent(value){
+    const divisions=maxFit&&ShipModules.replacement(craft)?30:10;
+    return Math.round(value*divisions)*10/divisions;
+  }
+  function actuate(b,burst,dt,pilot){
+    if(!fleetActive)return;
+    const target=FlightCraft.deployment(b,burst,pilot);
+    const rate=craft==='A'||craft==='K'?22:craft==='J'||craft==='L'?5:11;
+    extension+=(target-extension)*(1-Math.exp(-rate*dt));
+    driveStep=detent(extension);
+  }
+  // Showroom motion must never leave the simulation in its extended pose.
+  function preview(amount,az,el,bank,size,time=0){
+    const saved=driveStep;
+    driveStep=detent(Math.max(0,Math.min(1,amount)));
+    try{return render(az,el,0,bank,size,0,time)}
+    finally{driveStep=saved}
+  }
+  function drive(){return profile()?ShipModules.get(craft+(maxFit&&ShipModules.replacement(craft)?'-max-drive':'-drive'),driveStep):null}
+  function draw(...args){
+    SceneGraphics.draw(upload(hull()),...args);
+    const moving=drive();
+    if(moving)SceneGraphics.draw(driveUpload(moving),...args);
+  }
+  function setCraft(id,upgraded=false){
+    if(!Object.hasOwn(ports,id)||id==='base')throw new RangeError('Unknown ship');
+    if(maxFit!==upgraded)extension=driveStep=0;
+    maxFit=upgraded;
+    if(!fleetActive||craft!==id){fleetActive=true;craft=id;assembled=null;extension=driveStep=0}
+  }
   let fitting=null,weapon=null,sourceHull,assembled,deployment=0,deploymentStep=0;
   function setWeapon(id){
     if(![null,'popgun','laser'].includes(id))throw new RangeError('Unknown ship weapon');
@@ -110,6 +162,7 @@ const ExpeditionVessel=(()=>{
     if(id!==fitting){fitting=id;assembled=null;deployment=0;deploymentStep=0}
   }
   function hull(){
+    if(profile())return ShipModules.get(maxFit?craft+'-max':craft);
     const base=WorldAssets.get('ship','hull')||model;
     if((!fitting||fitting==='base')&&!weapon)return base;
     if(!assembled||sourceHull!==base){
@@ -144,7 +197,7 @@ const ExpeditionVessel=(()=>{
     const resolution=Math.ceil(Math.min(1536,Math.max(192,diameter*span/120))/32)*32,scale=resolution/span;
     const pose=[azimuth,elevation,pitch,bank];
     const angles=SceneGraphics?.available?pose:pose.map(v=>Math.round(v*90)/90);
-    const key=[resolution,...angles,power,power?time:0].join(',');if(key===lastPose)return canvas;lastPose=key;
+    const key=[resolution,...angles,driveStep,power,power?time:0].join(',');if(key===lastPose)return canvas;lastPose=key;
     if(canvas.width!==resolution||canvas.height!==resolution){canvas.width=canvas.height=resolution;pixels=null}
     const [az,el,tilt,roll]=angles,ca=Math.cos(az),sa=Math.sin(az),ce=Math.cos(el),se=Math.sin(el);
     const ct=Math.cos(tilt),st=Math.sin(tilt),cr=Math.cos(roll),sr=Math.sin(roll);
@@ -153,14 +206,16 @@ const ExpeditionVessel=(()=>{
       const local=(x,y,z)=>[ct*x+st*z,cr*y+sr*(-st*x+ct*z),-sr*y+cr*(-st*x+ct*z)];
       const front=local(ca*ce,sa*ce,-se),up=local(ca*se,sa*se,ce),right=local(-sa,ca,0);
       SceneGraphics.start(resolution,resolution,front.map(v=>-v*180),right,up,front,[2/span,2/span],true,time,[0,0,0],[0,0,0]);
-      SceneGraphics.draw(upload(faces));
+      draw();
       if(power)SceneGraphics.glowPass(()=>{
-        for(const y of [-16,16])SceneGraphics.exhaust([-51.9,y,0],[-51.9-(17+40*power)*power,y,0],3.95);
+        for(const [x,y,z,r] of engines())SceneGraphics.exhaust([x,y,z],[x-(17+40*power)*power,y,z],r);
       });
       ctx.clearRect(0,0,resolution,resolution);ctx.drawImage(SceneGraphics.canvas,0,0);return canvas;
     }
     if(!pixels){pixels=ctx.createImageData(resolution,resolution);depth=new Float32Array(resolution*resolution)}
-    if(!rasterVertices)prepareRaster(faces);
+    if(!rasterVertices||lastDrive!==drive()){
+      lastDrive=drive();prepareRaster(lastDrive?faces.concat(lastDrive):faces);
+    }
     const screen=rasterVertices.map(([x,y,z])=>{
       const side=y*cr-z*sr,up=y*sr+z*cr,forward=x*ct-up*st,high=x*st+up*ct;
       const f=forward*ca+side*sa;
@@ -193,5 +248,7 @@ const ExpeditionVessel=(()=>{
     }
     ctx.putImageData(pixels,0,0);return canvas;
   }
-  return {render,setFitting,setWeapon,moveAntenna,get fitting(){return fitting},get weapon(){return weapon},get mesh(){return upload(hull())},width:120};
+  return {render,preview,draw,actuate,setCraft,setFitting,setWeapon,moveAntenna,get engines(){return engines()},get profile(){return profile()},
+    get overhead(){return fleetActive&&profile()?{craft,maxFit,extension}:null},
+    get fitting(){return fitting},get weapon(){return weapon},get mesh(){return upload(hull())},width:120};
 })();

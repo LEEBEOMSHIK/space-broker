@@ -3,10 +3,57 @@ const BrokerDesk=(()=>{
   const $=id=>document.getElementById(id);
   const practice=typeof location!=='undefined'&&new URLSearchParams(location.search).get('scene')==='slo-run';
   const surveyRun=typeof location!=='undefined'&&new URLSearchParams(location.search).get('scene')==='slo-survey';
-  const voyage=typeof location!=='undefined'&&[null,'voyage'].includes(new URLSearchParams(location.search).get('scene'));
-  const storageKey=voyage?'origin-orbit.voyage.v1':surveyRun?'origin-orbit.slo-survey.v1':'origin-orbit.broker.v1';
+  const scene=typeof location!=='undefined'&&new URLSearchParams(location.search).get('scene');
+  const demo=scene==='hybrid'||scene==='slo-route';
+  const voyage=demo||[null,'voyage','cycle'].includes(scene);
+  const storageKey=scene==='cycle'?'origin-orbit.cycle.v1':voyage?'origin-orbit.voyage.v1':surveyRun?'origin-orbit.slo-survey.v1':'origin-orbit.broker.v1';
   const storage=()=>(voyage||surveyRun)&&typeof localStorage!=='undefined'?localStorage:sessionStorage;
   const fresh=()=>({samples:[],assays:[],radio:[],deliveryTime:0,signatureReader:false,sold:false,contact:false,source:'',compared:false,reportSold:false,field:false,fieldSold:false,drive:false,shipLaser:false,coil:false,wreck:false,water:false});
+  const specialties={
+    A:{name:'슬로 요격기 근접 통과 지점과 속도',price:76,
+      line:'요격기 옆을 통과할 때 위치와 속도를 쟀어요. 실제 비행 자료입니다.',
+      reply:'우리 특급선도 그 지점을 지나요. 같은 속도를 낼 수 있는지 확인해 보죠.'},
+    B:{name:'슬로 요격 신호와 주변 반사파의 구분 자료',price:72,
+      line:'요격기와 주변 표적에 동시에 공명파를 보냈어요. 반사 신호를 비교할 수 있습니다.',
+      reply:'항로에 떠 있는 물체가 요격기인지 판단할 때 쓰겠어요.'},
+    C:{name:'슬로 파편대의 천연 자원 조성',price:84,
+      line:'서로 다른 천연 파편을 회수해서 성분을 대조했어요. 두 종류 모두 확인했습니다.',
+      reply:'채집선에 어떤 처리 설비를 실을지 정할 수 있겠군요.'},
+    D:{name:'슬로 인공 잔해에서 복원한 부품 목록',price:80,
+      line:'회수한 인공 잔해 세 조각의 식별 표시를 맞춰 부품 목록을 복원했어요.',
+      reply:'부품을 찾는 정비선들이 있어요. 인양할 가치가 있는지 먼저 알려줘야겠군요.'},
+    F:{name:'슬로 공역의 충격파 전파 지점',price:90,samples:2,
+      line:'두 번의 충돌에서 충격파가 퍼진 지점을 찍어 왔어요.',reply:'파편대를 지나는 선단에 간격을 넓히라고 전할게요.'},
+    G:{name:'슬로 고속 항로의 요격 구간',price:80,samples:4,
+      line:'속도를 유지한 채 네 번 접촉한 구간이에요.',reply:'특급선이 감속할 구간을 미리 알 수 있겠네요.'},
+    H:{name:'슬로 외곽 요격기의 원거리 위치',price:85,samples:1,
+      line:'멀리서 관측한 요격기 위치를 확인했어요.',reply:'관측소가 놓친 경계 구역부터 살펴볼게요.'},
+    I:{name:'슬로 근거리 포위 지점',price:70,samples:2,
+      line:'코앞까지 들어온 요격기를 두 번 포착한 곳이에요.',reply:'화물선은 여기서 선회할 공간을 남겨야겠군요.'},
+    J:{name:'슬로 교차광 관측 좌표',price:80,samples:3,
+      line:'양쪽 돛에서 보낸 빛이 세 번 닿았어요. 마지막 접촉 좌표입니다.',reply:'우리 돛의 정렬을 확인할 때 쓰겠어요.'},
+    K:{name:'슬로 연속 접촉 구간',price:80,samples:5,
+      line:'연속으로 보낸 신호 중 다섯 번 반응이 온 위치예요.',reply:'중계 신호가 닿는 구간과 대조해 볼게요.'},
+    L:{name:'슬로 추적 신호 수신 지점',price:90,samples:5,
+      line:'수신판이 요격기의 방향을 잡은 뒤 다섯 번 접촉했어요.',reply:'항로를 벗어나는 신호까지 잡을 수 있는 곳이군요.'}
+  };
+  function validIntel(r){
+    if(!r||!Object.hasOwn(specialties,r.id)||![r.x,r.y,r.z,r.count].every(Number.isSafeInteger))return false;
+    if(r.id==='C')return r.count===2&&Array.isArray(r.materials)&&r.materials.length===2&&
+      new Set(r.materials).size===2&&r.materials.every(m=>salvageTypes.some(t=>t.mineral&&t.resource===m));
+    return r.id==='A'?r.count>=220:r.id==='B'?[2,3].includes(r.count):r.count===(specialties[r.id].samples||3);
+  }
+  function recordSpecial(r){
+    if(!voyage||state.special||state.voyage.craft!==r?.id||!validIntel(r))return false;
+    state.special={...r};store();return true;
+  }
+  function specialTitle(){return specialties[state.special?.id]?.name||''}
+  function details(){
+    const r=state.special;
+    const measurement={A:OrbitNav.velocity(r.count).toFixed(2)+' km/s',B:'동시 신호 '+r.count+'개',
+      C:r.materials?.join(' + '),D:'식별 표식 '+r.count+'개'}[r.id]||'요격기 접촉 '+r.count+'회';
+    return r.id+' · '+measurement+' · '+[r.x,r.y,r.z].map(v=>Math.round(v*OrbitNav.kmPerUnit)).join(' / ')+' km';
+  }
   const laserCost=70;
   const readerCost=40;
   let state=fresh();
@@ -14,7 +61,7 @@ const BrokerDesk=(()=>{
   if(voyage)Object.assign(state,{voyage:Voyage.fresh(),convoySold:false});
   if(surveyRun)Object.assign(state,surveyLedger());
   try{
-    const saved=!practice&&JSON.parse(storage().getItem(storageKey));
+    const saved=!practice&&!demo&&JSON.parse(storage().getItem(storageKey));
     if(saved){
       if(voyage)state.voyage=Voyage.restore(saved.voyage);
       for(const key of Object.keys(state))if(typeof state[key]==='boolean')state[key]=saved[key]===true;
@@ -24,7 +71,11 @@ const BrokerDesk=(()=>{
       }
       state.samples=RouteSurvey.restore(saved.samples);
       state.source=['merchant','relay'].includes(saved.source)?saved.source:'';
-      for(const id of ['sold','fieldSold','reportSold']){
+      if(voyage&&validIntel(saved.special)&&state.voyage.craft===saved.special.id){
+        state.special=saved.special;
+        state.specialSold=saved.specialSold===true;
+      }
+      for(const id of ['sold','fieldSold','reportSold','specialSold','convoySold']){
         const paid=saved.payments?.[id];
         if(state[id]&&Number.isSafeInteger(paid)&&paid>=0)(state.payments??={})[id]=paid;
       }
@@ -40,7 +91,8 @@ const BrokerDesk=(()=>{
     }
   }catch{/* A private session still supports the complete trade. */}
   const assayPrice=r=>FieldEnvironment.prices[FieldEnvironment.byKey.get(r.key).id];
-  const credits=()=>15+(state.convoySold?60:0)+(state.payments?.sold??120)*state.sold-80*(state.source==='merchant')+(state.payments?.reportSold??95)*state.reportSold+(state.payments?.fieldSold??65)*state.fieldSold-100*state.drive-readerCost*state.signatureReader-laserCost*state.shipLaser+
+  const credits=()=>15+(state.convoySold?state.payments?.convoySold??60:0)+(state.payments?.sold??120)*state.sold-80*(state.source==='merchant')+(state.payments?.reportSold??95)*state.reportSold+(state.payments?.fieldSold??65)*state.fieldSold-100*state.drive-readerCost*state.signatureReader-laserCost*state.shipLaser+
+    (state.specialSold?state.payments?.specialSold||0:0)+
     state.assays.reduce((sum,r)=>sum+(r.sold?(r.paid??assayPrice(r)):0),0)+
     (surveyRun?SloSurvey.receipts.reduce((sum,r)=>sum+(state[r.id+'Sold']?r.price:0),0)-(state.surveyHull?SloSurvey.price:0):0);
   const desk=$('brokerDesk'),canvas=$('observationPlate');
@@ -54,6 +106,8 @@ const BrokerDesk=(()=>{
   ];
   if(voyage)goods.push({name:'세 행성의 군집 출현 구역과 수송선 통과 시점',price:60,sold:'convoySold',
     ready:()=>state.voyage.fights.length===4,reply:'귀항길까지 확인하셨군요. 수송선이 군집을 피해서 출항할 수 있겠어요.'});
+  if(voyage)for(const [id,item] of Object.entries(specialties))
+    goods.push({...item,market:'intel'+id,sold:'specialSold',ready:()=>state.special?.id===id});
   function assayTitle(r){
     const s=FieldEnvironment.byKey.get(r.key),material=FieldEnvironment.materials[s.id];
     const place=s.origin.replace(' · ',' ');
@@ -78,6 +132,7 @@ const BrokerDesk=(()=>{
     relay:{label:'중계기 관측판 C',region:'갈대자리 서쪽',date:'항해력 218.07',station:'서쪽 관측 중계기',dot:[490,232]}
   };
   function store(){
+    if(demo)return true;
     if(practice)return;
     try{storage().setItem(storageKey,JSON.stringify(state));return true}catch{/* Memory-only play is available. */}
   }
@@ -180,7 +235,7 @@ const BrokerDesk=(()=>{
           Conversation.say([reply('레이저 장착에는 '+laserCost+'아크가 들어요. 지금은 '+(laserCost-balance)+'아크가 더 필요하겠네요.')],topics);
           return;
         }
-        Conversation.say([reply('단발포 자리에 파쇄 레이저를 달아 드릴까요? 빔이 더 멀리 닿고, 발사 키를 누른 채로 파편을 계속 깰 수 있어요.')],()=>{
+        Conversation.say([reply(state.voyage?'보조 파쇄 레이저를 달아 드릴까요? 기존 장비도 그대로 쓰고, L로 직접 쏘거나 일시정지 메뉴에서 자동으로 설정할 수 있어요.':'단발포 자리에 파쇄 레이저를 달아 드릴까요? 빔이 더 멀리 닿고, 발사 키를 누른 채로 파편을 계속 깰 수 있어요.')],()=>{
           Conversation.choices([['레이저 장착 확정 · '+laserCost+' 아크',()=>{
             if(state.shipLaser||hooks.canTrade()!=='slo'||credits()<laserCost)return;
             state.shipLaser=true;store();hooks.refresh();
@@ -195,16 +250,18 @@ const BrokerDesk=(()=>{
   }
   function propose(item){
     const sample=item.assay&&FieldEnvironment.byKey.get(item.assay.key);
-    const quote=Markets.quote(atCounter,sample?.id||item.sold,item.price,received('supplied'));
+    const quote=Markets.quote(atCounter,sample?.id||item.market||item.sold,item.price,received('supplied'));
     offered={...item,...quote};
+    if(state.voyage?.difficulty)offered.price=Contracts.quote(state.voyage,item,quote.price);
     const surveyed=sample&&voyage&&state.voyage.fights.some(f=>f.reports?.includes(sample.key));
     const line=sample?sample.origin.replace(' · ',' ')+(surveyed?'의 군집 시료와 관측값을 대조했어요. ':'에서 직접 시료를 가져왔어요. ')+FieldEnvironment.materials[sample.id].name+' 성분을 확인했고, 채취 좌표도 있습니다.':
       {convoySold:'네 번의 방어전에서 확인한 출현 시각과 구역입니다. 지금이 출항할 기회예요.',fixSold:'파편 사이에서 폐측량선의 발신 위치를 직접 쟀어요.',trackSold:'다른 방위에서 한 번 더 쟀어요. 표류 방향도 알 수 있어요.',laneSold:'두 수신기로 바깥쪽을 훑었어요. 노출을 줄일 수 있는 통과 방위입니다.',sold:'슬로 항로를 지나왔어요. 입구와 바깥길에서 파편이 얼마나 잡혔는지 확인해 보세요.',reportSold:'푸른 점이 두 사진에서 움직였어요. 다음에 망원경을 겨눌 구역을 좁혔습니다.',fieldSold:'슬로 동쪽 하천을 따라가 봤어요. 지금 물을 뜰 수 있는 지점을 찾았습니다.'}[item.sold];
     $('talkEvidence').textContent=sample?FieldEnvironment.coordinates(item.assay)+' · '+FieldEnvironment.materials[sample.id].formula+' · '+sample.temperature+' K':
-      item.sold==='sold'?surveyRows().map(row=>row.join(' · ')).join(' / '):item.name;
+      item.sold==='specialSold'?details():item.sold==='sold'?surveyRows().map(row=>row.join(' · ')).join(' / '):item.name;
     if(surveyRun&&item.id)$('talkEvidence').textContent=SloSurvey.describe(state.observations[item.id],state.observations.fix)||item.name;
+    if(offered.price>quote.price)$('talkEvidence').textContent+=' · 계약 보너스 +'+(offered.price-quote.price)+' 아크';
     const accept=offered.price+' 아크에 넘기죠.',decline='다른 항구도 알아볼게요.';
-    Conversation.say([{...pilot(line),cue:'read'},{...reply(offered.reply),cue:'assess'},
+    Conversation.say([{...pilot(item.line||line),cue:'read'},{...reply(offered.reply),cue:'assess'},
       {...reply('그 정보라면 '+offered.price+' 아크에 사겠습니다.'),cue:'bid'}],()=>{
       const current=offered;
       Conversation.choices([[accept,()=>sell(current,accept)],[decline,()=>{
@@ -236,6 +293,7 @@ const BrokerDesk=(()=>{
     if(routeReady())archive.push(goods[0].name+(state.sold?' · 판매 완료':''));
     else if(state.samples.length)archive.push('슬로 항로 조사 중 · 1/2');
     if(voyage&&state.voyage.fights.length===4)archive.push('수송선 통과 시점'+(state.convoySold?' · 판매 완료':''));
+    if(state.special)archive.push(specialTitle()+' · '+details()+(state.specialSold?' · '+state.payments.specialSold+' 아크 판매 완료':''));
     if(state.source)archive.push(records[state.source].label);
     if(state.compared)archive.push('갈대자리 서쪽에서 푸른 점을 다시 찾을 구역'+(state.reportSold?' · 판매 완료':''));
     if(state.field)archive.push('슬로 동쪽 하천의 새 취수 지점'+(state.fieldSold?' · 판매 완료':''));
@@ -372,5 +430,5 @@ const BrokerDesk=(()=>{
     if(state.signatureReader||credits()<readerCost)return false;
     state.signatureReader=true;store();return true;
   }
-  return {init,open,close,reset,checkpoint:store,greetResident,radioTick,recordFlight,recordAssay,installReader,readerCost,receiveRelay,buyDrive,fieldReport,recordSite,recordCoil(){state.coil=true;store()},surveyRoute,credits,get routeReady(){return routeReady()},get hasStock(){return available().length>0},get state(){return state},get visitingResident(){return atCounter==='resident'},get talking(){return Boolean(atCounter)},get active(){return Boolean(atCounter)||!desk.hidden}};
+  return {init,open,close,reset,checkpoint:store,greetResident,radioTick,recordFlight,recordSpecial,specialTitle,recordAssay,installReader,readerCost,receiveRelay,buyDrive,fieldReport,recordSite,recordCoil(){state.coil=true;store()},surveyRoute,credits,get routeReady(){return routeReady()},get hasStock(){return available().length>0},get state(){return state},get visitingResident(){return atCounter==='resident'},get talking(){return Boolean(atCounter)},get active(){return Boolean(atCounter)||!desk.hidden}};
 })();

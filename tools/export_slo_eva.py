@@ -83,7 +83,9 @@ def bake(anchor):
                 key=(*p,*n,*uv)
                 if key not in keys:
                     keys[key]=len(coords);coords.append(p);normals.append(n)
-                    uvs.append(uv);edges.append((edge[mesh.loops[i].vertex_index],))
+                    uvs.append(uv)
+                    # The field shader uses the 2..3 range for tailored surfaces.
+                    edges.append((edge[mesh.loops[i].vertex_index]+(2 if anchor.get('fieldPattern') else 0),))
                 indices.append(keys[key])
             tris.append(indices)
             batches[mats[tri.material_index]].extend((i,) for i in indices)

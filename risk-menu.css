@@ -1,0 +1,31 @@
+#riskScreen:not([hidden]){position:fixed;inset:0;z-index:10000;display:grid;align-items:safe center;justify-items:center;overflow:auto;padding:3vh 3vw;background:linear-gradient(100deg,#030a12f5,#091827bc 55%,#01091370),url(assets/slo-limb.png) center/cover;color:#f2f4ee;font:clamp(13px,1.05vw,17px)/1.45 system-ui,sans-serif}
+#riskScreen *{box-sizing:border-box}
+.risk-deck{width:min(920px,94vw);padding:clamp(16px,2.8vw,40px);background:linear-gradient(130deg,#081622f5,#0b1728de);border:1px solid #496175;box-shadow:0 36px 110px #01080e99;clip-path:polygon(0 0,calc(100% - 25px) 0,100% 25px,100% 100%,25px 100%,0 calc(100% - 25px))}
+#riskScreen header{padding:0;border:0;background:none;display:block;height:auto}
+#riskScreen small{color:#eec184;letter-spacing:.14em;font:600 .83em ui-monospace,monospace}
+#riskScreen h1{font-size:clamp(24px,2.6vw,38px);letter-spacing:-.04em;margin:6px 0;color:#f4f7f3}
+#riskScreen p{color:#b4cada;margin:0 0 1.35em}
+.risk-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+#riskScreen button{margin:0;font:inherit;white-space:normal;text-align:left;border:1px solid #496175;border-radius:4px;background:#13283a;color:#e6f3f7;padding:.9em 1.1em;transition:background .15s;cursor:pointer}
+#riskScreen button:disabled{opacity:.48;cursor:default}
+#riskScreen button:enabled:hover{background:#1d384a}
+#riskScreen button[aria-pressed=true]{background:linear-gradient(125deg,#194149,#132935);border-color:#62ddcc;box-shadow:inset 3px 0 #6af5dc}
+#riskScreen button:focus-visible{outline:2px solid #f7ce96;outline-offset:3px}
+.risk-grid strong{display:block;font-size:1.14em}
+.risk-grid[data-step="1"] strong{font-size:1.5em;margin:.4em 0 .8em}
+.risk-grid span{display:flex;justify-content:space-between;gap:4px;color:#afc8d7;margin-top:.28em;font-size:.92em}
+.risk-grid[data-step="1"] span{border-top:1px solid #7296a432;padding-top:.42em}
+.risk-grid b{color:#f5f6ee;font-variant-numeric:tabular-nums}
+.risk-grid[data-step="2"]{grid-template-columns:1fr 1fr}
+.risk-grid em{float:right;color:#ffcd8a;font:700 1.15em monospace;opacity:1}
+#riskScreen footer{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;border-top:1px solid #405460;padding-top:1.2em;margin-top:1.45em}
+#riskScreen output{color:#edd0a5;font-size:.95em}
+.risk-forecast{display:flex;flex-wrap:wrap;align-items:center;gap:.4em 1.5em;margin-top:1em;padding:.7em 1em;background:#071423;color:#bdd0df;font-size:.94em}
+.risk-forecast strong{color:#80e5d2}
+.risk-forecast b{color:#ffe0ac;font-variant-numeric:tabular-nums}
+#riskScreen .risk-forecast+footer{margin-top:.9em}
+#riskScreen button[data-confirm]{background:#80e5d2;color:#09202b;font-weight:750}
+#riskScreen button[data-confirm]:hover{background:#adf7ea}
+#riskStatus{color:#f5cf97;font-size:13px;text-align:center;margin:6px 0;line-height:1.45}
+@media(max-height:730px){#riskScreen{padding:10px 2vw;font-size:13px}.risk-deck{padding:18px 26px}#riskScreen button{padding:.65em 1em}#riskScreen h1{font-size:26px}}
+@media(max-width:690px){.risk-grid,.risk-grid[data-step="2"]{grid-template-columns:1fr}#riskScreen footer{position:sticky;bottom:0;background:#081622;padding:8px;gap:6px}#riskScreen output{order:-1;width:100%}.risk-grid[data-step="1"] span{display:inline-flex;gap:6px;margin-right:12px}.risk-grid[data-step="1"] strong{margin:3px 0}}

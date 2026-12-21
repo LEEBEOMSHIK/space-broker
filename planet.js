@@ -297,8 +297,94 @@ const PlanetSurface = (() => {
     }
     list.push({p:points.slice(4),color:mix(color,1.08)});
   }
+  // Keep the terrain depth for the isolated suit pass. Only visible fragments
+  // contribute to the halo. Reuse a small local mask at any screen resolution.
+  const auraLayers=new WeakMap();
+  function suitGlow(ctx,b,w,h,center,r,id,age){
+    if(!(r>1)||r>h)return;
+    let state=auraLayers.get(b);
+    const surface=()=>{
+      const c=document.createElement('canvas');
+      c.width=c.height=224;
+      return c.getContext('2d');
+    };
+    if(!state){
+      state={mask:surface(),fog:surface(),echoes:[]};
+      auraLayers.set(b,state);
+    }
+    const {mask,fog,echoes}=state,layer=SceneGraphics.canvas;
+    const size=4.8*r,x=center[0]-size/2,y=center[1]-size/2;
+    const tint='rgb('+PersonalModels.emit[id].join(',')+')';
+    const clock=age+Math.max(0,age-3)*1.3;
+    const strength=(.77+.18*Math.cos(clock*7.854))*Math.min(1,(4-age)*14);
+    mask.clearRect(0,0,224,224);
+    mask.drawImage(layer,x*layer.width/w,y*layer.height/h,size*layer.width/w,size*layer.height/h,0,0,224,224);
+    ctx.save();
+    if(id==='time'){
+      // Record the complete animated pose, not a copy of the current frame.
+      if(age<state.age||b.time-state.last>.28)echoes.length=0;
+      state.age=age;
+      if(!echoes.length||b.time-state.last>=.055){
+        const shot=echoes.length<7?surface():echoes.pop();
+        shot.clearRect(0,0,224,224);shot.drawImage(mask.canvas,0,0);
+        echoes.unshift(shot);state.last=b.time;
+      }
+      for(const d of [-1,1]){
+        const sample=echoes[Math.min(echoes.length-1,d<0?3:6)];
+        const shift=.8+.2*Math.sin(clock*4.2+d*.62);
+        ctx.globalAlpha=strength*.79;
+        ctx.drawImage(sample.canvas,x+r*d*shift,y-r*.12*shift,size,size);
+      }
+    }
+    mask.globalCompositeOperation='source-in';
+    mask.fillStyle=tint;mask.fillRect(0,0,224,224);
+    mask.globalCompositeOperation='source-over';
+    fog.clearRect(0,0,224,224);
+    fog.filter='blur(9px)';fog.drawImage(mask.canvas,0,0);
+    fog.filter='blur(2px)';fog.drawImage(mask.canvas,0,0);fog.filter='none';
+    // Knock back busy monster textures just outside the actual pilot silhouette.
+    ctx.globalAlpha=.92;
+    ctx.shadowColor='#041126';ctx.shadowBlur=6;
+    ctx.globalCompositeOperation='source-over';
+    ctx.drawImage(mask.canvas,x,y,size,size);
+    ctx.shadowBlur=0;ctx.shadowColor='transparent';
+    ctx.globalCompositeOperation='lighter';
+    ctx.globalAlpha=strength*.8;
+    ctx.drawImage(fog.canvas,x,y,size,size);
+    ctx.restore();
+  }
   function astronaut(list,p,g,kit){
     Surveyor.model(list,[p.x,p.y,height(p.x,p.y)+g.jump+(g.deckLift||0)],g,kit,g.first);
+  }
+  const echoMeshes=[],echoCloth=new WeakMap();
+  function drawReplays(g,kit,submit){
+    const b=g.gasBattle;
+    if(b?.swarm?.crew?.major!=='time'||typeof CrewArts==='undefined')return;
+    // Keep independent cloth solvers for the stationary and moving copies.
+    // Their clocks are a second apart and must never step the live coat.
+    if(!echoCloth.has(b))echoCloth.set(b,[]);
+    const instances=echoCloth.get(b);
+    for(const f of CrewArts.echoActors(b)){
+      const origin=[f.x,f.y,height(f.x,f.y)+(f.pose.jump||0)];
+      const prop={...kit,...f.kit};
+      const battle=instances[f.tone]??={mode:'combat',swarm:{crew:{major:'time'}}};
+      battle.swarm.personal=b.swarm.personal;
+      Object.assign(battle,{time:f.t,p:{x:f.x,y:f.y},kit:prop});
+      const actor={...f.pose,first:false,clock:f.t,jump:0,airborne:f.pose.jump>.03,
+        gasBattle:battle,yaw:f.yaw,fabricMotion:{origin,yaw:f.yaw}};
+      const suit=[];
+      if(!submit)suit.eva=[];
+      Surveyor.model(suit,submit?origin:[0,0,0],actor,prop,false,submit?f.yaw:0);
+      if(submit){
+        for(const face of suit){
+          const tint=f.tone===1?[26,134,164]:[168,57,141];
+          submit({...face,color:tint.map((v,i)=>Math.min(255,v+.53*face.color[i]))});
+        }
+      }else{
+        const mesh=echoMeshes[f.tone]=SceneGraphics.build(suit,echoMeshes[f.tone]);
+        SceneGraphics.drawEcho(mesh,origin,f.yaw,f.tone);
+      }
+    }
   }
   function buyerModel(port,origin,yaw){
     const faces=[],color=Markets.ports[port].color;
@@ -359,9 +445,10 @@ const PlanetSurface = (() => {
   const clothStates=new WeakMap();
   let gearMesh,kitMesh,kitState='',suitMesh,suitState='',soilPattern;
   const villageMeshes=new Map();
-  function residentMesh(name,pose){
+  function residentMesh(name,pose,portrait=false){
     if(!villageMeshes.has(name))villageMeshes.set(name,WorldAssets.meshBuffer());
-    return villageMeshes.get(name)(RiverVillage.model(name,pose));
+    const actor=portrait&&!WorldAssets.get('residents',name)&&RuanModel.model(name);
+    return villageMeshes.get(name)(actor||RiverVillage.model(name,pose));
   }
   let approachModels;
   function prepareApproachModels(){
@@ -669,11 +756,12 @@ const PlanetSurface = (() => {
     const heading=home.pose?.heading||0,c=Math.cos(heading),s=Math.sin(heading),dx=x-home.x,dy=y-home.y;
     return ((dx*c+dy*s)/5.6)**2+((-dx*s+dy*c)/2.6)**2;
   }
-  function exitPoint(home,village=false){
-    const angle=(home.pose?.heading||0)+Math.atan2(8.5,-5.5);
+  function exitPoint(home,village=false,exitToward=null){
+    // After the defense, regroup on the side facing the market rather than behind the parked hull.
+    const angle=exitToward?Math.atan2(exitToward.y-home.y,exitToward.x-home.x):(home.pose?.heading||0)+Math.atan2(8.5,-5.5);
     for(let i=0;i<12;i++){
       const a=angle+i*tau/12,x=home.x+9*Math.cos(a),y=home.y+9*Math.sin(a);
-      if((!village||!RiverVillage.occupied(x,y,.3))&&!boulders.some(b=>Math.hypot(x-b.x,y-b.y)<b.r+.3))return {x,y};
+      if((!village||!RiverVillage.occupied(x,y,.3))&&walkable(x,y)&&!boulders.some(b=>Math.hypot(x-b.x,y-b.y)<b.r+.3))return {x,y};
     }
     return {x:home.x-5.5,y:home.y+8.5};
   }
@@ -758,6 +846,23 @@ const PlanetSurface = (() => {
       ctx.fillStyle=glow;ctx.fillRect(-.19,-.19,.38,.38);ctx.restore();
     }
     ctx.restore();
+  }
+  // Test the projected suit, including airborne and falling enemies. World Y
+  // alone cannot say which enemy is between the camera and the player.
+  function coverPilot(b,p,g,right,up,front){
+    const s=b?.swarm;
+    if(!s||b.mode!=='combat')return false;
+    const z=height(p.x,p.y)+(g.jump||0)+(g.deckLift||0)+.94;
+    function overlaps(e){
+      const x=e.x-p.x,y=e.y-p.y;
+      if(x*x+y*y>49)return false;
+      const radius=e.chief?3.5:e.small?1.32:1.82;
+      if(Math.abs(x*right[0]+y*right[1])>radius)return false;
+      const dz=height(e.x,e.y)+(e.z||e.suspended||0)+(e.throwZ||0)+.66-z;
+      return x*front[0]+y*front[1]+dz*front[2]<radius &&
+        Math.abs(x*up[0]+y*up[1]+dz*up[2])<radius+.48;
+    }
+    return b.enemies.some(overlaps)||!!s.falling?.some(overlaps);
   }
   function render(ctx,p,g,landing,sites,items,home,time,w,h,kit,orbitFrame=null,pilot=null){
     const contacts=[];
@@ -881,7 +986,9 @@ const PlanetSurface = (() => {
     }
     const gpu=SceneGraphics?.available;
     const leader=g.gasBattle?.swarm?.chief;
-    const foreground=!first&&!landing&&!g.conversation&&leader&&Math.hypot(leader.x-p.x,leader.y-p.y)<7.4;
+    const foreground=!first&&!landing&&!g.conversation&&(
+      (leader&&Math.hypot(leader.x-p.x,leader.y-p.y)<7.4)||
+      coverPilot(g.gasBattle,p,g,right,up,front));
     let pilotFaces;
     const vent=FieldKit.vent,ventZ=height(vent.x,vent.y)+.48;
     const collecting=kit?.flow&&kit.intake;
@@ -977,8 +1084,8 @@ const PlanetSurface = (() => {
       const eye=[eyeX,eyeY,eyeZ];
       const scale=ctx.getTransform().a;
       const actors=[],shadows=[];
-      if(villageInView)RiverVillage.life(time,villageHeight,(name,pos,size,pitch,yaw,roll=0)=>{
-        if(!landing||inFrame(pos,3*Math.max(...size)))actors.push([name,pos,size,pitch,yaw,roll]);
+      if(villageInView)RiverVillage.life(time,villageHeight,(name,pos,size,pitch,yaw,roll=0,owner)=>{
+        if(!landing||inFrame(pos,3*Math.max(...size)))actors.push([name,pos,size,pitch,yaw,roll,owner]);
         if(name==='carrier'||name==='buyer'||name==='vendor')shadows.push(pos[0],pos[1]);
       },g.ruanExpression);
       SceneGraphics.start(Math.round(w*scale),Math.round(h*scale),eye,right,up,front,[2*focus/w,2*focus/h],false,time,home.remote?[-10000,-10000,0]:[shipX,shipY,landing?g.alt:0],landing||home.remote?[-1000,-1000,0]:[p.x,p.y,g.jump]);
@@ -986,7 +1093,7 @@ const PlanetSurface = (() => {
         SceneGraphics.surfaceClimate?.(kit.region===FieldEnvironment.regions.neve?'neve':kit.region===FieldEnvironment.regions.tal?'tal':'slo');
         SceneGraphics.droneShadows(kit.targets);
       }
-      if(!landing&&g.gasBattle?.swarm&&kit?.tool===0&&!g.jump)
+      if(!landing&&g.gasBattle?.swarm&&(kit?.tool===0||kit?.tool===1&&g.crewStep)&&!g.jump)
         SceneGraphics.bootShadows?.(Surveyor.bootShadows(g,kit));
       if(g.trike)SceneGraphics.droneShadows([{kind:"drone",x:g.trike.x,y:g.trike.y,h:-1,heading:g.trike.yaw}]);
       if(g.crawler)SceneGraphics.droneShadows([g.crawler.front,g.crawler.rear].map(b=>({kind:'drone',x:b.x,y:b.y,h:-1,heading:b.yaw})));
@@ -1004,19 +1111,34 @@ const PlanetSurface = (() => {
       else if(landing)SceneGraphics.draw(groundMesh);
       else {for(const tile of groundTiles)SceneGraphics.draw(tile.mesh);SceneGraphics.draw(baseRocks)}
       if(!arena)SceneGraphics.draw(kitMesh);
-      if(g.gasBattle){if(g.gasBattle.cabin)BankCabin.draw(g.gasBattle.cabin,eyeZ);GasDefense.drawIntake();GasDefense.drawTerrain(g.gasBattle);GasForms.draw(g.gasBattle)}
+      if(g.gasBattle){
+        const battle=g.gasBattle;
+        if(battle.cabin)BankCabin.draw(battle.cabin,eyeZ);
+        GasDefense.drawIntake();GasDefense.drawTerrain(battle);
+        // Keep the dust behind targets, the gravitational lens behind the pilot.
+        const major=battle.swarm?.crew?.major;
+        if(major&&major!=='well')SceneGraphics.battleAir?.(battle,eye,right,up,front,focus*scale,transform,height);
+        GasForms.draw(battle);
+        if(major==='well')SceneGraphics.battleAir?.(battle,eye,right,up,front,focus*scale,transform,height);
+      }
       if(g.trike)SloTrike.render(g.trike);
       if(g.crawler)SloCrawler.render(g.crawler);
       if(g.surfaceProbe&&!g.sensorView){
         const q=g.surfaceProbe;
         SceneGraphics.draw(ScoutProbes.mesh(q.type,q.working,true),[q.x,q.y,q.z],[q.scale,q.scale,q.scale],q.pitch,q.bank||0,q.a);
       }
-      for(const [name,pos,size,pitch,yaw,roll] of actors){
-        SceneGraphics.draw(residentMesh(name,g.ruanExpression),pos,size,pitch,roll,yaw);
+      const portrait=villageInView&&!WorldAssets.get('residents','head.ruan')&&!WorldAssets.get('residents','ruan')
+        &&SceneGraphics.merchantPose(g.ruanExpression);
+      const skinned=portrait&&actors.some(a=>a[0]==='ruan')&&SceneGraphics.drawRuan?.(
+        [31.75,18.3,villageHeight(31.75,18.3)+.006],eye,front,right,up,[2*focus/w,2*focus/h],time,g.ruanExpression);
+      for(const [name,pos,size,pitch,yaw,roll,owner] of actors){
+        if(skinned&&owner==='ruan')continue;
+        if(portrait&&name==='expression.ruan')continue;
+        SceneGraphics.draw(residentMesh(name,g.ruanExpression,portrait),pos,size,pitch,roll,yaw);
       }
       if(!home.remote){
         if(heating)SceneGraphics.heatFlow(flow,g.skinGlow);
-        SceneGraphics.draw(ExpeditionVessel.mesh,body,[.1167,.1167,.1167],pitch,bank,heading);
+        ExpeditionVessel.draw(body,[.1167,.1167,.1167],pitch,bank,heading);
         if(heating)SceneGraphics.heatFlow();
         const gearKey=[gear,...strokes].map(v=>Math.round(v*70)).join(',');
         if(gearKey!==gearPose){gearMesh=SceneGraphics.build(landingGear(gear,strokes),gearMesh);gearPose=gearKey}
@@ -1041,8 +1163,8 @@ const PlanetSurface = (() => {
         const stance=battle?.swarm&&battle.mode==='combat'&&kit?.tool===1
           ?[Math.round(((g.footYaw??g.facing)-g.facing)*32),Math.round((g.lookLead||0)*32),
             Math.round(Math.cos(g.facing)*g.vx+Math.sin(g.facing)*g.vy),Math.round(-Math.sin(g.facing)*g.vx+Math.cos(g.facing)*g.vy)].join('/'):'';
-        const guard=battle?.swarm&&kit?.tool===0?Math.floor(battle.time*30):'';
-        const suitKey=[typeof SuitLayers!=='undefined'?SuitLayers.stage:0,Surveyor.assetRevision,pose,response,stance,guard,kit?.fx?.previous??battle?.practice?.previous,kit?.tool===3?kit.module:'',kit?.mods?.thermal,kit?.mods?.pressure,Surveyor.instrumentState(kit)].join('|');
+        const guard=battle?.swarm&&(battle.swarm.crew||kit?.tool===0)?(g.crewStep?battle.time:Math.floor(battle.time*30)):'';
+        const suitKey=[typeof SuitLayers!=='undefined'?SuitLayers.stage:0,Surveyor.assetRevision,battle?.swarm?.crew?.major,pose,response,stance,guard,kit?.fx?.previous??battle?.practice?.previous,kit?.tool===3?kit.module:'',kit?.mods?.thermal,kit?.mods?.pressure,Surveyor.instrumentState(kit)].join('|');
         const origin=[p.x,p.y,height(p.x,p.y)+g.jump+(g.deckLift||0)];
         let cloth;
         if(!first&&typeof SuitCloth!=='undefined'&&typeof SloEVA!=='undefined'&&SloEVA.ready){
@@ -1074,17 +1196,26 @@ const PlanetSurface = (() => {
             });
             surfaceStep={...surfaceStep,feet};
           }
-          Surveyor.model(suit,[0,0,0],{...g,surfaceStep,clock:time,cloth:cloth?.solver.begin(time,SuitLayers.stage,origin,yaw),
+          Surveyor.model(suit,[0,0,0],{...g,surfaceStep,clock:time,fabricMotion:{origin,yaw},cloth:cloth?.solver.begin(time,SuitLayers.stage,origin,yaw),
             airborne:g.jump>.03,jump:0},kit,first,0);
           suitMesh=SceneGraphics.build(suit,suitMesh);suitState=suitKey;
         }
         else if(cloth)cloth.solver.sleep(time);
+        if(!first)drawReplays(g,kit);
         // Keep the posed pilot in front of the guardian and its effects.
-        if(foreground){
+        const charged=battle?.swarm?.personal&&PersonalArms.finishReady(battle);
+        if(foreground||(charged&&!first)){
           ctx.drawImage(SceneGraphics.canvas,0,0,w,h);
-          SceneGraphics.clearLayer();
+          SceneGraphics.clearLayer(!foreground);
         }
-        SceneGraphics.draw(suitMesh,origin,[1,1,1],0,0,yaw);
+        if(charged){
+          const age=4-(battle.swarm.personal.readyUntil-battle.time),id=battle.swarm.crew.major;
+          SceneGraphics.drawChargedSuit(suitMesh,origin,yaw,PersonalModels.emit[id],age,id);
+          if(!first){
+            const q=transform([p.x,p.y,origin[2]+.95]);
+            if(q[2]>.25)suitGlow(ctx,battle,w,h,screen(q),focus/q[2],id,age);
+          }
+        }else SceneGraphics.draw(suitMesh,origin,[1,1,1],0,0,yaw);
       }
       if(landing)SceneGraphics.glowPass(()=>{
         drawLandingJets(g,worldPart,time);drawDownwash(g,eye,right,up);
@@ -1113,6 +1244,7 @@ const PlanetSurface = (() => {
       })});
     },g.ruanExpression);
     if(g.gasBattle){if(g.gasBattle.cabin)BankCabin.draw(g.gasBattle.cabin,eyeZ,submit);GasDefense.drawIntake(submit);GasDefense.drawTerrain(g.gasBattle,submit);GasForms.draw(g.gasBattle,submit)}
+    if(!first&&!landing)drawReplays(g,kit,submit);
     if(g.trike)SloTrike.render(g.trike,submit);
     if(g.crawler)SloCrawler.render(g.crawler,submit);
     if(foreground){
@@ -1180,16 +1312,23 @@ const PlanetSurface = (() => {
       return;
     }
     if(g.gasBattle){
-      GasDefense.overlay(ctx,g.gasBattle,v=>{const q=transform(v);return q[2]>.25?screen(q):null},h,[eyeX,eyeY,eyeZ]);
+      const battlePoint=v=>{const q=transform(v);return q[2]>.25?screen(q):null};
+      GasDefense.overlay(ctx,g.gasBattle,battlePoint,h,[eyeX,eyeY,eyeZ]);
       if(foreground){
         ctx.save();
         if(gpu){
           const layer=SceneGraphics.canvas;
-          const center=screen(transform([p.x,p.y,height(p.x,p.y)+1]));
-          const scale=layer.height/h,half=h*.20;
-          const x=center[0]-half,y=center[1]-half,size=half*2;
-          ctx.shadowColor='#58fff6';ctx.shadowBlur=4*scale;
-          for(let i=0;i<2;i++)ctx.drawImage(layer,x*scale,y*scale,size*scale,size*scale,x,y,size,size);
+          const center=transform([p.x,p.y,height(p.x,p.y)+g.jump+(g.deckLift||0)+1]);
+          const [cx,cy]=screen(center),r=focus/Math.max(.25,center[2]);
+          const half=Math.max(.18*h,4.6*r),x=cx-half,y=cy-half,size=half*2;
+          // Mask follows the posed suit and weapon. A dark keyline separates
+          // white armour from the highlights on ice and on friendly effects.
+          const paint=()=>ctx.drawImage(layer,x*layer.width/w,y*layer.height/h,
+            size*layer.width/w,size*layer.height/h,x,y,size,size);
+          ctx.shadowColor='#031020';ctx.shadowBlur=clamp(r*.24,6,22);paint();
+          ctx.shadowColor='#05121e';ctx.shadowBlur=clamp(r*.085,3,9);paint();
+          ctx.shadowColor=g.gasBattle.swarm.personal?.finish?'#ffda82':'#bdffff';
+          ctx.shadowBlur=clamp(.044*r,1.6,5);paint();
         }else{
           for(const {xy,color} of pilotFaces){
             ctx.fillStyle=color;ctx.beginPath();ctx.moveTo(...xy[0]);
@@ -1199,6 +1338,7 @@ const PlanetSurface = (() => {
         }
         ctx.restore();
       }
+      if(!first)GasDefense.shieldImpact(ctx,g.gasBattle,battlePoint);
       return;
     }
     if(g.conversation)return;
@@ -1571,5 +1711,5 @@ const PlanetSurface = (() => {
     }
     return objects;
   }
-  return {name:'슬로',setArena,get arena(){return arena},start,look,walk,walkable,descend,render,entryHalo,overheadObjects,height,landingHeight:villageHeight,creek,fieldLabelRange,unsafeLanding,solidRock,exitPoint,traceEnd,createCoverTrace,clearSight,oreContact,updateCollectionCamera};
+  return {name:'슬로',setArena,get arena(){return arena},start,look,walk,walkable,descend,render,coverPilot,entryHalo,overheadObjects,height,landingHeight:villageHeight,creek,fieldLabelRange,unsafeLanding,solidRock,exitPoint,traceEnd,createCoverTrace,clearSight,oreContact,updateCollectionCamera};
 })();

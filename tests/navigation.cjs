@@ -7,6 +7,25 @@ const nav = runInNewContext(readFileSync(join(__dirname, '..', 'navigation.js'),
 const goal = { x: 7200, y: 0 };
 const ship = { x: 0, y: 0, z: 0, vx: 200, vy: 0, vz: 0 };
 
+test('automatic depth recovery only runs in overhead free flight with pitch released',()=>{
+  assert.ok(nav.autoLevel(1,false,0));
+  for(const args of [[1,true,0],[1,false,1],[1,false,-1],[2,false,0],[3,false,0]]){
+    assert.equal(nav.autoLevel(...args),false);
+  }
+});
+test('after an impact levelling arrests drift gradually without braking planar motion',()=>{
+  for(const hz of [30,60,120])for(const sign of [-1,1]){
+    const p={...ship,z:18*sign,vz:90*sign,vy:-47,pitch:0};
+    nav.levelDepth(p,1/hz);
+    assert.ok(p.vz*sign>0&&p.vz*sign<90);
+    for(let i=0;i<hz*5;i++){
+      p.z+=p.vz/hz;
+      if(nav.levelDepth(p,1/hz))break;
+    }
+    assert.deepEqual([p.vx,p.vy,p.z,p.vz],[200,-47,0,0]);
+  }
+});
+
 test('orbital coasting preserves world velocity even during attitude changes or after a boost',()=>{
   const actor={vx:480,vy:27,vz:-13,a:0,pitch:0},drive={limit:200,accel:160};
   for(let frame=0;frame<600;frame++){

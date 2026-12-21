@@ -1,0 +1,49 @@
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
+const sandbox={};
+const scripts=['hull-contact','ship-modules','flight-craft','hybrid','debris'];
+const {C,H,B}=vm.runInNewContext(scripts.map(name=>fs.readFileSync(path.join(__dirname,'..',name+'.js'),'utf8')).join('\n')+
+  '\n;({C:HullContact,H:HybridFlight,B:DebrisField})',sandbox);
+// Two horizontal hulls, with a clear 30-unit channel running between them.
+const data=new Uint8ClampedArray(100*100*4);
+for(let y=15;y<85;y++)for(let x=10;x<90;x++){
+  data[(y*100+x)*4+3]=y<35||y>=65?255:32;
+}
+const bars=C.mask({data,width:100,height:100});
+const player=()=>({x:0,y:0,z:0,a:0,bank:0,pitch:0,hull:100,vx:0,vy:0,vz:0});
+const body=(p,span=100)=>C.shape(bars,span,null,0,p);
+const mute=()=>{};
+test('transparent channel rejects fast through-shots, wing contact follows rotation and bank',()=>{
+  assert.equal(bars.length,2);
+  const p=player(),v={x:-80,y:30,z:0,vx:160,vy:0,vz:0};
+  assert.equal(body(p).trace(v,1,0),.25);
+  assert.equal(body(p).trace({...v,y:0},1,3.5),Infinity);
+  assert.equal(body(p).trace({...v,z:80},1,3.5),Infinity);
+  assert.equal(body(p,75).trace(v,1,2),Infinity);
+  p.bank=1;
+  assert.equal(body(p).trace(v,1,2),Infinity);
+  p.bank=0;p.a=Math.PI/2;
+  assert.ok(body(p).trace({...v,y:0},1,2)<.3);
+});
+test('deploying a vane changes its physical outline without filling the surrounding gap',()=>{
+  const plate=f=>C.shape([],100,[0,0,30,Math.PI/2],f,player());
+  const probe=f=>plate(f).sweep(0,21,0,0,0,0,0,.5);
+  assert.equal(probe(0),null);assert.equal(probe(.3),null);
+  assert.ok(probe(1));
+});
+test('both enemy rounds and debris use the silhouette overhead, spatial modes retain their sphere',()=>{
+  sandbox.BrokerArt={contact:(b,p)=>b?.sortie?.overhead?body(p):null};
+  for(const overhead of [true,false])for(const y of [0,30])for(const kind of ['rock','bolt','salvo']){
+    const b=new B(),p=player(),s=b.sortie=H.start();
+    Object.assign(s,{mode:'combat',encounter:'live',overhead});b.rocks=[];
+    if(kind==='rock'){
+      Object.assign(b.addRock(-24,y,5,0),{vx:300,drifting:true});
+      b.update(1/60,p,false,mute);
+    }else{
+      s.bolts=[{x:-50,y,z:0,vx:6000,vy:0,vz:0,heavy:kind==='salvo',life:1}];
+      H.update(s,p,true,1/60,mute,b);
+    }
+    assert.equal(p.hull<100,overhead?y===30:y===0,kind+' '+y+' '+overhead);
+  }
+});

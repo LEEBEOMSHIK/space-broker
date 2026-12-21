@@ -1,5 +1,24 @@
 # 슬로 기본 탐사복
 
+## 전투 대원 8명의 몸통, 팔과 하체
+
+`field-crew.blend`에는 대원별 컬렉션 8개가 있다. 각 인물의 `body`, `sleeve`, `leg`, `boot`와 겉옷이 있는 인물의 `coat`를 편집한다. 헬멧·목깃은 `crew-suit.js`에서, 손은 `slo-eva.glb`에서 붙인다. 원본을 열었을 때 이 부위들이 빠져 있는 것은 정상이다.
+
+오른쪽 소매, 다리와 부츠를 수정하면 반대쪽은 같은 메시를 좌우 반전해 쓴다. 각 슬롯의 원점과 `slot`, `paired`, `fieldPattern` 속성을 유지한다. `field-tailoring.js`는 골반과 가슴, 허벅지와 종아리 사이를 보간한다. 웹에서의 기준 길이는 다리 한 마디당 0.405m다. 소매는 어깨 소켓을 원점으로 삼고 팔꿈치가 -0.326m, 손목이 -0.652m다. 목 쪽은 가슴에, 바깥 어깨판은 위팔에 붙는다.
+
+전투 중에는 `field-cloth.js`가 겉옷 5종과 루미의 두 리본을 월드 좌표에서 시뮬레이션한다. 겉옷은 허리 윗단에 고정된 저해상도 격자의 변위를 겹단과 장식에 전달하며 리본은 각 정점을 직접 계산한다. 시간 간격을 최대 1/90초로 나누고 중력과 감쇠, 신장·전단·굽힘 제약, 허벅지와 종아리 캡슐, 발밑 높이의 바닥을 처리한다. 텔레포트나 긴 프레임 중단 뒤에는 이전 위치를 버린다. 천끼리의 자체 충돌이나 주변 사물과의 충돌은 계산하지 않는다. 코트 길이와 폭을 크게 바꿀 경우 `bind`의 재단 치수도 조정한다.
+
+수정한 원본을 저장한 후 프로젝트 루트에서 다음 명령으로 게임용 모델을 갱신한다.
+
+```powershell
+& 'C:/Program Files/Blender Foundation/Blender 5.2/blender.exe' -b assets/eva/field-crew.blend -t 4 -P tools/export_slo_eva.py
+node --test tests/crew-suit.cjs
+```
+
+`tools/model_field_crew.py`는 최초 재단을 생성하는 스크립트다. 다시 실행하면 직접 편집한 블렌더 원본과 GLB를 모두 덮어쓴다. 재단을 재생성할 때만 사용한다. 웹에서는 모델이 로드되기 전이나 읽기에 실패했을 때 기존 절차형 모델을 사용한다.
+
+## 기본 탐사복 원본
+
 `slo-eva.blend`는 Blender 5.2에서 편집할 수 있는 원본이다. 웹에서는 약 4.7 MiB의 `slo-eva.glb`를 불러온다. 장비실과 지상 3인칭에서 공통으로 쓴다.
 
 ## 모델 수정
@@ -38,3 +57,10 @@ node --test tests/eva.cjs
 - `detail.png`에는 접선 공간 노멀 XY와 긁힘 마스크가 들어 있다.
 - Blender 내보내기 도구가 기본 자세에 맞춰 `TEXCOORD_0`를 만들고 모서리의 각도에서 `_WEAR`를 계산한다. 천에 박힌 실과 돌출된 솔기는 메시다.
 - 게임의 WebGL 셰이더에서 두 맵과 정점 음영을 결합한다. Blender 원본이나 일반 GLB 뷰어에서는 게임과 반사와 마모 표현이 다르다. 텍스처 유닛이 10개 미만이거나 표준 미분 확장을 지원하지 않는 WebGL 기기에서는 기본 조명으로 그린다.
+
+## 전용 근접 무기와 장갑
+
+- 프로젝트 루트에서 `blender --background --factory-startup --python tools/model_personal_arms.py`를 실행하면 `field-arms.blend`와 `field-arms.glb`를 다시 만든다. 수동으로 수정한 원본이 있다면 실행 전에 별도로 보관한다.
+- 라온의 `rush.M`은 손잡이 중심을 원점으로 사용한다. 검끝은 +X, 날은 −Y를 향한다. 모델의 `plasma_pair`는 밀리미터 단위다. 날의 곡률이나 길이를 바꾸면 `personal-rig.js`의 `edgePoint`도 미터 단위로 맞춘다. 이 위치가 잔광과 타격 효과의 기준이다.
+- 손등과 세 손가락은 `rush.knuckles`, 검을 감싸는 검지는 `rush.curl`이다. 양손의 공격은 `leadCut`과 `returnCut`의 손목 경로를 따라가며 팔꿈치는 각 어깨와 손목 위치에서 계산한다. 오른손과 왼손의 접촉 시점은 공격 주기의 31%, 63%다.
+- `node --test tests/personal-arms.cjs tests/field-arms.cjs`로 그립, 손목, 검끝 높이, 타격 및 모델 로딩을 점검한다.

@@ -120,7 +120,31 @@ const SceneGraphics=(()=>{
       if(ortho>.5)gl_Position=vec4(xy,d/500.,1.);
       else gl_Position=vec4(xy,mix(1.00016,1.000012,max(space,groundDrive.z))*d-.24,d);
     }`;
-  const fragment=(evaMaps?'#extension GL_OES_standard_derivatives : enable\n#define EVA_MAPS\n':'')+`
+  const ruanMap=gl.getParameter(gl.MAX_TEXTURE_IMAGE_UNITS)>=11&&gl.getParameter(gl.MAX_TEXTURE_SIZE)>=2048;
+  const faceShader=`    uniform sampler2D merchantAtlas;
+    uniform vec4 appraisal;
+    // Head UVs are in portrait pixels. Keep the rim fixed while eyelids,
+    // pupils and the corners of the mouth respond to the dialogue cues.
+    vec2 merchantFace(vec2 uv){
+      vec2 size=vec2(1024.,1536.),p=uv*size;
+      float readCue=appraisal.x,scan=appraisal.y,assess=appraisal.z,bid=appraisal.w;
+      float side=p.x<509.?-1.:1.;
+      vec2 q=p-vec2(side<0.?453.:565.,261.);
+      q.y+=side*q.x*.44;
+      float blink=1.-smoothstep(.018,.128,abs(mod(time,4.13)-.25));
+      float lid=(1.-smoothstep(21.,41.,abs(q.x)))*(1.-smoothstep(12.,29.,abs(q.y)));
+      float gaze=-7.*readCue+13.*scan+5.*assess+3.*bid;
+      float iris=1.-smoothstep(11.,28.,abs(q.x-gaze));
+      float narrow=blink*1.6+.24*readCue+(side>0.?.64:-.16)*assess+.10*bid;
+      p.x-=gaze*lid*iris;
+      p.y+=lid*(side*gaze*.44*iris+clamp(q.y*narrow,-13.,13.)-4.*readCue+2.*assess);
+      p.y-=blink*lid*14.;
+      float smile=(1.-smoothstep(18.,41.,abs(p.x-512.)))*(1.-smoothstep(5.,16.,abs(p.y-323.)));
+      p.y+=smile*(bid*4.-readCue*2.-assess*side*2.)*abs(p.x-512.)/22.;
+      return p/size;
+    }
+`;
+  const fragment=(ruanMap?'#define RUAN_MAP\n':'')+(evaMaps?'#extension GL_OES_standard_derivatives : enable\n#define EVA_MAPS\n':'')+`
     precision highp float;
     varying vec3 pos,local,n,col,tailoring;
     varying float mat,depth;
@@ -140,16 +164,78 @@ const SceneGraphics=(()=>{
       N=faceforward(N,-V,N);
       bool cloth=kind<8.5,rubber=kind>8.75;
       float alloy=step(8.66,kind)*(1.-step(8.75,kind));
-      float exposure=smoothstep(.29,.99,tailoring.z);
+      // Wear is packed in the fractional channel. 2 denotes tailoring, 4 hand equipment.
+      bool raon=tailoring.z>7.5;
+      float surfaceWear=tailoring.z-(raon?6.:0.);
+      bool equipment=surfaceWear>3.5;
+      bool crew=surfaceWear>1.5&&!equipment;
+      float exposure=smoothstep(.29,.99,surfaceWear-(equipment?4.:crew?2.:0.));
       float grit=clamp(a.b*1.44+.55*d.b,0.,1.);
       float scuffs=texture2D(evaDetail,tailoring.xy*.48).b;
       float pits=texture2D(evaFinish,tailoring.xy*.46).b;
       float flake=smoothstep(.14,.51,grit+.55*pits+exposure*.16);
       float polish=clamp(1.28*exposure*flake+.9*smoothstep(.15,.54,scuffs)+.36*smoothstep(.38,.78,pits)+.13*exposure,0.,1.);
       float bare=cloth?0.:rubber?.12*polish:polish;
+      if(equipment)bare*=rubber?.12:.08+.41*exposure;
       float metal=cloth||rubber?0.:mix(.13+.59*alloy,.96,bare);
       float rough=clamp(a.g+(cloth?.22:rubber?.14:-.09)-.22*bare,.21,.94);
       vec2 slope=(d.rg-.488)*(cloth?.93:rubber?.39:.16);
+      // Folds are anchored to cut panels. Suppress the fine stitch and twill
+      // above their pixel footprint so distant wearers do not sparkle.
+      float cavity=1.;
+      if(crew){
+        vec2 uv=tailoring.xy;
+        vec2 footprint=fwidth(uv);
+        float band=6.2831853*uv.x;
+        if(cloth){
+          bool hanging=kind>8.1;
+          bool quilt=kind>8.28;
+          float bias=sin(2.*band+uv.y*8.)+1.45*cos(band-uv.y*4.);
+          float phase=uv.y*29.+bias*2.+.66*sin(uv.y*20.+band*3.);
+          float wave=hanging?band*3.+sin(band*2.+uv.y*1.3)+.45*bias:phase;
+          float fold=sin(wave)+.48*sin(1.93*wave+.8*bias);
+          float clear=1.-smoothstep(.019,.066,max(footprint.y,footprint.x));
+          float seam=abs(fract(uv.x+.5)-.5);
+          float aa=max(.001,footprint.x);
+          float stitch=(1.-smoothstep(.001,.006+aa,abs(seam-.018)))*
+             smoothstep(-.34,.24,sin(uv.y*362.))*(1.-smoothstep(.002,.01,footprint.y));
+          float pressure=hanging?.72:.35+.45*smoothstep(-.3,.8,cos(band+uv.y*3.));
+          cavity=1.+clear*pressure*(.08*fold-.16*smoothstep(.69,1.38,-fold));
+          if(!hanging)cavity*=1.-.4*(1.-smoothstep(.002,.011+aa,seam))+.37*stitch;
+          if(quilt){
+            vec2 dart=vec2(uv.x+uv.y,uv.x-uv.y)*3.8;
+            vec2 tuck=abs(fract(dart+.5)-.5);
+            float seamDist=min(tuck.x,tuck.y);
+            cavity*=1.-.42*(1.-smoothstep(.001,.044+aa,seamDist))*clear;
+            slope+=.19*sin(dart*6.2831853)*clear;
+          }
+          float thread=sin(uv.x*883.+uv.y*512.)*(1.-smoothstep(.001,.005,aa+footprint.y));
+          float ridge=.28*cos(wave)+.16*cos(1.93*wave+.8*bias);
+          slope+=vec2(.12*thread)+clear*pressure*(hanging?vec2(ridge,.06*sin(phase)):vec2(.14*cos(wave+band),ridge));
+          slope+=.38*(texture2D(evaDetail,uv*2.8).rg-.49);
+          vec3 nap=texture2D(evaFinish,uv*1.8).rgb;
+          cavity*=clamp(.57+.65*nap.r-.43*nap.b,.55,1.16);
+          // Lofted coats have a warp running from the yoke to the hem.
+          if(hanging&&!quilt){
+            float pleat=sin(band*4.+.79*cos(uv.y*3.+band)+.4*bias);
+            cavity*=1.-.19*pow(max(0.,pleat),4.)*clear;
+            slope.x+=.23*pleat*clear;
+          }
+          rough=.82;
+        }else{
+          cavity=.96+.16*(a.r-.6)-.31*grit;
+          slope*=rubber?1.:1.85;
+          rough=clamp(rough-.09+grit*.23,.24,.85);
+        }
+      }
+      if(equipment){
+        // The glove pads are matte. Keep wear on metal edges, under a fine satin grain.
+        vec3 grain=texture2D(evaDetail,tailoring.xy*vec2(2.2,5.3)).rgb;
+        float pad=cloth||rubber?1.:0.;
+        cavity=clamp(.94+.21*(a.r-.46)+.12*(grain.r-.5)-.17*grit,.68,1.1);
+        slope+=(grain.rg-.5)*mix(.16,.54,pad);
+        rough=mix(clamp(.36+.28*grain.b-.12*bare+.06*a.r,.29,.6),.71,pad);
+      }
       N=normalize(N+inv*(slope.x*T+slope.y*B));
       vec3 H=normalize(V+L),R=reflect(-V,N);
       float nh=max(0.,dot(N,H)),nv=clamp(dot(N,V),.001,1.),nl=max(0.,dot(N,L));
@@ -175,7 +261,41 @@ const SceneGraphics=(()=>{
       vec3 radiance=diff*bounce+env*env*(f0+(.5-.38*rough)*rim)*(.8-.4*rough);
       radiance+=(diff+3.14159*D*vis*fres)*vec3(1.06,.914,.74)*nl;
       radiance+=vec3(.16,.23,.33)*max(0.,dot(N,normalize(vec3(-.55,-.74,.44))))*(.3+rim);
-      return sqrt(max(radiance,vec3(0.)));
+      if(crew){
+        vec3 edgeLight=vec3(1.,.72,.45)*pow(max(0.,dot(N,normalize(vec3(.32,.84,.45)))),3.);
+        radiance=radiance*(cloth?.87:.82)+edgeLight*(.035+rim*.38);
+        radiance+=env*env*(cloth?.075:.19)*rim;
+      }
+      if(equipment){
+        // Grazing reflections separate a cutting bevel from the dark receiver.
+        float strip=exp(-abs(R.z-.48)*9.);
+        float horizon=exp(-abs(R.z+.078)*19.);
+        float window=exp(-abs(R.z-.61)*27.);
+        float steelMask=alloy*(.23+.77*exposure);
+        radiance+=steelMask*(vec3(.86,.52,.32)*horizon+vec3(.69,.88,1.)*window)*(.22+.36*rim);
+        radiance+=vec3(.54,.69,.84)*steelMask*.096*pow(1.-nv,1.4);
+        float key=max(0.,dot(N,normalize(vec3(-.29,.71,.64))));
+        radiance+=vec3(1.,.73,.54)*(.065*key*key+.18*rim)*(.18+metal);
+        radiance+=vec3(.59,.73,.94)*(.016+.19*strip*metal)*(.34+nv);
+      }
+      if(raon){
+        // The red enamel has a warm clear coat over a dark, matte undersuit.
+        float paintMask=smoothstep(.035,.22,tint.r-tint.g);
+        vec3 coat=mix(vec3(.90,.77,.68),vec3(.92,.67,.44),paintMask);
+        vec3 edgeKey=vec3(1.,.65,.39)*pow(max(0.,dot(R,normalize(vec3(.23,.62,.86)))),13.);
+        float band=exp(-8.*abs(R.z-.52));
+        float facing=max(0.,N.z);
+        radiance=radiance*coat*(.58+.40*facing+.22*nl)+(.032+.13*paintMask)*edgeKey;
+        radiance+=paint*paint*(.117+.147*facing)+(.035+.23*metal)*rim*vec3(1.,.68,.49);
+        // Broad, low leather highlights and a narrow break along enamel edges.
+        float leather=cloth||rubber?1.:0.;
+        float skyEdge=exp(-18.*abs(R.z-.36));
+        radiance*=mix(.87,.68,leather);
+        radiance+=vec3(.99,.79,.61)*(.042+.078*paintMask)*skyEdge*(1.-leather*.85)*(.32+.68*nl);
+        radiance+=vec3(.51,.65,.78)*.04*pow(1.-nv,3.)*leather;
+        if(!cloth&&!rubber)radiance+=vec3(.96,.81,.67)*(.048*band+.23*edgeKey)*(.22+metal+paintMask*.19);
+      }
+      return sqrt(max(radiance,vec3(0.)))*cavity;
     }
     vec3 evaGlass(vec3 normal,vec3 eyeDir){
       vec3 r=reflect(-eyeDir,normal);
@@ -225,7 +345,13 @@ const SceneGraphics=(()=>{
     uniform float village, surfaceClimate;
     uniform vec2 residents[3];
     uniform float time, ortho,space;
+    uniform vec3 echoTint;
+    uniform vec4 linkAura;
+    uniform float linkStyle;
     uniform sampler2D soil,panels,dorsal,carrierAtlas,crawlerEnamel,surveyCloth,bayAtlas;
+    #ifdef RUAN_MAP
+    ${faceShader}
+    #endif
     uniform vec4 bayState;
     uniform mat3 attitude;
     float terrainNoise(vec3 p){
@@ -280,13 +406,45 @@ const SceneGraphics=(()=>{
       water+=vec3(1.,.91,.74)*(.45*pow(sunSpot,36.)+.95*pow(sunSpot,240.));
       return mix(water,vec3(.85,.97,.93),clamp(foam,0.,.94));
     }
-    void main(){
+    void shadeSurface(){
       float upperAir=groundDrive.z*smoothstep(200.,12000.,eye.z);
       vec3 N=normalize(n),L=normalize(mix(vec3(-.48,-.67,.58),entrySun,upperAir)),V=normalize(eye-pos);
+      // A single opaque depth-tested pass preserves every finger, visor and
+      // armour seam of the original mesh. The rim is view dependent.
+      if(echoTint.g>0.){
+        float rim=pow(1.-abs(dot(N,V)),2.);
+        float scan=.5+.5*cos(pos.z*54.-time*7.);
+        float wash=pow(max(.0,dot(col,vec3(.21,.66,.13))),.68);
+        float light=.24+.38*max(.0,dot(N,L))+.48*wash;
+        vec3 energy=echoTint*(light+.48*rim+.14*scan)+.34*col;
+        gl_FragColor=vec4(energy+vec3(.44*rim+.12*scan*wash),1.);
+        return;
+      }
       if(fittingRoom>.5)L=normalize(vec3(.67,.51,.82));
       vec3 H=normalize(L+V),base=col,light=vec3(1.);
       float spec=0.;
-      if(mat>31.5){
+      if(mat< -11.5){
+        if(mat> -12.5){
+          float falloff=.56+.42*abs(dot(N,V));
+          float pulse=.95+.05*sin(time*4.+pos.x*.09);
+          gl_FragColor=vec4(col*falloff*pulse+vec3(.06,.04,.015),1.);return;
+        }
+        vec3 bounce=normalize(vec3(.15,.65,-.82));
+        float rim=pow(max(0.,1.-abs(dot(N,V))),3.);
+        float specular=pow(max(0.,dot(N,normalize(V+bounce))),33.);
+        vec3 lit=col*(.38+.7*max(0.,dot(N,L))+.52*max(0.,dot(N,bounce)));
+        gl_FragColor=vec4(lit+vec3(.53,.73,1.)*(.19*rim+.39*specular),1.);return;
+      }else if(mat< -9.5){
+        vec3 plate=texture2D(panels,local.xy).rgb;
+        float wear=dot(plate,vec3(.22,.68,.10));
+        float edge=pow(max(0.,1.-abs(dot(N,V))),3.);
+        vec3 fill=normalize(vec3(.16,.74,-.84));
+        bool lower=mat< -10.5;
+        float diffuse=lower?.59+.37*max(0.,dot(N,fill))+.48*max(0.,dot(N,L)):.76+.41*max(0.,dot(N,L));
+        float shine=pow(max(0.,dot(N,lower?normalize(fill+V):H)),26.+48.*wear);
+        vec3 metal=plate*diffuse+vec3(.74,.86,1.)*(.22*edge+.43*shine)*(.18+wear);
+        gl_FragColor=vec4(metal+col,1.);return;
+      }else if(mat>31.5){
         vec2 q=local.xy;
         if(dot(q,q)>1.||n.z<=.001)discard;
         vec3 samplePos=vec3(q*2.4+local.z*16.,time*.64+local.z*4.);
@@ -476,6 +634,82 @@ const SceneGraphics=(()=>{
           base*=.71+.46*fine+.095*layers+.09*crust;
           base+=vec3(.11,.066,.035)*crust+.041*smoothstep(.91,1.,layers);
         }
+      }else if(mat>3.05&&mat<3.45){
+        // Fleet paint, brushed hardware and canopy glass share a hull-space panel grid.
+        vec3 axis=abs(N*attitude);
+        vec2 uv=axis.z>axis.y&&axis.z>axis.x?local.xy:axis.y>axis.x?local.xz:local.yz;
+        vec3 key=normalize(vec3(.44,-.52,.86));
+        float rim=pow(1.-min(1.,abs(dot(N,V))),3.);
+        float gleam=max(0.,dot(N,normalize(V+key)));
+        float sun=max(0.,dot(N,key));
+        float bounce=max(0.,dot(N,vec3(-.7,.57,.38)));
+        vec3 rgb=base*(vec3(.25,.27,.32)+vec3(.83,.76,.69)*sun+vec3(.22,.26,.34)*bounce);
+        float under=mix(.69,1.,smoothstep(-7.,4.,local.z));
+        if(mat>3.405){
+          // Volumetric-looking plasma bands stay anchored to the sphere as it opens.
+          vec3 g=normalize(local+vec3(10.,0.,0.));
+          float twist=sin(dot(g,vec3(3.,4.,7.))+time*.94);
+          float whirl=sin(8.*g.z+4.*twist+3.*g.y-time*.75);
+          float thread=pow(1.-abs(whirl),3.);
+          rgb=mix(vec3(.20,.06,.49),vec3(.72,.35,1.),.5+.5*twist);
+          rgb+=vec3(.23,.58,.83)*thread+vec3(.53,.78,1.)*pow(1.-rim,6.)*.69;
+          rgb+=vec3(.59,.33,.81)*smoothstep(.28,.8,rim);
+        }else if(mat>3.345){
+          // Thin film shifts with view angle. No steel panel joints on membranes.
+          bool foil=mat<3.375;
+          float inc=abs(dot(N,V));
+          float grain=sin(local.y*.63+sin(local.x*.54)*1.6+local.z*.79);
+          vec3 shift=.5+.5*cos(vec3(.4,2.4,4.9)+inc*10.+grain*.94);
+          if(foil){
+            vec2 grid=vec2(abs(local.x)+abs(local.y),abs(local.x)-abs(local.y))*.55;
+            vec2 lines=smoothstep(vec2(.445),vec2(.5),abs(fract(grid)-.5));
+            float gleamLine=pow(abs(cos(grain*.21+inc*3.+local.z*.09)),12.);
+            rgb=vec3(.105,.076,.145)+shift*vec3(.11,.086,.112)+base*sun*.62;
+            rgb+=vec3(1.,.69,.28)*(.32*gleamLine+.056*(lines.x+lines.y)+.54*rim);
+          }else{
+            rgb=base*(.41+.53*sun)+(.15+.13*grain)*shift+.34*pow(gleam,26.);
+            rgb+=vec3(.49,.83,.78)*rim;
+          }
+        }else if(mat>3.25){
+          vec3 R=reflect(-V,N);
+          float horizon=smoothstep(.0,.95,R.z);
+          vec2 panes=fract(vec2(uv.x*.32,uv.y*.17)+R.xy*.23);
+          float cabin=smoothstep(.35,.44,panes.y)*(1.-smoothstep(.49,.54,panes.y))
+            *step(.24,panes.x)*step(.2,fract(uv.x*1.4));
+          cabin*=1.-smoothstep(.45,.91,axis.z);
+          rgb=base*(.29+.57*horizon)+vec3(.035,.11,.16)*horizon;
+          rgb+=vec3(1.,.52,.13)*(.54*cabin+.14)*(1.-horizon);
+          rgb+=vec3(.08,.14,.17)*smoothstep(.27,.43,R.z)*(1.-smoothstep(.43,.62,R.z));
+          rgb+=vec3(.45,.68,.75)*pow(max(0.,1.-abs(R.z-.24)),36.)+.3*rim;
+          rgb+=vec3(1.,.89,.74)*pow(gleam,85.);
+        }else{
+          bool metal=mat>3.15;
+          vec2 cell=(uv+vec2(1.4,.75))/(metal?vec2(5.3,3.6):vec2(10.4,6.75));
+          cell.x+=mod(floor(cell.y),2.)*.37;
+          vec2 edge=min(fract(cell),1.-fract(cell));
+          float joint=min(edge.x*1.55,edge.y);
+          float part=fract(sin(dot(floor(cell),vec2(43.1,9.3)))*234.7);
+          float grit=fract(sin(dot(floor(uv*5.),vec2(12.78,57.11)))*483.1);
+          rgb*=under*(.89+.13*part+.08*grit);
+          rgb*=.39+.61*smoothstep(.001,.035,joint);
+          rgb*=1.-.36*grit*(1.-smoothstep(.014,.14,joint));
+          rgb+=vec3(.11,.09,.07)*(1.-smoothstep(.003,.012,abs(joint-.041)));
+          rgb*=.55+.45*smoothstep(.008,.027,length(edge-vec2(.055,.079)));
+          rgb+=vec3(.25,.21,.15)*step(.91,grit)*(1.-smoothstep(.02,.095,joint));
+          rgb+=vec3(1.,.9,.76)*(metal?.74:.38)*pow(gleam,metal?42.:22.);
+          rgb+=vec3(.53,.73,1.)*(rim*.32+bounce*bounce*(metal?.23:.08));
+        }
+        ${typeof Origin!=='undefined'&&Origin.title?`
+          // Low sun over Slo, with a cool reflected fill on the engine side.
+          vec3 stellar=normalize(vec3(.96,.13,.44));
+          float keyLight=max(0.,dot(N,stellar));
+          float glint=max(0.,dot(N,normalize(V+stellar)));
+          float faceLight=clamp(.43+.44*N.z+.09*local.z,0.,1.);
+          rgb*=mix(vec3(.23,.29,.35),vec3(.60,.61,.62),faceLight);
+          rgb+=vec3(1.,.59,.28)*(.69*keyLight*base+.91*pow(glint,42.)+.79*rim*keyLight);
+          rgb+=vec3(.06,.20,.34)*max(0.,-N.x)*smoothstep(17.,51.,-local.x);
+        `:''}
+        gl_FragColor=vec4(rgb,1.);return;
       }else if(mat>2.5&&mat<3.5){
         float a=.5-atan(local.z,local.y)/6.283185;
         base=texture2D(panels,vec2(clamp(.5+local.x/104.,.001,.999),a)).rgb;
@@ -574,6 +808,13 @@ const SceneGraphics=(()=>{
           spec=.23*pow(max(0.,dot(N,H)),28.);
         }
       }
+      #ifdef RUAN_MAP
+      else if(mat< -7.5){
+        vec2 uv=mat< -8.5?merchantFace(local.xy):local.xy;
+        base=texture2D(merchantAtlas,uv).rgb;
+        spec=.065*pow(max(0.,dot(N,H)),38.);
+      }
+      #endif
       else if(mat< -6.5){
         base=texture2D(bayAtlas,local.xy).rgb;
         spec=.09*pow(max(0.,dot(N,H)),42.);
@@ -706,6 +947,13 @@ const SceneGraphics=(()=>{
             float band=exp(-abs(ray.z-.32)*5.);
             spec=(.14+.19*steel)*edge+(.20+.32*steel)*pow(max(0.,dot(N,H)),32.+40.*steel);
             spec+=(.032+steel*.15)*band;
+            if(abs(mat-8.63)<.006||abs(mat-8.73)<.006){
+              float gloss=pow(max(0.,1.-abs(ray.z-.17)),12.);
+              float streak=texture2D(soil,along*vec2(3.,21.)).r;
+              base*=.68+.25*wear+.17*grain;
+              base+=vec3(.35,.39,.44)*smoothstep(.61,.79,streak)*smoothstep(.38,.68,wear);
+              spec+=gloss*(.11+.25*steel)+edge*.13;
+            }
           }
         }else if(mat>9.05 && mat<9.45){
           N=faceforward(N,-V,N);
@@ -742,6 +990,7 @@ const SceneGraphics=(()=>{
       light=vec3(.50,.55,.64)+vec3(.62,.54,.42)*lam+vec3(.10,.085,.08)*max(0.,N.z);
       light=mix(light,vec3(.24,.31,.41)+vec3(.94,.82,.65)*lam+
         vec3(.16,.24,.34)*max(0.,dot(N,normalize(vec3(.44,.65,.62)))),max(space,upperAir));
+      if(mat< -7.5)light=mix(vec3(1.04),light,.36);
       vec3 rgb=base*light+vec3(spec);
       if(mat>8.54 && mat<8.96){
         rgb+=base*(.12+.07*max(0.,N.z));
@@ -827,6 +1076,36 @@ const SceneGraphics=(()=>{
       if(mat>.5&&mat<1.5&&ortho<.5)
         terrainFade=groundDrive.z>.5?1.-smoothstep(2200.,5000.,eye.z):1.-smoothstep(110.,360.,depth);
       gl_FragColor=vec4(mix(rgb,vec3(.66,.49,.41),fog)*terrainFade,terrainFade);
+    }
+    void main(){
+      shadeSurface();
+      // Shade only the pilot's suit and weapon. Keep fabric and painted
+      // surfaces visible inside the moving highlights.
+      if(linkAura.w>0.){
+        vec3 v=normalize(eye-pos);
+        float grazing=1.-min(1.,abs(dot(normalize(n),v)));
+        float rim=grazing*grazing;
+        float age=linkAura.w;
+        float tempo=age+max(0.,age-3.)*1.3;
+        float beat=.5-.5*cos(tempo*7.854);
+        vec3 p=pos-origin;
+        // Energy travelling over actual posed surfaces, in suit space.
+        float phase=tempo*7.854;
+        float w=0.;
+        if(linkStyle<.5)w=abs(dot(p.xy,vec2(.8,.6)))*9.-p.z*6.+phase*1.7;
+        else if(linkStyle<1.5)w=length(p-vec3(0.,0.,1.3))*10.+phase;
+        else if(linkStyle<2.5)w=p.z*10.-phase*1.6;
+        else if(linkStyle<3.5)w=dot(floor(p*9.),vec3(1.9,3.3,2.1))-phase*.61;
+        else if(linkStyle<4.5)w=atan(p.y,p.x+.0001)*2.+p.z*5.-phase;
+        else if(linkStyle<5.5)w=sin(p.x*7.+p.z*4.)*2.+p.z*5.-phase*.77;
+        else if(linkStyle<6.5)w=floor(p.z*5.)*1.27+phase;
+        else w=p.z*13.+floor(tempo*7.)*1.47;
+        float band=smoothstep(.4,.99,cos(w));
+        float gain=(.86+.2*beat+.37*exp(-age*5.))*smoothstep(0.,.07,4.-age);
+        vec3 energy=linkAura.xyz;
+        vec3 shine=energy*(.26+.56*rim+.18*band)+vec3(.32*rim*rim+.05*band);
+        gl_FragColor.rgb+=shine*gain*gl_FragColor.a;
+      }
     }`;
   function shader(type,source){const s=gl.createShader(type);gl.shaderSource(s,source);gl.compileShader(s);if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(s));return s}
   const pg=gl.createProgram();gl.attachShader(pg,shader(gl.VERTEX_SHADER,vertex));gl.attachShader(pg,shader(gl.FRAGMENT_SHADER,fragment));gl.linkProgram(pg);
@@ -860,9 +1139,25 @@ const SceneGraphics=(()=>{
   const shadowFlag=gl.getUniformLocation(pg,'castShadows'),casters=gl.getUniformLocation(pg,'orbitCasters[0]');
   function orbitShadows(spheres){gl.uniform1f(shadowFlag,1);gl.uniform4fv(casters,spheres)}
   function villageShadows(actors){gl.uniform1f(villageFlag,1);gl.uniform2fv(villagers,actors)}
-  function texture(slot,source){
+  // Reuse the hull sampler during the flagship draw on 8-unit WebGL devices.
+  let defaultPanels;
+  function armorTexture(atlas){
+    gl.activeTexture(gl.TEXTURE1);
+    if(!atlas||atlas.gpu){
+      gl.bindTexture(gl.TEXTURE_2D,atlas?atlas.gpu:defaultPanels);
+      return;
+    }
+    const tile=document.createElement('canvas');
+    tile.width=2048;tile.height=1024;
+    tile.getContext('2d').drawImage(atlas.image,0,0,2048,1024);
+    texture(1,tile,atlas);
+  }
+  let soilMap;
+  function texture(slot,source,atlas){
     gl.activeTexture(gl.TEXTURE0+slot);const t=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,t);
     gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,1,1,0,gl.RGBA,gl.UNSIGNED_BYTE,new Uint8Array([157,116,88,slot===2?0:255]));
+    if(slot===0)soilMap=t;
+    if(atlas)atlas.gpu=t;else if(slot===1)defaultPanels=t;
     function upload(im){
       gl.activeTexture(gl.TEXTURE0+slot);gl.bindTexture(gl.TEXTURE_2D,t);
       try{gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,im)}
@@ -886,6 +1181,26 @@ const SceneGraphics=(()=>{
   }))).then(flags=>flags.every(Boolean)):Promise.resolve(false);
   gl.uniform1i(U.dorsal,2);
   gl.uniform1i(U.soil,0);gl.uniform1i(U.panels,1);gl.enable(gl.DEPTH_TEST);gl.depthFunc(gl.LEQUAL);
+  let merchantLoaded=false;
+  const drawRuan=ruanMap&&typeof RuanRig!=="undefined"?RuanRig.create(gl,shader,pg,faceShader):null;
+  const appraisal=gl.getUniformLocation(pg,'appraisal');
+  function merchantPose({read=0,scan=0,assess=0,bid=0}={}){
+    if(!merchantLoaded)return false;
+    gl.uniform4f(appraisal,read,scan,assess,bid);
+    return true;
+  }
+  if(ruanMap&&new URLSearchParams(location.search).get('ruan')!=='classic'){
+    const portrait=new Image();
+    portrait.onload=()=>{
+      const tile=document.createElement('canvas');
+      tile.width=1024;tile.height=2048;
+      tile.getContext('2d').drawImage(portrait,0,0,tile.width,tile.height);
+      gl.uniform1i(gl.getUniformLocation(pg,'merchantAtlas'),10);
+      texture(10,tile);
+      merchantLoaded=true;
+    };
+    portrait.src='assets/ruan/merchant.png';
+  }
   let carrierTextureReady=false,crawlerTextureReady=false,surveyTextureReady=false,bayTextureReady=false;
   const bayState=gl.getUniformLocation(pg,'bayState');
   function cabinLighting(x,y,open){gl.uniform4f(bayState,x,y,open,1)}
@@ -911,7 +1226,7 @@ const SceneGraphics=(()=>{
     if(mapped&&!surveyTextureReady&&faces.some(f=>f.mat===-6)){
       texture(5,'assets/trike/survey-suit.jpg');gl.uniform1i(gl.getUniformLocation(pg,'surveyCloth'),5);surveyTextureReady=true;
     }
-    if(mapped&&!carrierTextureReady&&faces.some(f=>f.uv&&!f.wear&&f.mat!==-5&&f.mat!==-6&&f.mat!==-7)){
+    if(mapped&&!carrierTextureReady&&faces.some(f=>f.uv&&!f.wear&&f.mat>=-4)){
       texture(3,'carrier-materials.jpg');gl.uniform1i(gl.getUniformLocation(pg,'carrierAtlas'),3);carrierTextureReady=true;
     }
     for(const f of faces){
@@ -937,16 +1252,17 @@ const SceneGraphics=(()=>{
     }
     // Stream the skinned Blender geometry from indexed vertex channels.
     // Avoid allocating temporary face objects and arrays on every stride.
-    for(const {p,n,batches,tint,ao,uv,wear} of parts){
+    for(const {p,n,batches,tint,ao,uv,wear,raon,name} of parts){
+      const finishOffset=raon||name?.startsWith('rush.')?6:0;
       for(const {indices,color,mat} of batches){
         const c=tint||color;
         for(let i=0;i<indices.length;i++){
-          const j=indices[i],v=p[j],normal=n[j],shade=ao[j*3]/255;
+          const j=indices[i],v=p[j],normal=n[j],shade=mat===6?1:ao[j*3]/255;
           raw[cursor++]=v[0];raw[cursor++]=v[1];raw[cursor++]=v[2];
           raw[cursor++]=normal[0];raw[cursor++]=normal[1];raw[cursor++]=normal[2];
           raw[cursor++]=c[0]*shade;raw[cursor++]=c[1]*shade;raw[cursor++]=c[2]*shade;
           raw[cursor++]=-40-mat;
-          raw[cursor++]=uv[j][0];raw[cursor++]=uv[j][1];raw[cursor++]=wear[j];
+          raw[cursor++]=uv[j][0];raw[cursor++]=uv[j][1];raw[cursor++]=wear[j]+finishOffset;
         }
       }
     }
@@ -1052,6 +1368,21 @@ const SceneGraphics=(()=>{
     }
     gl.drawArrays(gl.TRIANGLES,0,mesh.count);
   }
+  const linkAura=gl.getUniformLocation(pg,'linkAura');
+  const linkStyle=gl.getUniformLocation(pg,'linkStyle');
+  const auraStyles={rush:0,gun:1,bot:2,matter:3,well:4,life:5,wall:6,time:7};
+  function drawChargedSuit(mesh,origin,yaw,color,age,id){
+    gl.uniform1f(linkStyle,auraStyles[id]??0);
+    gl.uniform4f(linkAura,color[0]/255,color[1]/255,color[2]/255,Math.max(.001,age));
+    try{draw(mesh,origin,[1,1,1],0,0,yaw)}
+    finally{gl.uniform4f(linkAura,0,0,0,0)}
+  }
+  const echoColor=gl.getUniformLocation(pg,'echoTint');
+  function drawEcho(mesh,origin,yaw,tone){
+    gl.uniform3fv(echoColor,tone===1?[.17,.92,1]:[1,.38,.91]);
+    try{draw(mesh,origin,[1,1,1],0,0,yaw)}
+    finally{gl.uniform3f(echoColor,0,0,0)}
+  }
   let plumeMesh;
   const ventMist=new Map(),intakeUniform=gl.getUniformLocation(pg,'intake');
   function drawVent(source,nozzle,pull,cold){
@@ -1119,10 +1450,22 @@ const SceneGraphics=(()=>{
     draw(plumeMesh,a,[length*.53,r*.52,r*.52],pitch,0,yaw);
   }
   // Reuse the camera and material state for a transparent foreground layer.
-  function clearLayer(){gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT)}
+  function clearLayer(keepDepth=false){gl.clear(keepDepth?gl.COLOR_BUFFER_BIT:gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT)}
   function glowPass(paint){
     gl.enable(gl.BLEND);gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA);gl.depthMask(false);
     try{paint()}finally{gl.depthMask(true);gl.disable(gl.BLEND)}
   }
-  return {clearLayer,materialReady,surfaceClimate,build,start,draw,drawVent,cabinLighting,exhaust,entrySheath,heatFlow,glowPass,groundShip,waterWake,villageShadows,droneShadows,bootShadows,orbitShadows,canvas,get available(){return !gl.isContextLost()}};
+  let atmosphere;
+  function battleAir(b,...camera){
+    const crew=b.swarm?.crew;
+    if(!crew?.arts||!['well','wall','gun','bot','matter','life'].includes(crew.major)||typeof FieldAtmosphere==='undefined'||atmosphere===false)return;
+    try{
+      atmosphere??=FieldAtmosphere.create(gl,shader,pg,attrs[0],soilMap);
+      atmosphere(b,...camera);
+    }catch(error){
+      atmosphere=false;
+      console.warn('Ground atmosphere disabled',error);
+    }
+  }
+  return {battleAir,armorTexture,clearLayer,drawChargedSuit,drawEcho,drawRuan,merchantPose,materialReady,surfaceClimate,build,start,draw,drawVent,cabinLighting,exhaust,entrySheath,heatFlow,glowPass,groundShip,waterWake,villageShadows,droneShadows,bootShadows,orbitShadows,canvas,get available(){return !gl.isContextLost()}};
 })();

@@ -1,0 +1,106 @@
+/* The crew manifest is drawn in the equipment bay only. */
+#game #fieldDraft button[data-mod=master] :is(b,svg){color:var(--specialty)}
+#game #fieldDraft button[data-mod=master] i{border-color:var(--specialty);box-shadow:inset 0 0 24px color-mix(in srgb,var(--specialty) 26%,transparent)}
+#game #gasHUD #crewCall{
+  position:absolute;pointer-events:auto;top:var(--edge);left:53%;translate:-50%;
+  display:flex;align-items:center;gap:.7em;text-align:left;white-space:nowrap;
+  font:600 var(--unit)/1.45 var(--digit);padding:.46em 1.35em .46em .6em;
+  color:var(--paper);border:1px solid transparent;border-radius:4em;
+  background:var(--enamel) padding-box,var(--metal) border-box;box-shadow:var(--cast)
+}
+#game #gasHUD #crewCall img{width:3.25em;border:1px solid var(--tone);border-radius:50%;background:#061321}
+#game #gasHUD #crewCall small{display:block;font-size:.92em;color:var(--tone)}
+#game #crewCall kbd{color:var(--brass)}
+#game #gasHUD #crewCall:hover{box-shadow:0 0 14px var(--tone)}
+#game .wave-view .suitLens img{position:absolute;inset:19%;width:62%;height:62%;border-radius:50%;background:#061526}
+#game .wave-view #waveKeys #crewAction{color:var(--tone);order:1}
+#game #guardAction{order:2}
+#game #waveKeys #crewAction[data-status=cool] .skillLens svg:not(.etch){opacity:.6;filter:none}
+#game #waveKeys #crewAction[data-status=active]{box-shadow:0 0 12px var(--tone)}
+#game .viewport:has(#crewManifest:not([hidden])) :is(#gearHud,#suitHud,#fieldMap,.gas-mission,.gas-orders,#crewCall,#radioCaption){visibility:hidden}
+#game #gasHUD:has(#crewManifest:not([hidden])){z-index:4}
+#game #crewManifest{
+  position:absolute;inset:0;display:grid;place-items:center;pointer-events:auto;
+  background:radial-gradient(ellipse at 57% 40%,#061a30d9,#030916f5);color:var(--paper);
+  font:500 clamp(12px,min(1.13cqw,2.08cqh),16px)/1.45 var(--digit);text-shadow:none;overflow:auto;
+}
+.crewSheet{width:min(92cqw,69em);display:grid;grid-template-columns:1fr 1.06fr;gap:1.4em 2em;padding:1.1em}
+.crewBanner{grid-column:1/-1;text-align:center;font:700 1.4em var(--display);letter-spacing:.11em;color:#ffe1a4;display:flex;gap:1em;align-items:center}
+.crewBanner:before,.crewBanner:after{content:"";flex:1;height:1px;background:linear-gradient(90deg,transparent,#e7ae60)}
+.crewBanner:after{scale:-1}
+.crewList{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.7em}
+#game #crewManifest button{pointer-events:auto;color:var(--paper);border:1px solid #7385a260;background:#101e32;border-radius:8px;font:inherit}
+#game #crewManifest .crewList button{display:flex;align-items:center;justify-content:start;padding:.65em .7em;gap:.76em;text-align:left;
+  background:radial-gradient(circle at 24% 48%,color-mix(in srgb,var(--tone) 17%,transparent),transparent 72%),#0a1829;
+  border-radius:3em .62em .62em 3em;position:relative}
+#game #crewManifest .crewList button[aria-pressed=true]{border-color:var(--tone);box-shadow:inset 0 0 20px color-mix(in srgb,var(--tone) 20%,transparent)}
+.crewList button[aria-pressed=true]:after{content:"✦";position:absolute;right:.38em;top:.15em;color:var(--tone)}
+.crewList img,.crewBio img{display:block;width:4.65em;flex:none;background:#061223;border:1px solid var(--tone);border-radius:50%;outline:1px solid #bba0686e;outline-offset:3px}
+.crewList b,.crewBio b{display:block;font:700 1.19em/1.4 var(--display)}
+#game #crewManifest small{font:500 .88em var(--digit);color:var(--tone)}
+#crewProfile{display:flex;flex-direction:column;gap:.75em;justify-content:space-between}
+.crewBio,.crewSpec strong,.crewMinor,#crewFoot{display:flex;align-items:center;gap:.86em}
+.crewBio{gap:1.6em;padding-left:.5em}
+.crewBio img{width:7.2em;box-shadow:0 0 22px color-mix(in srgb,var(--tone) 30%,transparent)}
+.crewBio b{font-size:1.95em}
+#game #crewManifest p{margin:.26em 0 0;word-break:keep-all}
+.crewBio p{color:#cad5e1}
+.crewSpec{padding:.94em 1em;border-block:1px solid #b0895269;background:linear-gradient(100deg,#1c3450a6,transparent)}
+.crewSpec strong{color:var(--tone);font-size:1.18em}
+.crewSpec svg{width:1.62em;height:1.62em;fill:none;stroke:currentColor;stroke-width:2;stroke-linejoin:round}
+.crewSpec strong small{margin-left:auto}
+#game #crewManifest .crewEvolve{color:var(--brass);font-size:.93em;margin-top:.6em}
+.crewTrait{color:var(--tone);font-size:.95em}
+.crewTrait b{color:var(--paper);font-weight:500}
+.crewMinor{justify-content:space-between;text-align:center;border:1px solid #9f8157;border-radius:12px;padding:.6em;background:#081526}
+.crewMinor strong{color:var(--minor)}
+#game #crewManifest .crewMinor button{font-size:1.5em;padding:.1em .55em}
+#crewFoot{grid-column:1/-1;border-top:1px solid #a882494d;padding-top:.94em}
+#crewHelp{margin-right:auto;font-size:.91em;color:#c6d4e2}
+#game #crewManifest #crewAccept{color:#101421;background:linear-gradient(120deg,#ffecbd,#e7af69);font-weight:700}
+#game #crewManifest button:hover{border-color:var(--paper);filter:brightness(1.3)}
+@container play-area (max-width:1010px){
+  #game .wave-view #waveKeys{gap:.72em}
+  #game .wave-view #waveKeys>div{min-width:0;display:block;width:4.2em;height:4.2em;padding:0}
+  #game .wave-view #waveKeys .skillLens{margin:-.64em}
+  #game .wave-view #waveKeys>div span{display:none}
+  #game .wave-view #waveKeys>div b{position:absolute;bottom:calc(100% + .56em);left:50%;translate:-50%;text-shadow:0 1px 3px #000;background:#030b1be8;border-radius:1em;padding:2px 6px}
+}
+@container play-area (max-width:810px){
+  .crewSheet{width:98cqw;gap:1em}
+  .crewList img{width:3.1em}
+  .crewBio img{width:5em}
+  #game .wave-view #waveKeys{font-size:9px}
+  #game #gasHUD #crewCall{font-size:10px;left:56%}
+}
+@container play-area (max-width:640px) or (max-height:460px){
+  .crewSheet{width:98cqw;grid-template-columns:1fr 1.52fr;gap:.55em;padding:.5em}
+  #game #crewManifest{font-size:11px;place-items:safe center}
+  .crewList img,.crewBio img,.crewBanner{display:none}
+  #game #crewManifest .crewList button{border-radius:.55em;padding:.38em}
+  #crewProfile{gap:.4em}
+  .crewBio b{display:inline;font-size:1.2em;margin-left:.6em}
+  .crewSpec,.crewMinor{padding:.35em}
+  #crewFoot{padding-top:.3em}
+  #game #crewFoot button{padding:.45em}
+  #game #gasHUD #crewCall img,#game #gasHUD #crewCall small{display:none}
+}
+@container play-area (max-width:550px){
+  #game .wave-view #waveKeys{bottom:100px}
+  #game #gasHUD #crewCall{top:92px;left:50%}
+}
+#game #crewPowers{position:absolute;left:50%;transform:translateX(-50%);bottom:calc(100% + .93em);display:flex;gap:.45em;white-space:nowrap}
+#game #crewPowers[hidden]{display:none}
+#game #crewPowers span{display:flex;align-items:center;gap:.45em;font:700 1em var(--display);background:linear-gradient(90deg,var(--tone) var(--progress),#ffffff24 var(--progress)) bottom center / 90% 2px no-repeat,#071124ee;padding:.36em .78em .44em;border:1px solid #a39276;border-radius:1.4em;color:#f8eedc}
+#game #crewPowers i{font:700 1em monospace;border:1px solid #ae9371;border-radius:.35em;color:#ffdc9b;padding:.04em .28em}
+#game #crewPowers small{color:#bac9db;font-size:.94em}
+#game #crewPowers .lit{border-color:var(--tone)}
+#game #crewPowers .lit small{color:var(--tone)}
+#game .crewSpec p b{color:var(--tone)}
+#game #crewProfile{overflow-y:auto;min-height:0}
+@container play-area (max-width:960px){
+  #game #crewPowers{bottom:calc(100% + 2.95em);font-size:10px}
+}
+@container play-area (max-width:550px){
+  #game #crewPowers{font-size:9px}
+}

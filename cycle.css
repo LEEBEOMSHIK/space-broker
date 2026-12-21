@@ -1,0 +1,126 @@
+.cycle #overlay {
+  background:radial-gradient(ellipse at 50% 45%,#112b37be,#030b14f5 82%);
+  place-content:safe center;
+  padding:10px;
+}
+.cycle #overlay .pause-console {
+  width:min(620px,94vw);
+  padding:0 0 15px;
+  color:#f1f8f6;
+  background:#0a1922;
+  border:1px solid #42616a;
+  box-shadow:0 26px 95px #010508b3;
+  text-align:center;
+}
+.cycle .pause-console>h2,.cycle #voyageSummary,.cycle .pause-console>fieldset:last-child,
+.cycle-end #pause{display:none}
+#cycleBrief {text-align:left}
+.cycle-sky {
+  padding:clamp(15px,3vh,28px) 5%;
+  background:linear-gradient(95deg,#081a26 4%,#0c1d28de 42%,#0d1e2914),
+    linear-gradient(0deg,#091a26,transparent 78%),url(planet-horizon.jpg) 48% 49% /cover;
+  border-bottom:1px solid #537179;
+}
+.cycle-sky small {font:600 11px/1.4 monospace;color:#92e5dc;letter-spacing:.15em}
+.cycle #cycleName {font-size:clamp(23px,4vh,32px);margin:7px 0;color:#fffbf2;letter-spacing:-.035em}
+#cycleLead {font-size:14px;color:#dce8ea;line-height:1.6;margin:0;max-width:32em;text-shadow:0 1px 4px #071320}
+#cycleSteps {list-style:none;counter-reset:stage;margin:4px 5%;padding:0}
+#cycleSteps li {
+  display:grid;grid-template-columns:26px 7.3em 1fr;align-items:center;gap:8px;
+  position:relative;counter-increment:stage;padding:clamp(9px,1.9vh,17px) 0;
+  border-bottom:1px solid #213740;font-size:13px;line-height:1.55;color:#b3c6cd;
+}
+#cycleSteps li::before {content:'0' counter(stage);font:600 12px monospace;color:#7d9fa9}
+#cycleSteps b {font-size:14px;color:#ebf3f5}
+#cycleSteps [data-status=now] b,#cycleSteps [data-status=now]::before {color:#ffd393}
+#cycleSteps [data-status=past]::before {content:'✓';color:#86ebcc;font-size:16px}
+#cycleNote {font-size:12px;line-height:1.6;color:#a4bac3;margin:14px 5%;text-align:center}
+#cycleMain {display:none}
+.cycle-end #cycleMain {display:block;margin:0 auto 8px;font-size:13px}
+.cycle #overlay .pause-console>button {padding:10px 16px;font-size:13px}
+.cycle #overlay #resume,.cycle-end #overlay #restart {
+  background:#9de4ce;color:#0b292b;font-weight:700;min-width:46%;border:0;border-radius:4px
+}
+.cycle #overlay #resume:focus-visible,.cycle-end #overlay #restart:focus-visible {outline:1px solid #9de4ce;outline-offset:3px}
+.cycle #waveMix {margin:10px 5% 0}
+#hangar[hidden],#craftGauge[hidden]{display:none}
+#hangar{margin:12px 0;padding:16px;text-align:left;background:linear-gradient(145deg,#102639f5,#06131df7);border:1px solid #607d8c85;border-radius:8px;box-shadow:0 14px 60px #0004}
+#hangar header{display:flex;justify-content:space-between;align-items:center;font-size:16px;color:#f3f6fa;position:static;gap:6px;height:auto;padding:0;background:none;border:none;flex-wrap:wrap}
+#hangar header>*{white-space:nowrap}
+#hangar header small{flex-shrink:0}
+#hangar header small{letter-spacing:.08em;color:#adcadb;font:12px monospace}
+#craftList{margin-top:14px;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px}
+#craftView[hidden],#craftList[hidden],#refitChoice[hidden],#firePanel[hidden]{display:none}
+#refitChoice,#fireOptions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;margin-top:9px}
+#flagshipChoice{grid-column:1/-1;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px}
+#flagshipChoice canvas{display:block;margin:auto;height:clamp(40px,7.2vh,76px);max-width:100%;object-fit:contain}
+#flagshipChoice span{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
+#flagshipChoice button[data-boss] span::before{content:attr(data-code);opacity:.72;margin-right:4px}
+#flagshipChoice button[data-boss]:hover{background:#183040}
+#hangar:has(#flagshipChoice:not([hidden])){max-height:94dvh;overflow:auto;scrollbar-width:thin}
+#refitChoice button,#firePanel button{font-size:12px;padding:6px;color:#bfd3e4;border:1px solid #324c61;background:#0a1927;line-height:1.4;min-width:0;white-space:normal}
+#firePanel button{display:flex;justify-content:space-between;text-align:left;gap:3px;flex-wrap:wrap}
+#firePanel button b{color:#b3c4d7}
+#refitChoice button[aria-pressed=true],#fireOptions button[aria-pressed=true] b{color:var(--accent,#81eee6);border-color:currentColor}
+#refitChoice button[aria-pressed=true]{background:#183143;box-shadow:inset 0 -2px currentColor}
+#firePanel [data-text]{margin-top:5px;color:#92adc3;font-size:11px;line-height:1.4}
+#inFlightModes:not(:empty){padding:8px 16px}
+#fitDelta{font-weight:600;color:#ffe4a3;font-size:13px;line-height:1.55}
+#hangar:has(#fitMax[aria-pressed=true]) #craftInfo{display:none}
+#hangar:has(#fitMax[aria-pressed=true]) #frameAbility{margin-top:6px}
+#hangar #inspectCraft,#craftView button{font-size:12px;padding:5px 10px;line-height:1.45;color:#d8f2ff;background:#14293a;border:1px solid #7390a282}
+#hangar #inspectCraft{margin:0 12px 0 auto}
+#craftView{position:relative;margin-top:12px;background:radial-gradient(ellipse at 50% 45%,#24384a,#091523 77%);border:1px solid #416076}
+#craftView canvas{display:block;width:100%;height:clamp(124px,33vh,355px);object-fit:contain;cursor:grab;touch-action:none}
+#craftView canvas:active{cursor:grabbing}
+#craftView>div{display:flex;align-items:center;justify-content:space-between;color:var(--accent);font-size:14px;padding:6px 10px}
+#craftView span{position:absolute;left:12px;top:8px;color:#b9cdda;font-size:11px;pointer-events:none}
+#craftView #previewDeployment{position:absolute;right:9px;top:7px;background:#091827e8}
+#craftView #previewDeployment[aria-pressed=true]{color:var(--accent);border-color:currentColor;box-shadow:inset 0 -2px var(--accent)}
+#craftView #craftDrag{max-width:58%}
+@media(max-height:660px),(max-width:840px){#craftView canvas{height:22vh}}
+#craftList button{position:relative;padding:0 2px 5px;border:1px solid #57718473;color:#d1dde6;background:radial-gradient(ellipse at 50% 32%,#25435790,#09162399);line-height:1.4}
+#craftList button[aria-pressed=true]{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent);color:white}
+#craftList button[aria-pressed=true]::before{content:"";position:absolute;right:8px;top:8px;width:6px;height:6px;background:var(--accent);box-shadow:0 0 9px var(--accent);border-radius:50%}
+#craftList button:hover,#craftList button:focus-visible{background-color:#375468;outline-color:#fff}
+#craftList canvas{display:block;width:100%;height:clamp(40px,6.8vh,85px);object-fit:contain}
+#craftList b,#craftList span{display:block;font-size:13px}
+#craftList span{color:var(--accent);font-size:12px;margin-top:2px}
+#hangar #craftInfo{min-height:0;margin:6px 0;padding-top:6px;line-height:1.45}
+#frameStats,#frameAbility,#frameTask{font-size:12px;line-height:1.55;word-break:keep-all}
+#frameStats{font-weight:700;color:var(--accent);margin-top:10px;font-variant-numeric:tabular-nums}
+#frameTask{color:#9edacb}
+#frameAbility{color:#f3e4c8}
+.cycle-start #hangar{max-height:94dvh;overflow:auto}
+#releaseOre{display:flex;gap:4px;flex-wrap:wrap}
+#releaseOre button{font-size:11px;padding:4px}
+#releaseOre[hidden]{display:none}
+#craftInfo{margin:12px 0 0;padding:10px 0 0;border-top:1px solid #355163;color:#d5e6f2;font-size:13px;line-height:1.65;min-height:5.8em;word-break:keep-all;overflow-wrap:anywhere}
+#craftGauge{position:absolute;right:16px;bottom:42px;min-width:125px;background:#06121edb;padding:8px 11px;font-size:12px;pointer-events:none;color:var(--accent);border-left:2px solid}
+#craftGauge div{margin:5px 0;height:3px;background:#4f5f65}
+#craftGauge.primed{box-shadow:0 0 18px #05111e9e,inset 2px 0 18px color-mix(in srgb,var(--accent) 17%,transparent);outline:1px solid var(--accent)}
+#craftGauge.primed small{color:#fff;font-weight:700}
+#craftGauge.primed i{box-shadow:0 0 8px var(--accent)}
+#craftGauge i{display:block;background:var(--accent);height:100%;transform-origin:left}
+#craftGauge small{color:#d5e2e8;font-size:11px}
+@media(min-width:970px) and (min-height:530px){
+  .cycle.cycle-start #overlay .pause-console:has(#hangar:not([hidden])){width:min(47vw,590px)}
+  .cycle-start #hangar{position:absolute;top:50%;transform:translateY(-50%);right:6vw;width:min(36vw,464px);margin:0;padding:clamp(14px,2.4vh,24px)}
+}
+@media(max-width:969px),(max-height:529px){
+  .cycle-start #hangar{padding:10px 12px}
+  .cycle-start #craftList{grid-template-columns:repeat(4,minmax(0,1fr));gap:5px;margin-top:8px}
+  .cycle-start #craftList canvas{height:clamp(42px,8vh,76px)}
+  .cycle-start #craftList button{padding:0 2px 5px}
+  .cycle-start #craftList b,.cycle-start #craftList span{font-size:11px}
+  .cycle-start #craftInfo{min-height:0;margin-top:6px;padding-top:6px;font-size:12px}
+  .cycle-start #cycleSteps{display:none}
+}
+@media(max-width:550px) {
+  #cycleSteps li {grid-template-columns:24px 1fr;gap:3px}
+  #cycleSteps span {grid-column:2}
+}
+.viewport.intercept-hud :is(.screen-label,.sector,.scale,.readout,.attitude,#craftGauge,#orbitNav,#hullStatus) {
+  clip-path:inset(50%);
+  pointer-events:none;
+}

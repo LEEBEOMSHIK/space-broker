@@ -1,0 +1,97 @@
+// Joint-space samples in metres and radians. See assets/motion/README.md.
+const fs=require('node:fs'),{decode,sub,scale,add}=require('./cmu-skeleton.cjs');
+const file=id=>'playtest/'+id;
+const mix=(a,b,t)=>add(scale(a,1-t),scale(b,t));
+const clamp=(n,d)=>Math.min(d,Math.max(-d,n));
+const unroll=(a,b)=>Math.atan2(Math.sin(a-b),Math.cos(a-b));
+const yaw=([x,y])=>Math.atan2(-x,y);
+const slope=([x,y,z])=>Math.atan2(z,Math.hypot(x,y));
+const captures={};
+function cmu(id){
+  return captures[id]??=decode(file(id.split('_')[0]+'.asf'),file(id+'.amc'));
+}
+function readPoint(id,t){
+  const rows=cmu(id),i=Math.floor(t),u=t-i;
+  return name=>mix(rows[i][name],rows[i+1][name],u);
+}
+// Take just the joint positions used by the retargeter. Do not ship footage or faces.
+function video(id,first,last){
+  const rows=JSON.parse(fs.readFileSync(file('astrolabe/actor-'+id+'.json'))).slice(first,last+1);
+  return rows.map(([m,p])=>{
+    if(!m)throw Error('lost '+id);
+    const point=i=>[p[i].x,-p[i].z,-p[i].y];
+    const mid=i=>mix(point(i),point(i+1),.5);
+    const shoulder=mid(11),hip=mid(23),knee=mid(25);
+    return [...sub(shoulder,hip),...sub(point(16),point(12)),...sub(point(14),point(12)),
+      ...sub(point(12),point(11)),...sub(knee,hip),m[24].x,m[24].y,m[27].y,m[28].y].map(v=>Math.round(1000*v));
+  });
+}
+if(process.argv.includes('--track')){
+  fs.writeFileSync('tools/prop-tracks.json',JSON.stringify({
+    gun:video('gun',1,28),bot:video('bot',1,23),well:video('well',8,41),wall:video('block',26,42)
+  })+'\n');
+}
+const film=JSON.parse(fs.readFileSync('tools/prop-tracks.json'));
+// Phase landmarks match the actual hit tests. The double cut reverses the
+// shoulder and wrist tracks for the off-hand blade on its second beat.
+const jobs={
+  rush:['02_08',[[0,163],[.16,190],[.31,225],[.454,262],[.63,225],[.8,190],[1,163]]],
+  gun:['76_01',[[0,709],[.21,739],[.415,769],[.55,789],[1,860]],[0,6,12,16,27]],
+  bot:['124_08',[[0,145],[.16,192],[.34,224],[.45,247],[1,341]],[0,7,15,18,22]],
+  matter:['02_07',[[0,1778],[.225,1830],[.43,1867],[.6,1909],[1,1960]]],
+  well:['79_01',[[0,59],[.33,99],[.6,130],[.711,149],[1,205]],[0,12,20,23,33]],
+  life:['79_35',[[0,247],[.313,293],[.51,325],[.73,354],[1,425]]],
+  wall:['81_06',[[0,595],[.37,644],[.597,698],[.7,731],[1,797]],[0,1,5,8,16]],
+  time:['02_09',[[0,169],[.159,215],[.335,271],[.533,316],[1,397]]]
+};
+function make(id,[source,path,frames]){
+  const ref=readPoint(source,path[0][1]);
+  const heading=yaw(sub(ref('rhipjoint'),ref('lhipjoint')));
+  const c=Math.cos(heading),s=Math.sin(heading);
+  const orient=([x,y,z])=>[x*c+y*s,y*c-x*s,z];
+  function read(t){
+    let j=1;
+    while(j<path.length-1&&path[j][0]<t)j++;
+    const [a,lo]=path[j-1],[b,hi]=path[j],u=(t-a)/(b-a);
+    const at=readPoint(source,lo+(hi-lo)*u);
+    const diff=(p,q)=>orient(sub(at(p),at(q)));
+    const hip=diff('rhipjoint','lhipjoint'),chest=diff('rclavicle','lclavicle');
+    const back=diff('thorax','root');
+    let arm=diff('rwrist','rclavicle'),elbow=diff('rhumerus','rclavicle');
+    let root=orient(sub(at('root'),ref('root')));
+    let lean=Math.atan2(back[0],back[2]),roll=slope(chest),turn=yaw(chest);
+    let kneeBend=0;
+    if(frames){
+      const x=frames[j-1]+u*(frames[j]-frames[j-1]),f=film[id],i=Math.floor(x);
+      const v=scale(mix(f[i],f[Math.min(i+1,f.length-1)],x-i),.001);
+      const amount=id==='wall'?.5:id==='well'?.62:.91;
+      if(id!=='wall'){
+        arm=mix(arm,v.slice(3,6),amount);
+        elbow=mix(elbow,v.slice(6,9),amount);
+      }
+      lean+=(Math.atan2(v[0],v[2])-lean)*amount;
+      roll=roll*(1-amount)+slope(v.slice(9,12))*amount;
+      turn=turn*(1-amount)+yaw(v.slice(9,12))*amount;
+      if(id==='gun'||id==='bot'){
+        root[0]=1.36*(v[15]-f[0][15]*.001);
+        root[2]=1.95*(f[0][16]*.001-v[16]);
+        kneeBend=v[12];
+      }
+    }
+    const leg=side=>{
+      const d=diff(side+'femur',side+'hipjoint'),v=diff(side+'tibia',side+'hipjoint');
+      const pole=sub(d,scale(v,.5)),ankle=diff(side+'tibia','root');
+      return [ankle[0],ankle[2],slope(diff(side+'toes',side+'tibia')),
+        Math.atan2(pole[1],Math.max(.12,pole[0])),Math.hypot(...pole)+kneeBend*.23];
+    };
+    return [yaw(hip),turn,lean,roll,...root,...arm,...elbow,...leg('l'),...leg('r')];
+  }
+  const data=Array.from({length:81},(_,i)=>read(i/80));
+  // Centre in the stance of this actor. Preserve offsets through contact,
+  // removing optical noise and unwrapping the chest angle before filtering.
+  for(let i=1;i<data.length;i++)for(const k of [0,1])data[i][k]=data[i-1][k]+unroll(data[i][k],data[i-1][k]);
+  const avg=(i,k)=>[1,2,3,4,3,2,1].reduce((sum,w,j)=>sum+w*data[Math.min(80,Math.max(0,i+j-3))][k]/16,0);
+  return data.map((r,i)=>r.map((_,k)=>Math.round(1000*clamp(avg(i,k)-avg(0,k),k<4?2.2:1.5))));
+}
+const tracks=Object.fromEntries(Object.entries(jobs).map(([id,v])=>[id,make(id,v)]));
+fs.writeFileSync('assets/motion/prop-takes.js','// Generated by tools/bake-props.cjs. See assets/motion/README.md.\nconst PropTakes='+JSON.stringify(tracks).replaceAll('],[','],\n[')+';\n');

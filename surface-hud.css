@@ -1,0 +1,144 @@
+/* Compact planetary atlas and temporary field modifications. */
+#game .touchdown :is(.attitude,.screen-label,.readout,#gearStatus,#hullStatus,.scale),
+#game .field-view .screen-label,#game #gasHUD .gas-mission:has(#wavePlanet:not([hidden]))>small{display:none!important}
+#game #planetPlate,#game .wave-view #gasHUD .gas-mission{
+  font:500 clamp(12px,1cqw,14px)/1.3 'Segoe UI',system-ui,sans-serif;
+  font-variant-numeric:tabular-nums;color:var(--paper);border:1px solid var(--rim-gold);
+  background:radial-gradient(circle at 0 0,#34546a66,transparent 70%),var(--glass-blue);
+  border-radius:14px;box-shadow:var(--fine);padding:10px 13px;
+}
+#planetPlate{pointer-events:none;position:absolute;left:1.6cqw;top:1.6cqw;min-width:min(192px,32cqw)}
+#game .viewport #surveyHUD{top:calc(1.6cqw + 123px);left:1.6cqw}
+#game .worldFace{display:flex;align-items:center;gap:.65em;text-align:left;line-height:1.3}
+#game .worldFace img{width:4em;height:4em;filter:drop-shadow(0 1px 4px #0008)}
+#game .worldFace b{display:block;color:var(--paper);font-size:1.03em;word-break:keep-all}
+#game #planetPlate .worldFace b{font:700 1.4em var(--display)}
+#game #planetPlate .worldFace b span{font:500 .72em system-ui;color:#ebd6af}
+#game .climate,#game .plateFoot{display:flex;align-items:center;color:#bfe4e9;gap:.28em;font:600 .96em/1.3 'Segoe UI',system-ui,sans-serif;margin-top:.35em}
+#game .climate i{height:.85em;border-left:1px solid #9aadbd66;margin:0 .3em}
+#game :is(.climate,#runSlots,#fieldDraft) svg{stroke:currentColor;stroke-width:2;fill:none;stroke-linecap:round;stroke-linejoin:round;width:1.2em;height:1.2em;color:var(--brass)}
+#game .plateFoot{border-top:1px solid #dfba7c55;padding-top:.45em;letter-spacing:.04em;justify-content:center}
+#game .planetRisk{color:#ffa581;margin:.35em 0}
+#game .wave-view #gasHUD .gas-mission{width:clamp(235px,18cqw,270px);gap:.45em;grid-template-columns:auto minmax(0,1fr);align-items:center}
+#game .wave-view #gasHUD .gas-mission>*{grid-column:1/-1}
+#game .wave-view #gasHUD .gas-mission #wavePlanet{padding-bottom:.36em;border-bottom:1px solid #cbac7366}
+#game .wave-view #gasHUD .gas-mission #runSlots{grid-column:1;display:flex;align-items:center;gap:.36em;color:#dfc798}
+#game #gasHUD #runSlots span{font-size:.88em;margin-right:.17em}
+#game #runSlots i{display:grid;place-items:center;width:1.65em;height:1.65em;border:1px solid #bda17370;background:#060f1f90;border-radius:50%;font-style:normal;color:#8b8e91;pointer-events:auto}
+#game #runSlots i:has(svg){border-color:#f1c183;background:#68411f80}
+#game .wave-view #gasHUD .gas-mission #fieldDps{grid-column:2;justify-self:end;font:700 .97em Georgia,serif;white-space:nowrap}
+#game .wave-view #gasHUD .gas-mission #waveClock{grid-row:2}
+#game .wave-view #gasHUD .wave-badge:before{background:var(--brass)}
+#game .wave-view #gasHUD .wave-badge:after{background:linear-gradient(#1f384a,#101c2e 60%,#624130)}
+#game :is(.wave-view,.field-view) #fieldMap{border-radius:13px;border:1px solid var(--rim-gold);box-shadow:var(--fine)}
+#game :is(.wave-view,.field-view) #mapCanvas{border-block:1px solid #af925455}
+#game :is(.wave-view,.field-view) #mapPlanet{color:var(--brass)}
+#game #gasHUD:has(#fieldDraft:not([hidden])){z-index:4}
+#game #helm[inert] #fieldDraft{visibility:hidden}
+#game .modInstalled{display:flex;align-items:center;justify-content:center;gap:.42em;color:var(--brass);font-size:.9em;margin:.75em 0}
+#game :is(.touchdown,.field-view) #radioCaption{width:min(490px,43cqw)}
+#game .field-view:has(#fieldMap.expanded) #radioCaption{top:auto;bottom:110px}
+#game .viewport:has(#fieldDraft:not([hidden])) :is(#gearHud,#suitHud,#fieldMap,.gas-mission,.gas-orders,#waveKeys,#radioCaption){visibility:hidden}
+#game #fieldDraft{display:grid;position:absolute;inset:0;place-items:center;pointer-events:auto;
+  background:radial-gradient(ellipse,#051122bf,#020914ee);color:var(--paper);text-align:center;text-shadow:none}
+#game .modDeck{width:min(86cqw,690px,117cqh);font:500 clamp(12px,1.8cqh,16px)/1.45 system-ui}
+#game .modKicker,#game #modHint{font-weight:600;letter-spacing:.12em;font-size:.86em;color:var(--brass)}
+#game .modDeck h2{font:700 1.65em var(--display);margin:.4em 0 .2em}
+#game .modDeck p{font-size:.94em;color:#c7d8e9;margin:0}
+#game .modRow{display:grid;grid-template-columns:repeat(3,1fr);gap:1em;margin:3.2cqh 0}
+#game #fieldDraft button{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:flex-start;
+  background:radial-gradient(ellipse at top,#254157,#0c1c2e 63%,#081321);border:1px solid #7e704f;box-shadow:var(--fine);
+  padding:1.55em .95em 1.1em;gap:.7em;color:var(--paper);font:inherit;border-radius:15px;white-space:normal;word-break:keep-all;min-width:0}
+#game #fieldDraft button[aria-pressed=true]{transform:translateY(-.34em);border-color:#ffdc92;background:radial-gradient(ellipse at top,#57513d,#1c3040 65%,#091528);box-shadow:var(--fine),0 0 24px #ecbd6344}
+#game #fieldDraft button b{font:700 1.16em var(--display)}
+#game #fieldDraft button span{color:#c8dce8;font-size:.92em;min-height:3em;white-space:pre-line}
+#game #fieldDraft kbd{position:absolute;left:1em;top:1em;padding:0 .4em;color:var(--brass);font:inherit;font-size:.8em}
+#game #fieldDraft.with-pad kbd{display:none}
+#game #fieldDraft button i{position:relative;display:grid;place-items:center;width:5em;height:5em;border-radius:50%;border:1px solid #dcb77488;outline:1px dashed #dcb77477;outline-offset:4px;margin:.65em 0;background:#041020aa}
+#game #fieldDraft button svg{width:58%;height:58%;stroke-width:1.55;filter:drop-shadow(0 0 6px #ffc47777)}
+#game #fieldDraft .modInstalled svg{width:1.3em;height:1.3em}
+#game :is(#runSlots,#fieldDraft) :is([data-mod=ward],[data-mod=flux]) svg{color:#78eee2}
+#game :is(#runSlots,#fieldDraft) :is([data-mod=recycle],[data-mod=pull]) svg{color:#a4bdff}
+@container play-area (max-width:960px){
+  #game #planetPlate,#game .wave-view #gasHUD .gas-mission{font-size:11px;padding:7px 10px;max-width:33cqw}
+  #game .worldFace img{width:3.3em;height:3.3em}
+  #game #gasHUD #runSlots span{display:none}
+}
+@container play-area (max-width:680px){
+  #game :is(.touchdown,.field-view) #radioCaption{top:auto;bottom:115px;width:74cqw;font-size:11px}
+  #game .worldFace img,#game .climate svg,#game .wave-view #gasHUD .gas-mission #fieldDps,#game #planetPlate .worldFace b span{display:none}
+  #game .worldFace b,#game .climate,#game .plateFoot{font-size:10px}
+  #game #planetPlate{min-width:0}
+  #game .modRow{gap:5px}
+  #game #fieldDraft button{padding:1.4em .4em .8em;font-size:11px}
+  #game #fieldDraft button i{width:3em;height:3em}
+  #game #fieldDraft kbd{left:4px;top:4px}
+}
+@container play-area (max-height:400px){
+  #game #fieldDraft button{gap:.3em;padding:.7em}
+  #game #fieldDraft .modInstalled{margin:.25em 0}
+  #game .modDeck h2{margin:.12em 0}
+  #game .modRow{margin:1.6cqh 0}
+  #game #fieldDraft button i{width:3em;height:3em;margin:0}
+  #game .modKicker{display:none}
+}
+
+#game #fieldDraft button small{position:absolute;right:6%;top:.65em;letter-spacing:.03em;font-size:.75em;font-weight:700;color:var(--mod-tone)}
+#game :is(#fieldDraft,#runSlots) :is([data-mod=aftershock],[data-mod=fork]){--mod-tone:#7ee2f9}
+#game :is(#fieldDraft,#runSlots) :is([data-mod=specialize],[data-mod=master]){--mod-tone:var(--specialty,var(--brass))}
+#game :is(#runSlots,#fieldDraft) :is([data-mod=aftershock],[data-mod=fork],[data-mod=specialize]) svg{color:var(--mod-tone)}
+#game #fieldDraft button:has(small) i{border-color:var(--mod-tone);outline-color:color-mix(in srgb,var(--mod-tone) 58%,transparent);background:radial-gradient(circle,color-mix(in srgb,var(--mod-tone) 18%,#041020),#041020)}
+#game #fieldDraft button:has(small) b{color:var(--mod-tone)}
+#game #fieldDraft button span{word-break:keep-all;overflow-wrap:anywhere}
+@container (max-height:500px){#game #fieldDraft button small{display:none}}
+
+#game #runSlots i[data-state]{position:relative;border-color:var(--mod-tone);background:#0c3443}
+#game #runSlots i[data-state=off]{opacity:.38;filter:grayscale(1)}
+#game #runSlots i[data-state]:not([data-state=ready],[data-state=off]) svg{opacity:.15}
+#game #runSlots i[data-state]:not([data-state=ready],[data-state=off])::after{position:absolute;content:attr(data-state);color:#fff;font-weight:750}
+#game #runSlots i[data-mod=specialize]{border-radius:25%;border-color:var(--mod-tone);background:#091627;box-shadow:0 0 5px color-mix(in srgb,var(--mod-tone) 48%,transparent)}
+#game #fieldDraft button[data-mod=specialize] i{border-radius:25%;transform:rotate(45deg) scale(.84)}
+#game #fieldDraft button[data-mod=specialize] svg{transform:rotate(-45deg) scale(1.12)}
+
+#game #fieldDraft.wide-deck .modDeck{width:min(95cqw,920px,159cqh)}
+#game .wide-deck .modRow{grid-template-columns:repeat(4,minmax(0,1fr))}
+#game .modDeck:has(.evolutionStrip) .modRow{margin:2.3cqh 0 1.4cqh}
+#game .evolutionStrip{padding:.57em 0;margin:0 auto 1.3em;line-height:1.65;color:#dce8f1;border-block:1px solid #76ddeb48;background:linear-gradient(90deg,transparent,#0e41587a,transparent)}
+#game .evolutionStrip span{display:block;color:#c8dce8;font-size:.94em}
+#game .evolutionStrip b{color:#ffce83}
+#game .evolutionStrip strong{color:#7ce3ee}
+#game #fieldDraft button[data-mod=sync]{--mod-tone:#76efff;border-color:#59c3cc;background:radial-gradient(ellipse at top,#114354,#07162b 78%)}
+#game #fieldDraft button[data-evolve=true]{--mod-tone:#ffda8b;border-color:#ffcf7e;background:radial-gradient(ellipse at top,#5a412b,#151d32 80%)}
+#game #fieldDraft button:is([data-mod=sync],[data-evolve=true]) :is(svg,b){color:var(--mod-tone)}
+#game #fieldDraft button:is([data-mod=sync],[data-evolve=true])[aria-pressed=true]{outline:2px solid var(--mod-tone);outline-offset:3px}
+#game #gasHUD #runSlots i[data-mod=sync]{--lamp:#77edff;border-color:transparent;background:radial-gradient(circle,#091528 56%,transparent 60%),conic-gradient(var(--lamp) var(--charge),#48718b 0)}
+#game #gasHUD #runSlots i[data-mod=sync] svg{color:var(--lamp)}
+#game #gasHUD #runSlots i[data-evolved=true]{--lamp:#ffd578}
+#game #gasHUD #runSlots i[data-primed=true]{box-shadow:0 0 8px var(--lamp);border-color:var(--lamp)}
+@container play-area (max-width:780px){
+  #game #fieldDraft.wide-deck button{font-size:11px;padding-inline:.35em}
+  #game #fieldDraft.wide-deck button small{font-size:.65em}
+}
+@container play-area (max-height:480px){
+  #game .modDeck:has(.evolutionStrip) :is(p,.modKicker){display:none}
+  #game .evolutionStrip{margin-bottom:.4em;padding:.3em 0}
+  #game #fieldDraft .modInstalled{margin:.3em 0}
+}
+@container play-area (max-width:540px){
+  #game #fieldDraft.wide-deck .modRow{grid-template-columns:repeat(2,1fr)}
+  #game #fieldDraft .modDeck{width:97cqw;max-height:98cqh;overflow:auto;padding:.5em}
+  #game #fieldDraft.wide-deck button i{display:none}
+  #game #fieldDraft.wide-deck button{padding:.65em .2em;gap:.2em}
+  #game #fieldDraft.wide-deck button small{display:none}
+}
+
+/* Only announce a primed trigger. Supply and reload warnings take priority. */
+#game .wave-view #gearHud:not(:has(#ammoBand[hidden],#gearAlert:not([hidden]))) #gearName[data-next-shot]::after{
+  content:attr(data-next-shot);position:absolute;bottom:calc(100% - .12em);left:2.2em;
+  background:#091528f5;color:#ffe59f;border:1px solid #d9b26b;border-radius:1em 1em 0 0;
+  padding:.18em .95em;font-size:.85em;white-space:nowrap;text-shadow:0 0 6px #ff9524aa
+}
+
+#game .evolutionStrip .linkRecipe{margin-top:.2em;color:#e9f4fb;word-break:keep-all}
+#game .evolutionStrip .linkRecipe b{color:var(--specialty)}
+#game #gasHUD #runSlots i[data-mod=sync][data-left]:not([data-left="0"]){--lamp:var(--specialty);box-shadow:0 0 .65em var(--lamp)}

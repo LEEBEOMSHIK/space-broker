@@ -6,6 +6,16 @@ const salvageTypes=[
   {name:'폐위성',resource:'회로',color:'#f6d773',sprite:24},
   {name:'외장 패널',resource:'합금',color:'#a6edc6',sprite:25}
 ];
+// Keep the wreck's appearance stable across saves without consuming simulation RNG.
+function wreckVariant(rock){
+  if(rock.type<3)return 0;
+  return Math.abs(Math.round(rock.originX*11+rock.originY*17))%(rock.type===3?4:7);
+}
+function orientMineral(c,texture){
+  if(texture>=24)return;
+  if(texture&4)c.scale(-1,1);
+  if(texture>=16&&(texture&2))c.scale(1,-1);
+}
 class DebrisField {
   constructor() {
     this.rocks = [];
@@ -77,15 +87,17 @@ class DebrisField {
     }
   }
   aim(ship){
-    const origin=ShipModules.muzzle(ship,this.laserInstalled?'laser':'popgun');
-    const hit=this.trace({...origin,a:ship.a,pitch:ship.pitch},this.laserInstalled?416:250);
+    const special=this.craft&&this.craft!=='C'&&!this.laserInstalled;
+    const origin=special?FlightCraft.port(ship,this.craft,this.craft==='H'?1:0):ShipModules.muzzle(ship,this.laserInstalled?'laser':'popgun');
+    const hit=this.trace({...origin,a:ship.a,pitch:ship.pitch},special?FlightCraft.specs[this.craft].range:this.sortie?650:this.laserInstalled?416:250);
     const horizontal=hit.range*Math.cos(ship.pitch);
     return {...hit,origin,endX:origin.x+Math.cos(ship.a)*horizontal,endY:origin.y+Math.sin(ship.a)*horizontal,endZ:origin.z+Math.sin(ship.pitch)*hit.range};
   }
-  trace(ship,reach){
+  trace(ship,reach,ignore){
     const nx=Math.cos(ship.a),ny=Math.sin(ship.a);
     let range=reach,target=null;
-    for(const rock of this.rocks){
+    for(const rock of this.sortie?this.rocks.concat(this.sortie.enemies):this.rocks){
+      if(rock===ignore)continue;
       const dx=rock.x-ship.x,dy=rock.y-ship.y,dz=(rock.z||0)-ship.z;
       const along=(dx*nx+dy*ny)*Math.cos(ship.pitch)+dz*Math.sin(ship.pitch);
       const across=Math.sqrt(Math.max(0,dx*dx+dy*dy+dz*dz-along*along));
@@ -97,15 +109,32 @@ class DebrisField {
     }
     return {range,target};
   }
-  fire(ship,sound){
+  fire(ship,sound,pressed=true,buffer=true){
+    // A fresh press near impact can precede the parry. Held and automatic
+    // fire never arm it. A miss falls back to the original press once.
+    const move=this.sortie?.move;
+    if(pressed&&buffer&&move&&!move.used&&!move.cancelled&&move.age<move.window&&
+       !this.sortie.reply&&!this.laserInstalled){
+      move.buffer=.12;
+      return;
+    }
+    if(pressed&&this.craft&&!this.laserInstalled&&this.sortie?.mode==='combat'&&
+       (this.craft==='A'||this.sortie.reply?.manual)&&FlightCraft.answer(this,ship,sound))return;
+    if(pressed&&this.craft==='A'&&!this.laserInstalled&&this.sortie?.mode==='combat'){
+      if(!FlightCraft.marked(this).length&&!this.cooldown){this.winding=true;this.wind=0}
+    }
+    if(pressed&&this.craft&&FlightCraft.trigger(this,sound))return;
     if(this.cooldown>0)return;
+    if(this.craft&&this.craft!=='C'&&!this.laserInstalled)return FlightCraft.start(this,ship,sound);
     const nx=Math.cos(ship.a),ny=Math.sin(ship.a);
     if(!this.laserInstalled){
       const cp=Math.cos(ship.pitch),sp=Math.sin(ship.pitch);
-      const vx=(ship.vx||0)+620*nx*cp,vy=(ship.vy||0)+620*ny*cp,vz=(ship.vz||0)+620*sp;
+      const rapid=this.craft==='C'&&this.sortie?.mode==='combat';
+      const speed=rapid?860:620;
+      const vx=(ship.vx||0)+speed*nx*cp,vy=(ship.vy||0)+speed*ny*cp,vz=(ship.vz||0)+speed*sp;
       this.pellets.push({...ShipModules.muzzle(ship,'popgun'),
-        vx,vy,vz,a:Math.atan2(vy,vx),pitch:Math.atan2(vz,Math.hypot(vx,vy)),life:250/620});
-      this.cooldown=.38;sound('pop');return;
+        vx,vy,vz,a:Math.atan2(vy,vx),pitch:Math.atan2(vz,Math.hypot(vx,vy)),life:(this.sortie?650:250)/speed,craft:this.craft});
+      this.cooldown=rapid&&this.systemTime>0?.115:this.sortie?.145:.38;sound(rapid?'discharge':'pop',{voice:'slug',arm:this.craft});return;
     }
     const {endX,endY,endZ,target}=this.aim(ship);
     this.beam={endX,endY,endZ,life:.17,hit:!!target};this.cooldown=.25;
@@ -115,6 +144,8 @@ class DebrisField {
   }
   advancePellets(dt,sound){
     for(const shot of this.pellets){
+      if(shot.power)FlightCraft.steer(this,shot,dt);
+      else if(shot.net)FlightCraft.foldNet(shot,dt);
       const step=Math.min(dt,shot.life),speed=Math.hypot(shot.vx,shot.vy,shot.vz);
       const hit=this.trace(shot,step*speed);
       const travel=hit.target?hit.range/speed:step;
@@ -122,14 +153,35 @@ class DebrisField {
       shot.life-=step;
       if(hit.target){
         shot.life=0;
-        this.damageRock(hit.target,1,Math.cos(shot.a),Math.sin(shot.a),sound,shot);
+        const craft=shot.kind||shot.craft||this.craft;
+        if(hit.target.drone&&craft==='C')FlightCraft.load(this,sound);
+        if(shot.power)FlightCraft.contact(this,shot,hit.target,sound);
+        const force=shot.power?{kind:shot.impactKind||FlightCraft.specs[craft].hit,nz:shot.vz/speed,source:craft}:
+          craft==='D'?{kind:'crush',source:craft,nz:shot.vz/speed}:craft==='C'?{kind:'ratchet',source:craft}:null;
+        const power=craft==='D'&&shot.bank?FlightCraft.gravityHit(this,shot,hit.target):shot.power||1;
+        this.damageRock(hit.target,power,shot.vx/speed,shot.vy/speed,sound,shot,0,force);
       }
     }
     this.pellets=this.pellets.filter(s=>s.life>0);
   }
-  damageRock(target,damage,nx,ny,sound,contact=target){
+  damageRock(target,damage,nx,ny,sound,contact=target,wing=0,force=null,arm=null){
+    if(target.drone&&this.routePower)damage*=1+this.routePower;
+    if(target.role===4)damage=HybridFlight.flagshipDamage(target,damage,force?.markedFactor);
+    if(target.drone)globalThis.CombatRate?.hit(this.sortie,target.hp,damage);
     target.hp-=damage;target.flash=.22;
-    if(target.hp>0){this.burst(contact.x,contact.y,8,'#ffe6aa',contact.z);sound('hit');return}
+    const signature=wing||arm||(force&&['chime','ratchet','sear','crush'].includes(force.kind));
+    if(signature){
+      const pan=wing||force?.pan;
+      arm=wing?'A':arm||force?.source;
+      sound(wing?'shear':force?.kind||'hit',arm?{arm,hit:true,pan}:pan);
+    }
+    if(target.drone){
+      const rupture=HybridFlight.impact(this.sortie,target,damage,nx,ny,contact,wing,force);
+      if(target.hp<=0)sound('rupture',rupture);
+      else if(!target.cut&&!signature)sound('pierce');
+    }
+    if(target.hp>0){this.burst(contact.x,contact.y,8,'#ffe6aa',contact.z);if(!signature)sound('hit');return}
+    if(target.drone)return HybridFlight.destroy(this,target,sound);
     this.rocks.splice(this.rocks.indexOf(target),1);
     this.impact=Math.max(this.impact,.19);
     this.burst(target.x,target.y,30,'#ffbf79',target.z);sound('break');
@@ -146,7 +198,7 @@ class DebrisField {
     for(let i=0;i<3;i++){
       const start=i*Math.PI*2/3,dir=target.angle+start+Math.PI/3;
       this.chunks.push({x:target.x,y:target.y,z:target.z,r:target.r*1.15,start,angle:target.angle,
-        texture:target.texture,vx:Math.cos(dir)*80+nx*20,vy:Math.sin(dir)*80+ny*20,
+        texture:target.texture,variant:wreckVariant(target),vx:Math.cos(dir)*80+nx*20,vy:Math.sin(dir)*80+ny*20,
         spin:Math.sin(dir)*2,life:.78});
     }
     for(let i=0;i<3;i++){
@@ -179,7 +231,7 @@ class DebrisField {
     const second={x:eject.x+.63*dx+arc*nx,y:eject.y+.63*dy+arc*ny,z:eject.z+.63*dz+arc*.35};
     this.missile={...start,start,eject,first,second,trail:[start],age:0,target:{x:point.x,y:point.y,z:point.z},yaw:ship.a,pitch:ship.pitch,
       duration:.53+span/465};
-    this.missileReload=3.5;sound('missile');return true;
+    this.missileReload=this.routeSalvo?2:3.5;sound('missile');return true;
   }
   advanceMissile(dt,sound){
     this.missileReload=Math.max(0,this.missileReload-dt);
@@ -198,18 +250,21 @@ class DebrisField {
     if(separating||t<1)return;
     this.missile=null;
     this.shock={x:m.x,y:m.y,z:m.z,age:0};
-    const victims=this.rocks.filter(r=>DebrisField.inBlast(r,m));
+    const victims=this.rocks.concat(this.sortie?.enemies||[]).filter(r=>DebrisField.inBlast(r,m));
     for(const rock of victims)this.damageRock(rock,Math.hypot(rock.x-m.x,rock.y-m.y,rock.z-m.z)<=rock.r+20?3:2,Math.cos(m.yaw),Math.sin(m.yaw),()=>{});
     this.burst(m.x,m.y,28,'#c8a5ff',m.z);this.impact=Math.max(this.impact,.32);sound('shock');
   }
-  update(dt,ship,firing,sound){
+  update(dt,ship,firing,sound,previous,boosting=false){
     this.elapsed+=dt;
+    const hull=typeof BrokerArt!=='undefined'&&BrokerArt.contact(this,ship);
     this.cooldown=Math.max(0,this.cooldown-dt);this.impact=Math.max(0,this.impact-dt);
+    if(this.craft)FlightCraft.systems(this,dt);
+    this.fullAlert=Math.max(0,(this.fullAlert||0)-dt);
     this.damageFlash=Math.max(0,this.damageFlash-dt);
     this.pickupTime=Math.max(0,this.pickupTime-dt);
     if(this.beam){this.beam.life-=dt;if(this.beam.life<=0)this.beam=null}
     for(const rock of this.rocks){
-      const prevX=rock.x,prevY=rock.y;
+      const prevX=rock.x,prevY=rock.y,prevZ=rock.z;
       rock.angle+=rock.spin*dt;
       if(rock.trajectory)Object.assign(rock,rock.trajectory(this.elapsed));
       else if(rock.drifting){rock.x+=rock.vx*dt;rock.y+=rock.vy*dt}
@@ -221,33 +276,64 @@ class DebrisField {
       rock.vx=dt?(rock.x-prevX)/dt:0;rock.vy=dt?(rock.y-prevY)/dt:0;
       rock.flash=Math.max(0,rock.flash-dt);
       const dx=ship.x-rock.x,dy=ship.y-rock.y,dz=ship.z-(rock.z||0),d=Math.hypot(dx,dy,dz),radius=rock.r+22;
-      if(d>=radius)continue;
-      const nx=d?dx/d:-Math.cos(ship.a),ny=d?dy/d:-Math.sin(ship.a);
-      const nz=d?dz/d:0;
-      ship.x=rock.x+nx*(radius+.5);ship.y=rock.y+ny*(radius+.5);ship.z=(rock.z||0)+nz*(radius+.5);
+      let nx,ny,nz;
+      if(hull){
+        const start=previous||ship;
+        const x=prevX-start.x,y=prevY-start.y,z=prevZ-start.z;
+        const vx=-dx-x,vy=-dy-y,vz=-dz-z;
+        const hit=hull.sweep(x,y,z,vx,vy,vz,1,rock.r);
+        if(!hit)continue;
+        nx=-hit.nx;ny=-hit.ny;nz=-hit.nz;
+        // Cancel only the inward part of the remaining step, preserving a slide.
+        const push=.5-hit.gap+Math.max(0,(1-hit.time)*(nx*vx+ny*vy+nz*vz));
+        ship.x+=nx*push;ship.y+=ny*push;ship.z+=nz*push;
+      }else{
+        if(d>=radius)continue;
+        nx=d?dx/d:-Math.cos(ship.a);ny=d?dy/d:-Math.sin(ship.a);nz=d?dz/d:0;
+        ship.x=rock.x+nx*(radius+.5);ship.y=rock.y+ny*(radius+.5);ship.z=(rock.z||0)+nz*(radius+.5);
+      }
       const inward=(ship.vx-rock.vx)*nx+(ship.vy-rock.vy)*ny+ship.vz*nz;
       if(inward>=0)continue;
+      const speed=Math.hypot(ship.vx,ship.vy,ship.vz);
       ship.vx=(ship.vx-1.24*inward*nx)*.84;ship.vy=(ship.vy-1.24*inward*ny)*.84;
       ship.vz=(ship.vz-1.24*inward*nz)*.84;
       if(inward< -15&&this.damageFlash===0){
         const damage=Math.max(1,Math.min(60,Math.round((-inward/17)*(rock.r/28))));
-        ship.hull=Math.max(0,ship.hull-damage);this.damageFlash=.52;
+        const loss=this.craft?FlightCraft.rockDamage(this,damage,sound,boosting,speed):damage;
+        ship.hull=Math.max(0,ship.hull-loss);this.damageFlash=.52;
         this.impact=.24;this.burst(rock.x+nx*rock.r,rock.y+ny*rock.r,14,'#ff9a71',rock.z+nz*rock.r);sound('impact');
       }
     }
     this.advanceMissile(dt,sound);
     this.advancePellets(dt,sound);
-    if(firing&&this.laserInstalled)this.fire(ship,sound);
+    if(this.craft&&!this.laserInstalled){
+      const move=this.sortie?.move;
+      if(move?.buffer>0){
+        move.buffer-=dt;
+        if(this.sortie.reply?.manual||move.age>=move.window||move.buffer<=0||move.cancelled){
+          move.buffer=0;
+          if(ship.hull)this.fire(ship,sound,true,false);
+        }else firing=false;
+      }
+      const assist=FlightCraft.assist(this,ship,dt,sound,firing);
+      FlightCraft.tick(this,ship,firing||assist,dt,sound);
+    }
+    else if(firing&&(this.laserInstalled||this.sortie||this.craft))this.fire(ship,sound);
     for(let i=this.fragments.length-1;i>=0;i--){
       const shard=this.fragments[i],dx=ship.x-shard.x,dy=ship.y-shard.y,dz=ship.z-shard.z,d=Math.hypot(dx,dy,dz);
-      if(d<27){
-        this.fragments.splice(i,1);const resource=salvageTypes[shard.type].resource;this.cargo[resource]++;
+      const resource=salvageTypes[shard.type].resource;
+      const fits=!this.craft||FlightCraft.fits(this,resource);
+      if(!fits&&d<60)this.fullAlert=1.5;
+      if(d<27&&fits){
+        this.fragments.splice(i,1);this.cargo[resource]++;
+        if(this.craft)FlightCraft.recover(this,ship,shard.type);
         if(!this.pickupTime||this.pickupResource!==resource){this.pickupCount=0;sound('collect')}
         this.pickupResource=resource;
         this.pickupCount++;this.pickupTime=.8;continue;
       }
-      if(d<145){
-        const pull=340+2*(145-d);shard.vx=dx/d*pull;shard.vy=dy/d*pull;shard.vz=dz/d*pull;
+      const radius=!fits?0:this.well?485:this.pull>0?320:145;
+      if(d<radius){
+        const pull=340+2*(radius-d);shard.vx=dx/d*pull;shard.vy=dy/d*pull;shard.vz=dz/d*pull;
       }else{const drag=Math.exp(-dt*2);shard.vx*=drag;shard.vy*=drag;shard.vz*=drag}
       shard.x+=shard.vx*dt;shard.y+=shard.vy*dt;shard.z+=shard.vz*dt;
     }
@@ -273,8 +359,10 @@ class DebrisField {
   drawFlightCues(c,ship,project,overhead,native=false){
     c.save();
     if(!native)for(const shot of this.pellets){
+      if(shot.kind)continue;
       const p=project(shot.x,shot.y,shot.z);
-      const tail=project(shot.x-shot.vx*.012,shot.y-shot.vy*.012,shot.z-shot.vz*.012);
+      const length=this.sortie?.049:.012;
+      const tail=project(shot.x-shot.vx*length,shot.y-shot.vy*length,shot.z-shot.vz*length);
       if(!p||!tail)continue;
       c.strokeStyle='#edba7b';c.lineWidth=Math.max(2,3*p.k);c.beginPath();c.moveTo(tail.x,tail.y);c.lineTo(p.x,p.y);c.stroke();
       c.fillStyle='#fff2c9';c.beginPath();c.arc(p.x,p.y,Math.max(1.7,2.4*p.k),0,Math.PI*2);c.fill();
@@ -350,30 +438,42 @@ class DebrisField {
     }
     c.restore();
   }
-  draw(c,ship,t){
+  draw(c,ship,t,camera,frame){
+    const scale=c.getTransform().a;
+    const cx=camera.x+500,cy=camera.y+300;
     for(const rock of this.rocks){
-      if(Math.abs(rock.x-ship.x)>570||Math.abs(rock.y-ship.y)>370)continue;
+      if(Math.abs(rock.x-cx)>frame.width/2+rock.r*1.3||Math.abs(rock.y-cy)>frame.height/2+rock.r*1.3)continue;
       c.save();c.translate(rock.x,rock.y);c.rotate(rock.angle);
-      c.globalAlpha=Math.max(.40,1-Math.abs(rock.z-ship.z)/240);
-      const r=rock.r*1.15;c.drawImage(Art.rockSprites[rock.texture],-r,-r,r*2,r*2);
-      if(rock.flash>0){c.globalAlpha=rock.flash*4;c.globalCompositeOperation='lighter';c.drawImage(Art.rockSprites[rock.texture],-r,-r,r*2,r*2)}
+      orientMineral(c,rock.texture);
+      c.globalAlpha=Math.max(.46,1-Math.max(0,Math.abs(rock.z-ship.z)-rock.r)/235);
+      const r=rock.r*1.15,sprite=Art.debrisSprite(rock.texture,2*r*scale,wreckVariant(rock));
+      c.drawImage(sprite,-r,-r,r*2,r*2);
+      if(rock.flash>0){c.globalAlpha=rock.flash*4;c.globalCompositeOperation='lighter';c.drawImage(sprite,-r,-r,r*2,r*2)}
       if(rock.hp<rock.maxHp){
-        c.globalAlpha=.8;c.strokeStyle=rock.flash>0?'#fff0a9':'#e69d62';c.lineWidth=2;
-        c.beginPath();c.moveTo(-r*.8,-r*.2);c.lineTo(-r*.25,0);c.lineTo(-r*.1,-r*.17);c.lineTo(r*.3,r*.2);c.lineTo(r*.65,r*.14);c.stroke();
+        const color=salvageTypes[rock.type].color;
+        c.globalAlpha=.9;c.strokeStyle=color+'88';c.lineWidth=3;
+        c.beginPath();c.moveTo(-r*.57,-r*.12);c.lineTo(-r*.25,0);c.lineTo(-r*.1,-r*.17);c.lineTo(r*.3,r*.2);c.lineTo(r*.55,r*.14);
+        c.moveTo(-r*.1,-r*.17);c.lineTo(-r*.12,-r*.36);c.lineTo(r*.03,-r*.54);c.stroke();
+        c.strokeStyle=rock.flash>0?'#fff0a9':color;c.lineWidth=1;c.stroke();
       }
       c.restore();
     }
     c.save();
     for(const s of this.fragments){
       const color=salvageTypes[s.type].color;
-      c.save();c.translate(s.x,s.y);c.rotate(t*1.4);c.shadowColor=color;c.shadowBlur=8;
-      Art.poly(c,[[-6,0],[0,-4],[6,-1],[1,5]],color);c.restore();
+      c.save();c.translate(s.x,s.y);c.rotate(t*1.4);
+      const glow=c.createRadialGradient(0,0,0,0,0,15);
+      glow.addColorStop(0,color);glow.addColorStop(.42,color+'72');glow.addColorStop(1,color+'00');
+      c.fillStyle=glow;c.fillRect(-15,-15,30,30);
+      c.drawImage(Art.debrisSprite(salvageTypes[s.type].sprite,16),-7,-7,14,14);
+      c.fillStyle='#fff';c.fillRect(-4,-4,2,2);c.restore();
     }
     c.lineCap='round';
     for(const p of this.chunks){
       c.save();c.translate(p.x,p.y);c.rotate(p.angle);c.globalAlpha=Math.min(1,p.life*3);
       c.beginPath();c.moveTo(0,0);c.arc(0,0,p.r,p.start,p.start+Math.PI*2/3);c.closePath();c.clip();
-      c.drawImage(Art.rockSprites[p.texture],-p.r,-p.r,2*p.r,2*p.r);c.restore();
+      orientMineral(c,p.texture);
+      c.drawImage(Art.debrisSprite(p.texture,2*p.r*scale,p.variant),-p.r,-p.r,2*p.r,2*p.r);c.restore();
     }
     for(const p of this.sparks){
       c.globalAlpha=Math.min(1,p.life*5);c.strokeStyle=p.color;c.lineWidth=2;

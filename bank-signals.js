@@ -1,21 +1,80 @@
 // Ground warnings and contact checks share the same footprints and guard rules.
 const BankSignals=(()=>{
-  const contact={guardable:true,radius:1.38,windup:.4};
+  const contact={guardable:true,radius:1.38,windup:1};
   const surge={guardable:true,radius:1.18,windup:1.08};
   const charge={guardable:false,radius:1.18,windup:1.22};
-  const slam={guardable:false,radius:5.6,windup:1.18};
+  const slam={guardable:false,radius:5.6,windup:1.6};
   const chiefCharge={...charge,radius:1.52};
+  const steam={guardable:false,radius:1.15,windup:.94};
+  const yellow='#ffe51c',red='#ff293d';
+  const legend='노랑 이동 회피 · 빨강 이동 시간 부족 · 점선은 방어 가능';
+  // Upper bound for ordinary movement, independent of the guard flag. Use
+  // the same exponential acceleration as PlanetSurface.walk. Existing
+  // velocity shifts the reachable disc, including movement away from danger.
+  // Assume open terrain so obstacles alone never trigger a false red.
+  function late(b,seconds,margin){
+    const {p,g,kit}=b,t=Math.max(0,seconds);
+    if(t>1.5||margin(p.x,p.y)>=0)return false;
+    const speed=kit.winded||kit.stamina<=0?4.8:8;
+    const damp=g.jump>.01?1.25:7;
+    const inertia=(1-Math.exp(-damp*t))/damp;
+    const reach=speed*(t-inertia);
+    return margin(p.x+(g.vx||0)*inertia,p.y+(g.vy||0)*inertia)<-reach;
+  }
+  function contactLate(b,e){
+    return late(b,e.attack,(x,y)=>Math.hypot(x-e.x,y-e.y)-contact.radius);
+  }
+  // Sample when the moving front passes the player, not when it launches.
+  // A brine front is a narrow strip, a charging body is a disc.
+  function laneLate(b,line,rule,delay,start,speed){
+    const {x,y,dx,dy,length}=line;
+    if(!length)return false;
+    const along=(b.p.x-x)*dx+(b.p.y-y)*dy;
+    const at=Math.min(length,Math.max(start*length,along));
+    const time=Math.max(0,delay)+(at-start*length)/speed;
+    const a=Math.PI*at/length,bend=(line.bend||0)*Math.sin(a);
+    const cx=x+dx*at-dy*bend,cy=y+dy*at+dx*bend;
+    if(rule!==surge)return late(b,time,(px,py)=>Math.hypot(px-cx,py-cy)-rule.radius);
+    const slope=(line.bend||0)*Math.PI/length*Math.cos(a);
+    const nx=(dx-dy*slope)/Math.hypot(1,slope),ny=(dy+dx*slope)/Math.hypot(1,slope);
+    return late(b,time,(px,py)=>Math.max(Math.abs((px-cx)*nx+(py-cy)*ny)-.52,
+                                         Math.abs((py-cy)*nx-(px-cx)*ny)-rule.radius));
+  }
+  // A signed clearance below zero means the pilot is inside the telegraphed floor.
+  const patterns={
+    cross:{label:'결정 균열 · 대각선 이탈',guardable:false,windup:1.12,radius:1.12,reach:5.6,power:14,source:'결정 균열'},
+    mark:{label:'수압 분출 · 원 밖으로',guardable:false,windup:1.22,radius:2.5,power:14,source:'수압 분출'},
+    tide:{label:'역류 · 안쪽 또는 바깥으로',guardable:false,windup:1.14,inner:4.55,radius:8.7,power:18,source:'왕관 역류'}
+  };
+  function clearance(field,x,y){
+    const rule=patterns[field.id],dx=x-field.x,dy=y-field.y;
+    if(field.id==='cross'){
+      const a=Math.abs(dx*field.dx+dy*field.dy),b=Math.abs(dy*field.dx-dx*field.dy);
+      return Math.max(Math.min(a,b)-rule.radius,Math.max(a,b)-rule.reach);
+    }
+    const d=Math.hypot(dx,dy);
+    return rule.inner?Math.max(rule.inner-d,d-rule.radius):d-rule.radius;
+  }
   const kind=e=>e.slam?slam:e.small?contact:e.rush||(!e.chief?.final&&e.type==='quartz')?(e.chief?chiefCharge:charge):surge;
   function guard(b){
     const s=b.swarm||b;
     if(b.stage<3||b.mode!=='combat'||b.time<s.readyAt)return false;
+    if(s.personal)s.personal.parryUntil=b.time+.18;
     s.guardUntil=b.time+.9;s.readyAt=b.time+2.6;
     b.onGear?.('guard');return true;
   }
   const active=b=>b.time<(b.swarm||b).guardUntil;
   function blocked(b,attack){
     if(!attack?.guardable||!active(b))return false;
-    (b.swarm||b).blockAt=b.time;
+    const s=b.swarm||b;
+    s.blockAt=b.time;
+    if(s.crew&&FieldCrew.has(s.crew,'wall')&&s.crew.block!==s.guardUntil){
+      s.crew.block=s.guardUntil;b.kit.shield=Math.min(100,b.kit.shield+1);
+    }
+    if(s.run?.picks.includes('ward')&&s.run.lastGuard!==s.guardUntil){
+      s.run.lastGuard=s.guardUntil;
+      b.kit.shield=Math.min(100,b.kit.shield+3);
+    }
     b.onGear?.('deflect');return true;
   }
   function status(b){
@@ -28,9 +87,10 @@ const BankSignals=(()=>{
   // Sample the footprint of the current warning in world space. Do not
   // suggest a turn across the intake, a boulder, or the edge of the field.
   function escape(b,e,canStep){
-    if(!e||!(e.slam||e.rush&&(e.attack||e.dash&&!e.rammed))||!e.slam&&!e.line)return null;
-    const p=b.p,line=e.line;
+    if(!e||!(e.floor||e.slam||e.line&&e.rush&&(e.attack||e.dash&&!e.rammed)))return null;
+    const p=b.p,line=e.floor||e.line;
     function margin(x,y){
+      if(e.floor)return clearance(e.floor,x,y);
       if(e.slam)return Math.hypot(x-e.x,y-e.y)-slam.radius;
       const length=line.length-(e.dash?Math.hypot(e.x-line.x,e.y-line.y):0);
       const d=Math.max(0,Math.min(length,(x-e.x)*line.dx+(y-e.y)*line.dy));
@@ -106,18 +166,52 @@ const BankSignals=(()=>{
     }
     ctx.restore();
   }
+  // Contact warnings clear the helmet and boots.
+  const suitRadius=angle=>24+11*Math.sin(angle)**2;
+  function bearing(ctx,b,project,k,coverEnd){
+    if(b.mode!=='combat'||!b.swarm?.crew||b.hideGuide)return;
+    // Project a short shaft of light along the upper body's heading.
+    // Both ends stay at the same height so a slope cannot rotate the cue.
+    const {x,y}=b.p,yaw=b.g.facing,h=PlanetSurface.height(x,y)+.94+(b.g.jump||0);
+    const from=[x,y,h],to=[x+3.8*Math.cos(yaw),y+3.8*Math.sin(yaw),h];
+    const center=project(from),ahead=project(coverEnd(from,to,b.cabin));
+    if(!center||!ahead)return;
+    const dx=ahead[0]-center[0],dy=ahead[1]-center[1];
+    const length=Math.min(122*k,Math.hypot(dx,dy));
+    if(length<=10*k)return;
+    ctx.save();
+    ctx.translate(...center);ctx.rotate(Math.atan2(dy,dx));
+    ctx.globalCompositeOperation='screen';
+    const space=Math.min(1,(length/k-10)/36);
+    ctx.globalAlpha*=space*space*(3-2*space)*(.68+.23*(b.swarm.aimFocus||0));
+    // An off-centre focus widens the penumbra away from the suit. Both
+    // edges fade out, including the end of the light at a nearby wall.
+    function spill(reach,width,opacity){
+      ctx.save();
+      ctx.scale(reach*.5,width);
+      const glow=ctx.createRadialGradient(.93,0,0,1,0,1);
+      glow.addColorStop(0,'rgba(146,255,248,'+opacity+')');
+      glow.addColorStop(.42,'rgba(92,244,240,'+opacity*.54+')');
+      glow.addColorStop(1,'rgba(88,223,232,0)');
+      ctx.fillStyle=glow;ctx.fillRect(0,-1,2,2);
+      ctx.restore();
+    }
+    spill(length,Math.min(17*k,length*.22),.26);
+    spill(length*.94,Math.min(6*k,length*.09),.43);
+    ctx.restore();
+  }
   function draw(ctx,b,pt,atRoute,scale,path,bloom){
-    if(b.stage<3||b.mode!=='combat')return;
-    const t=b.time,k=scale,s=b.swarm||b,ink='#071626',aqua='#63f6ff',hot='#ff6640';
+    if(b.mode!=='combat')return;
+    const tell=b.rules?.tell??1;
+    const t=b.time,k=scale,s=b.swarm||b,ink='#071626',aqua='#63f6ff';
     ctx.save();ctx.lineCap='round';ctx.lineJoin='round';
     function fill(points,color){
       if(points.some(p=>!p))return;
       ctx.beginPath();points.forEach((p,i)=>i?ctx.lineTo(...p):ctx.moveTo(...p));
       ctx.closePath();ctx.fillStyle=color;ctx.fill();
     }
-    function badge(p,allowed,txt){
+    function badge(p,allowed,txt,color=yellow){
       if(!p)return;
-      const color=allowed?aqua:'#ff9364';
       ctx.save();ctx.font='bold '+Math.round(12*k)+'px system-ui';ctx.textBaseline='middle';ctx.textAlign='left';
       const w=ctx.measureText(txt).width+34*k;
       let x=Math.min(ctx.canvas.width-w-3,Math.max(3,p[0]-w/2)),y=Math.max(19*k,p[1]);
@@ -135,20 +229,24 @@ const BankSignals=(()=>{
         }
       }
       ctx.translate(x,y);
-      ctx.fillStyle=allowed?'#051d2af2':'#311018f2';ctx.fillRect(0,-12*k,w,24*k);
-      ctx.fillStyle=color;ctx.fillRect(0,-12*k,3*k,24*k);ctx.fillText(txt,25*k,0);
+      ctx.beginPath();ctx.moveTo(-4*k,0);ctx.lineTo(8*k,-12*k);ctx.lineTo(w-6*k,-12*k);
+      ctx.lineTo(w+3*k,0);ctx.lineTo(w-6*k,12*k);ctx.lineTo(8*k,12*k);ctx.closePath();
+      ctx.fillStyle=color===red?'#3e000bf5':'#091221f5';ctx.fill();
+      ctx.strokeStyle=color;ctx.lineWidth=1.8*k;ctx.stroke();
+      ctx.fillStyle=color===red?'#ffe6e6':color;ctx.fillText(globalThis.PilotInput?.pad?txt.replace('G ',PilotInput.buttons[1]+' '):txt,25*k,0);
       ctx.translate(14*k,0);ctx.scale(k,k);
       if(allowed){
         path([[-6,-5],[0,-7],[6,-5],[5,2],[0,7],[-5,2]],color,1.8,true);
-        path([[-2,0],[0,2],[3,-2]],color,1.6);
+        path([[0,-3],[0,3]],color,1.6);
       }else{
         path([[0,-7],[7,6],[-7,6]],color,1.8,true);
         path([[0,-2],[0,1]],color,1.6);ctx.fillRect(-1,3,2,2);
       }
       ctx.restore();
     }
-    function lane(line,rule,progress,start=0){
-      const r=rule.radius,ok=rule.guardable,color=ok?aqua:hot;
+    function lane(line,rule,progress,start=0,speed=5.6){
+      const locked=laneLate(b,line,rule,(1-progress)*rule.windup*tell,start,speed);
+      const r=rule.radius,ok=rule.guardable,color=locked?red:yellow;
       // Leave the pilot's silhouette clear when several lanes cross.
       ctx.save();
       const center=pt(b.p.x,b.p.y,1);
@@ -159,65 +257,148 @@ const BankSignals=(()=>{
       }
       const sample=(m,offset=0)=>atRoute(line,Math.min(1,Math.max(start,m/line.length)),offset,.105);
       const rails=[-r,r].map(offset=>Array.from({length:17},(_,i)=>atRoute(line,start+(1-start)*i/16,offset,.10)));
-      fill(rails[0].concat(rails[1].slice().reverse()),ok?'#16bff421':'#ff390f3e');
+      fill(rails[0].concat(rails[1].slice().reverse()),locked?'#ff00284a':'#ffdc001e');
       for(const rail of rails){
-        path(rail,'#13132391',4*k);
+        path(rail,ink,4*k);
         ctx.setLineDash(ok?[9*k,5*k]:[]);
         ctx.lineDashOffset=-t*36*k;
-        path(rail,color,(ok?2:2.7)*k);ctx.setLineDash([]);
+        path(rail,color,2*k);ctx.setLineDash([]);
       }
-      // Only unguardable lanes get hazard hatching. Chevrons travel toward impact.
-      if(!ok)for(let d=start*line.length;d<line.length;d+=.64)
-        for(const side of [-1,1])path([sample(d,side*r),sample(d+.35,side*(r-.34))],'#ffb36a',2.4*k);
-      for(let m=1.15+(t*2.7)%2.55;m<line.length+.1;m+=2.55){
-        if(m<start*line.length+.65)continue;
-        const arrow=[sample(m-.54,-.39),sample(m),sample(m-.54,.39)];
-        path(arrow,ink,5.6*k);path(arrow,ok?'#b6ffff':'#ffcf8e',3.1*k);
+      // One tracking chevron per lane, even in a five-way volley.
+      if((1-start)*line.length>.55){
+        const m=progress<1 ? .48+(line.length-.48)*progress : start*line.length+.5;
+        const arrow=[sample(m-.36,-.28),sample(m),sample(m-.36,.28)];
+        path(arrow,ink,5*k);path(arrow,color,2.6*k);
       }
-      if(progress<1){
-        const d=progress*line.length;
-        path([sample(d,-r),sample(d,r)],color,2*k);
+      ctx.restore();
+      return locked;
+    }
+    // A solid rim is the actual boundary. The moving stroke counts down to contact.
+    function floor(field,impact){
+      const rule=patterns[field.id];
+      const u=Math.min(1,Math.max(0,(t-field.start)/(impact?.38:rule.windup*tell)));
+      if(u>=1&&impact)return;
+      const {x,y,dx,dy}=field;
+      const point=(f,r,z=.085)=>pt(x+dx*f-dy*r,y+dy*f+dx*r,z);
+      const locked=!impact&&late(b,field.due-t,(x,y)=>clearance(field,x,y));
+      const color=impact?'#ffedba':locked?red:yellow;
+      ctx.save();
+      ctx.globalAlpha=impact?1-u:1;
+      const pulse=.09+.14*u;
+      const face=impact?'#ffac4e77':'rgba('+(locked?'255,0,39,':'255,222,0,')+pulse+')';
+      const rim=points=>{
+        path(points,ink,4.8*k,true);path(points,color,2.5*k,true);
+      };
+      if(field.id==='cross'){
+        const r=rule.radius,d=rule.reach;
+        const border=[[r,r],[d,r],[d,-r],[r,-r],[r,-d],[-r,-d],[-r,-r],[-d,-r],[-d,r],[-r,r],[-r,d],[r,d]];
+        const edge=border.map(([f,w])=>point(f,w));
+        fill(edge,face);rim(edge);
+        for(let j=0;j<4;j++){
+          const along=(n,w,h)=>j===0?point(n,w,h):j===1?point(w,-n,h):j===2?point(-n,w,h):point(w,n,h);
+          if(impact)for(let i=0;i<7;i++){
+            const n=d*i/7,w=(i%2?1:-1)*.29;
+            const tip=along(n,w,.18+Math.sin(Math.PI*u)*(1.3+i%3*.46));
+            fill([along(n-.36,w-.32),tip,along(n+.38,w+.28)],'#ce95ff');
+            path([along(n-.36,w-.32),tip],'#fff4ef',k*2);
+          }
+          path([along(d*(1-u),-r),along(d*(1-u),r)],'#fff7d4',k*2.6);
+        }
+      }else{
+        const inner=rule.inner||0,r=rule.radius;
+        const polar=(a,d,h)=>point(Math.cos(a)*d,Math.sin(a)*d,h);
+        const ring=d=>Array.from({length:72},(_,i)=>polar(i*Math.PI/36,d));
+        const edge=ring(r);
+        if(inner){
+          const hole=ring(inner);
+          // Fill strips individually so a clipped outer edge cannot fill the safe centre.
+          for(let i=0;i<72;i++){
+            const j=(i+1)%72;
+            fill([hole[i],edge[i],edge[j],hole[j]],face);
+          }
+          rim(hole);
+        }else fill(edge,face);
+        rim(edge);
+        const front=impact?inner+(r-inner)*u:r-(r-inner)*u;
+        path(ring(front),color,2.5*k,true);
+        if(impact)for(let i=0;i<24;i++){
+          const a=i*Math.PI/12;
+          const h=.3+Math.sin(Math.PI*u)*(1.2+.27*(i%4));
+          const tip=polar(a,front,h);
+          path([polar(a,front),tip],'#80edff',k*5);
+          if(tip)bloom(...tip,k*12,k*19,'176,250,255',.79);
+        }
       }
       ctx.restore();
     }
+    if(s.floorHit&&t-s.floorHit.start<.38)floor(s.floorHit,true);
     const labels=[];
-    let close=false;
     for(const f of b.surges)if(!f.hit)lane(f,surge,1,f.u);
     for(const e of b.enemies){
+      if(e.hp<=0)continue;
+      if(e.floor)floor(e.floor,false);
+      if(e.flanks){
+        for(const line of e.flanks.lines)lane(line,surge,1-(e.flanks.due-t)/(surge.windup*tell));
+      }
       if(e.slam){
-        const u=1-e.slam/slam.windup;
+        const u=1-e.slam/(slam.windup*tell);
         const ring=r=>Array.from({length:80},(_,i)=>{
           const a=i*Math.PI/40;
           return pt(e.x+r*Math.cos(a),e.y+r*Math.sin(a),.09);
         });
         const rim=ring(slam.radius);
-        fill(rim,'rgba(246,46,7,'+(.12+.12*u)+')');
-        path(rim,ink,6*k,true);path(rim,hot,3.4*k,true);
-        path(ring(slam.radius*u),'#ffdb88',2*k,true);
-        for(let j=0;j<80;j+=4)path([rim[j],rim[j+1]],'#ffedab',4*k);
+        const locked=late(b,e.slam,(x,y)=>Math.hypot(x-e.x,y-e.y)-slam.radius);
+        const color=locked?red:yellow;
+        fill(rim,locked?'#ff002844':'#ffe00022');
+        path(rim,ink,5*k,true);path(rim,color,2.6*k,true);
+        path(ring(slam.radius*u),color,1.6*k,true);
         const p=pt(e.x,e.y,4.95);
-        if(p)labels.push([p,false,'강타 · 원 밖으로']);
+        if(p&&!b.hideGuide)labels.push([p,false,locked?'강타 · 이동 시간 부족':'강타 · 원 밖으로',color]);
         continue;
       }
       if(!e.attack&&!e.dash)continue;
+      if(e.type==='steam'&&e.mark){
+        const x=e.mark.x-e.x,y=e.mark.y-e.y,length=Math.hypot(x,y);
+        if(length>.01)lane({x:e.x,y:e.y,dx:x/length,dy:y/length,length,bend:0},
+          steam,1-e.attack/steam.windup,0,5.1/.44);
+        continue;
+      }
       if(e.type!=='brine'&&e.type!=='quartz')continue;
       const rule=kind(e),ok=rule.guardable;
       if(e.small){
         const d=Math.hypot(b.p.x-e.x,b.p.y-e.y);
         if(d>rule.radius)continue;
-        const a=Math.atan2(b.p.y-e.y,b.p.x-e.x);
-        const point=(dist,side)=>pt(e.x+Math.cos(a)*dist-Math.sin(a)*side,e.y+Math.sin(a)*dist+Math.cos(a)*side,.69);
-        const tip=d*.72;
-        const arrow=[point(tip-.38,-.23),point(tip,0),point(tip-.38,.23)];
-        path(arrow,ink,k*5);path(arrow,aqua,k*2.8);close=true;
+        // Project both ends at chest height, then lay out the warning in
+        // screen space so a foreshortened approach never flattens the arrow.
+        const center=pt(b.p.x,b.p.y,.88),src=pt(e.x,e.y,.88);
+        if(center&&src){
+          const dx=src[0]-center[0],dy=src[1]-center[1];
+          const yaw=Math.hypot(dx,dy)>1?Math.atan2(dy,dx):Math.atan2(-Math.sin(e.yaw),Math.cos(e.yaw));
+          const u=1-e.attack/(rule.windup*tell),edge=(suitRadius(yaw)+19-10*u)*k;
+          const at=(r,w=0)=>[center[0]+(edge+r*k)*Math.cos(yaw)-w*k*Math.sin(yaw),
+                             center[1]+(edge+r*k)*Math.sin(yaw)+w*k*Math.cos(yaw)];
+          const wedge=[at(-4),at(9,10),at(6),at(9,-10)];
+          path(wedge,ink,4*k,true);
+          fill(wedge,contactLate(b,e)?red:yellow);
+        }
         continue;
       }
+      if(e.dash&&e.rammed)continue;
       const lead=e.attack?0:Math.min(1,Math.hypot(e.x-e.line.x,e.y-e.line.y)/e.line.length);
-      for(const line of e.lanes||[e.line])lane(line,rule,1-e.attack/rule.windup,lead);
+      const speed=ok?5.6:e.chief?(e.chief.final?9.6:9):8.4;
+      let locked=false;
+      for(const line of e.lanes||[e.line]){
+        if(lane(line,rule,1-e.attack/(rule.windup*tell),lead,speed))locked=true;
+      }
       const p=pt(e.x,e.y,(e.chief?3.3:1.92)*(e.scale||1));
-      if(p)labels.push([p,ok,!ok?'방어 불가 · 회피':t<s.readyAt?'쇄파 · '+status(b):'쇄파 · G 방어']);
+      const breakable=s.personal&&PersonalArms.interruptible(b,e);
+      const hint=!ok?(locked?'돌진 · 이동 시간 부족':'돌진 · 옆으로 회피'):t<s.readyAt?'쇄파 · '+status(b):'쇄파 · G 방어';
+      if(p&&e.chief&&!b.hideGuide){
+        const need=breakable&&e.chief?Math.max(1,PersonalArms.balance(e)-(e.strain||0)):0;
+        const prefix=need>0?'저지 '+need+'칸  /  ':'저지 가능  /  ';
+        labels.push([p,ok,breakable?prefix+hint:hint,locked?red:yellow]);
+      }
     }
-    if(close&&!active(b)&&!(t-s.blockAt<.5))badge(pt(b.p.x,b.p.y,2.4),true,t<s.readyAt?status(b):'접촉 · G 방어');
     for(const item of labels)badge(...item);
     if(active(b)){
       const age=t-s.blockAt,hit=age<.32;
@@ -230,8 +411,9 @@ const BankSignals=(()=>{
         ctx.strokeStyle=hit?'#ffffff':aqua;ctx.lineWidth=k*3;ctx.stroke();
       }
     }
-    if(t-s.blockAt<.5)badge(pt(b.p.x,b.p.y,2.5),true,'방어 성공');
+    if(t-s.blockAt<.5)badge(pt(b.p.x,b.p.y,2.5),true,'방어 성공',aqua);
     ctx.restore();
   }
-  return {escape,drawExit,kind,contact,surge,charge,chiefCharge,slam,guard,active,blocked,status,draw};
+  return {escape,drawExit,kind,contact,surge,charge,chiefCharge,slam,patterns,clearance,guard,active,blocked,status,draw,
+    yellow,red,legend,late,contactLate,laneLate,bearing};
 })();

@@ -3,6 +3,8 @@ const Conversation=(()=>{
   let queue=[],line=null,age=0,after=null;
   const expression={read:0,scan:0,assess:0,bid:0};
   let cue='',cueTime=0;
+  // Time the price gesture to the spoken line, independently of idle motion.
+  Object.defineProperty(expression,'bidAge',{get:()=>cue==='bid'?cueTime:undefined});
   function next(){
     if(!line)return;
     if(node('talkText').textContent!==line.text){

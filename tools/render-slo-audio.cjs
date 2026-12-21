@@ -164,8 +164,6 @@ function music(boss){
   }
   encode(key,drums,boss?.86:.91);
 }
-if(!process.argv[2]||process.argv[2]==='music'||process.argv[2]==='escape')music(false);
-if(!process.argv[2]||process.argv[2]==='music'||process.argv[2]==='boss')music(true);
 
 // Six unrelated takes per family in an indexed bank. The slot length includes the decay.
 function hits(){
@@ -281,4 +279,9 @@ function hits(){
   }
   encode('slo-impacts',bank,1.17);
 }
-if(!process.argv[2]||process.argv[2]==='hits')hits();
+if(require.main===module){
+  if(!process.argv[2]||process.argv[2]==='music'||process.argv[2]==='escape')music(false);
+  if(!process.argv[2]||process.argv[2]==='music'||process.argv[2]==='boss')music(true);
+  if(!process.argv[2]||process.argv[2]==='hits')hits();
+}
+module.exports={sr,tau,rand,white,hz,track,encode,put,hiss,reseed(value){seed=value}};

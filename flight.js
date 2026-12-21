@@ -1,7 +1,14 @@
 (() => {
   'use strict';
+  Origin.translate();
+  if (Origin.title) { Origin.show(); PilotInput.start(()=> 'menu');return }
+  const {t:tr,time:elapsed,settings:preferences}=Origin;
   const $=id=>document.getElementById(id);
   const view=$('view'),ctx=view.getContext('2d'),wave=$('wave').getContext('2d');
+  const zoneGuide=ZoneGuide.create();
+  PilotInput.start(()=>RiskMenu.open?'menu':zoneGuide.active||passageChart?.open?'guide':paused||!$('fieldLab').hidden?'menu':
+    BrokerDesk.talking?'talk':BrokerDesk.active?'menu':groundTrial?.choosing?'guide':groundTrial?'wave':
+    landing()?'land':onGround()?'field':missileCursor?'aim':'flight');
   const TAU=2*Math.PI,keys=new Set(),approach={x:7200,y:0},beacon={x:3100,y:-950};
   const detectionRange=OrbitNav.units(3600),identifyRange=OrbitNav.units(550),surveyRange=OrbitNav.units(170);
   function buyerSite(port,x,y){
@@ -43,8 +50,16 @@
   }
   const fieldGoal=()=>trip?taskTarget():surveyRun?surveyFieldGoal():riverRun?riverGoal():expedition()?(unsoldAssays()&&localSites()[0]||{...home,label:'선내 시료실'}):seekingMerchant()?merchant:sites.find(s=>['wreck','water'].includes(s.id)&&!items.has(s.id))||{...home,label:'우주선'};
   const canTrade=()=>phase==='field'&&!paused&&localSites().find(s=>s.id==='merchant'&&dist(player,s)<3.7)?.port;
-  const firstSurvey=()=>phase==='flight'&&!destination&&(!expedition()||trip)&&!fieldRoute&&!tracking&&!BrokerDesk.routeReady&&entryScene!=='landing'?RouteSurvey.sites[BrokerDesk.state.samples.length]:null;
+  const firstSurvey=()=>phase==='flight'&&!belt?.sortie?.duel&&!destination&&(!expedition()||trip)&&!fieldRoute&&!tracking&&!BrokerDesk.routeReady&&entryScene!=='landing'?RouteSurvey.sites[BrokerDesk.state.samples.length]:null;
   function orbitGoal(){
+    if(onPassage()&&passage.mode!=='approach'){
+      if(passage.exit){
+        const point=passage.exit;
+        return {point,label:RouteChart.label('gateway'),edge:point.radius,reach:point.radius,color:'#83fff1',gate:true};
+      }
+      const id=passage.target||SloRoute.current(passage).id;
+      return {point:passage.graph[id],label:RouteChart.label(id),edge:0,reach:112,color:'#ffcd83'};
+    }
     if(surveyRun){
       const site=surveyTarget();
       if(observing&&site)return {...site,edge:0,color:site.id==='lane'?'#87e9e3':'#ffc47e'};
@@ -61,6 +76,7 @@
   const driveCost=6;
   let belt,driveIndex,turnSpeed,beltNotice;
   let burstTime,recharge,lookX,lookY;
+  let orbitMapOpen=true,orbitZoom=1;
   let boostGlow=0,strafe=0;
   let flightView=1,chaseYaw=0;
   let pitchRate=0,engine=0,levelAssist=false;
@@ -71,16 +87,32 @@
   const gearLights=Array.from(document.querySelectorAll('#gearStatus i'));
   const toolsUI=Array.from(document.querySelectorAll('[data-tool]'));
   let entryScene=new URLSearchParams(location.search).get('scene');
+  const passage=entryScene==='slo-route'?SloRoute.create():null;
+  const onPassage=()=>passage&&phase==='flight'&&passage.mode!=='landed';
+  const passageChart=passage?RouteChart.create(passage,launchPassage):null;
+  if(passage){entryScene='cycle';orbits.slo.x=passage.graph.slo.x}
+  const hybridDemo=entryScene==='hybrid';
+  if(hybridDemo)entryScene='cycle';
   const probeScreen=$('probeFeed').getContext('2d');
-  let groundTrial=null,waveMix;
-  const audioOutput=()=>waveMix?.effects||audio.destination;
+  let groundTrial=null,waveMix,orbitMix;
+  const groundAudio=()=>groundTrial?.battle?.enemies?waveMix:null;
+  const audioOutput=()=>(mixed()?orbitMix:groundAudio())?.effects||audio.destination;
   function syncWaveAudio(){
-    waveMix?.update(groundTrial?.battle,sound&&!paused&&!document.hidden);
+    const enabled=sound&&!paused&&!groundTrial?.choosing&&!document.hidden;
+    const sortie=mixed();
+    if(sound&&sortie&&!orbitMix){orbitMix=OrbitAudio.create(audio);mixLevels()}
+    orbitMix?.update(sortie,enabled);
+    waveMix?.update(groundTrial?.battle,enabled&&!sortie);
   }
   function mixLevels(){
-    waveMix?.levels(Number($('waveFx').value)/100,Number($('waveBgm').value)/100);
+    const fx=Number($('waveFx').value)/100,bgm=Number($('waveBgm').value)/100;
+    waveMix?.levels(fx,bgm);orbitMix?.levels(fx,bgm);
   }
-  $('waveFx').oninput=$('waveBgm').oninput=mixLevels;
+  $('waveFx').value=preferences.fx;$('waveBgm').value=preferences.bgm;
+  $('waveFx').oninput=$('waveBgm').oninput=()=>{
+    mixLevels();
+    preferences.fx=Number($('waveFx').value);preferences.bgm=Number($('waveBgm').value);Origin.save();
+  };
   document.addEventListener('visibilitychange',syncWaveAudio);
   let selectedProbe=ScoutProbes.types[0],probeOpen=false,probeLinked=false,probeFrameAt=-1;
   let probeDeployed=false,shownProbePicture=null;
@@ -134,6 +166,295 @@
   $('probeLink').onclick=()=>{probeLinked=!probeLinked;probeFrameAt=-1;syncProbeConsole();view.focus()};
   $('probeDeploy').onclick=()=>{probeDeployed=!probeDeployed;syncProbeConsole();view.focus()};
   const trip=BrokerDesk.state.voyage;
+  const cycle=entryScene==='cycle';
+  const campaign=!!trip&&!hybridDemo;
+  // Keep old runs in progress on the standard ruleset. Never open a new
+  // contract over a restored battle or allow re-signing a failed landing.
+  if(campaign&&!trip.difficulty&&(trip.dock||trip.seconds||trip.completed||trip.leg||BrokerDesk.state.samples.length)){
+    trip.difficulty='normal';trip.contracts={};
+    for(let i=0;i<=trip.leg+Number(!!trip.resume?.destination&&!cycle);i++)trip.contracts[i]=[];
+  }
+  function settleRisk(){
+    if(!campaign||passage||trip.riskResult!=null)return;
+    if(cycle?trip.completed:voyageTask()==='done'){
+      Contracts.finish(trip,false);
+      BrokerDesk.checkpoint();
+    }
+  }
+  const chartPrefix=passage?'origin-orbit.passage.':hybridDemo?'origin-orbit.hybrid.':cycle?'origin-orbit.cycle.':'origin-orbit.voyage.';
+  const mixed=()=>phase==='flight'&&belt?.sortie;
+  const refitQuery=new URLSearchParams(location.search);
+  function configureFit(enabled){
+    if(!hybridDemo||!mixed()||trip.seconds||trip.dock)return;
+    if(enabled&&!belt.maxFit)belt.stockDrive=driveIndex;
+    belt.maxFit=enabled;
+    if(!belt.sortie.duel)belt.sortie.assault=refitQuery.has('fleet')?refitQuery.get('fleet')==='assault':enabled;
+    driveIndex=enabled?1:(belt.stockDrive??driveIndex);
+    belt.auxLaser=enabled||!!BrokerDesk.state.shipLaser;
+    ExpeditionVessel.setCraft(belt.craft,enabled);
+    syncHangar();hud();draw();
+  }
+  $('fitBase').onclick=()=>configureFit(false);
+  $('fitMax').onclick=()=>configureFit(true);
+  for(const mode of ['assault','patrol'])$(mode+'Fight').onclick=()=>{
+    if(!hybridDemo||!mixed()||trip.seconds||trip.dock)return;
+    belt.sortie.duel=false;belt.sortie.assault=mode==='assault';syncHangar();hud();draw();
+  };
+  const bossOptions=Array.from($('flagshipChoice').querySelectorAll('button'));
+  for(const button of [...bossOptions,$('bossDuel')])button.onclick=()=>{
+    if(!hybridDemo||!mixed()||trip.seconds||trip.dock)return;
+    const s=belt.sortie;
+    if(button.dataset.boss)s.design=button.dataset.boss;
+    else s.duel=!s.duel;
+    s.assault=true;syncHangar();hud();draw();
+  };
+  const bossLabel=s=>tr(s.design==='B'?'citadel':s.design==='C'?'observatory':'eclipse');
+  function returnToBay(){
+    const url=new URL(location.href);
+    url.searchParams.set('boss',belt.sortie.design||'A');url.searchParams.set('duel','1');
+    url.searchParams.set('hull',belt.craft);url.searchParams.set('fit',belt.maxFit?'max':'base');
+    location.replace(url.href);
+  }
+  let paintReady=false;
+  if(hybridDemo)FlagshipModels.preload().then(()=>{
+    paintReady=true;
+    if(belt?.sortie)syncFlagship(belt.sortie);
+  });
+  function syncFlagship(s){
+    if(paused&&cycle&&!trip.seconds)cycleBrief();
+    $('bossDuel').setAttribute('aria-pressed',String(!!s.duel));
+    for(const b of bossOptions){
+      const id=b.dataset.boss;
+      b.setAttribute('aria-pressed',String(s.assault&&(s.design||'A')===id));
+      const canvas=b.querySelector('canvas');
+      if(canvas.dataset.ready||!paintReady)continue;
+      const c=canvas.getContext('2d');c.translate(112,id==='A'?69:73);
+      c.rotate(Math.PI/2);c.scale(59,59);
+      FlagshipModels.overhead(c,{design:id,open:0});
+      b.querySelector('span').dataset.code=id;canvas.dataset.ready='1';
+    }
+  }
+  function syncFireModes(){
+    const panel=$('firePanel'),rack=$('fireOptions');
+    panel.hidden=!mixed();
+    if(panel.hidden)return;
+    const home=$('hangar').hidden?$('inFlightModes'):$('hangar');
+    if(home===$('hangar'))$('fitDelta').after(panel);
+    else if(panel.parentNode!==home)home.append(panel);
+    const modes=belt.fireModes??={...preferences.fireModes};
+    rack.replaceChildren();rack.setAttribute('role','group');rack.setAttribute('aria-label',tr('fitControls'));
+    for(const [slot,key,title] of [['main','Space','attack'+belt.craft],['laser','L','laserFit'],['missile','Q','fitMissile'],['drone','Y','fitDrone']]){
+      if(slot==='drone'&&!belt.maxFit||slot==='laser'&&!belt.auxLaser)continue;
+      const button=document.createElement('button'),state=document.createElement('b');
+      button.type='button';button.dataset.slot=slot;
+      button.append(PilotInput.label(key)+' · '+tr(title),state);
+      const update=()=>{
+        state.textContent=tr(modes[slot]?'fitAuto':'fitManual');
+        button.setAttribute('aria-pressed',String(!!modes[slot]));
+      };
+      button.onclick=()=>{
+        modes[slot]=!modes[slot];preferences.fireModes={...modes};Origin.save();update();
+      };
+      update();rack.append(button);
+    }
+  }
+  function selectCraft(id){
+    trip.craft=id;
+    preferences.craft=id;Origin.save();
+    FlightCraft.equip(belt,id);
+    ExpeditionVessel.setCraft(id,belt.maxFit);
+    belt.cooldown=0;
+    syncHangar();hud();draw();saveVoyage();
+  }
+  const showroom=$('craftView'),turntable=showroom.querySelector('canvas');
+  let orbitAngle=2.15,orbitHeight=.55,dragShip=null,previewFrame=0;
+  const deployButton=$('previewDeployment');
+  let inspectionPose=0,inspectionStart=0,inspectionFrom=0;
+  deployButton.onclick=()=>{
+    const expand=deployButton.getAttribute('aria-pressed')!=='true';
+    deployButton.setAttribute('aria-pressed',String(expand));
+    inspectionFrom=inspectionPose;inspectionStart=performance.now();
+    if(!previewFrame)previewFrame=requestAnimationFrame(previewCraft);
+  };
+  function previewCraft(){
+    previewFrame=0;
+    if(showroom.hidden||$('hangar').hidden)return;
+    const c=turntable.getContext('2d'),id=belt.craft;
+    const size=hybridDemo?752:1000-220*Math.max(0,Math.sin(orbitHeight)*Math.abs(Math.cos(orbitAngle))-.36)*1.56;
+    const target=Number(deployButton.getAttribute('aria-pressed')==='true');
+    const t=preferences.motion?Math.min(1,(performance.now()-inspectionStart)/720):1;
+    inspectionPose=inspectionFrom+(target-inspectionFrom)*t*t*(3-2*t);
+    if(t<1&&inspectionFrom!==target)previewFrame=requestAnimationFrame(previewCraft);
+    const img=ExpeditionVessel.preview(inspectionPose,orbitAngle,orbitHeight,0,size);
+    c.clearRect(0,0,960,750);
+    c.drawImage(img,480-size/2,375-size/2,size,size);
+    showroom.style.setProperty('--accent',FlightCraft.specs[id].color);
+    setText('craftLabel',id+'　'+tr('hull'+id)+' · '+tr('attack'+id));
+    for(const [button,step] of [['prevCraft',-1],['nextCraft',1]]){
+      const ids=FlightCraft.ids,other=ids[(ids.indexOf(id)+step+ids.length)%ids.length];
+      $(button).setAttribute('aria-label',tr('hull'+other));
+      $(button).onclick=()=>selectCraft(other);
+    }
+  }
+  $('inspectCraft').onclick=()=>{
+    showroom.hidden=!showroom.hidden;
+    $('craftList').hidden=!showroom.hidden;
+    $('inspectCraft').setAttribute('aria-expanded',String(!showroom.hidden));
+    setText('inspectCraft',tr(showroom.hidden?'hullInspect':'hullList'));
+    if(!showroom.hidden){previewCraft();turntable.focus({preventScroll:true})}
+  };
+  function orbitCraft(dx,dy){
+    orbitAngle+=dx;
+    orbitHeight=Math.max(-1.56,Math.min(1.56,orbitHeight+dy));
+    if(!previewFrame)previewFrame=requestAnimationFrame(previewCraft);
+  }
+  turntable.onpointerdown=e=>{
+    turntable.setPointerCapture(e.pointerId);dragShip=e;
+  };
+  turntable.onlostpointercapture=()=>{dragShip=null};
+  turntable.onpointermove=e=>{
+    if(dragShip?.pointerId!==e.pointerId)return;
+    orbitCraft((e.clientX-dragShip.clientX)*.014,(e.clientY-dragShip.clientY)*.013);
+    dragShip=e;
+  };
+  turntable.onkeydown=e=>{
+    if(e.key==='Escape'){$('inspectCraft').click();$('inspectCraft').focus()}
+    else if(e.key.startsWith('Arrow'))orbitCraft((Number(e.key==='ArrowRight')-Number(e.key==='ArrowLeft'))*.17,
+      (Number(e.key==='ArrowUp')-Number(e.key==='ArrowDown'))*.14);
+    else return;
+    e.preventDefault();e.stopPropagation();
+  };
+  const skillDescription=id=>tr((belt.maxFit&&'GHI'.includes(id)?'maxSys':'sys')+id);
+  function syncHangar(){
+    const rack=$('craftList'),id=belt.craft;
+    $('refitChoice').hidden=!hybridDemo;
+    $('patrolFight').setAttribute('aria-pressed',String(!belt.sortie?.assault));
+    $('assaultFight').setAttribute('aria-pressed',String(!!belt.sortie?.assault&&!belt.sortie.duel));
+    if(hybridDemo&&belt.sortie)syncFlagship(belt.sortie);
+    $('fitBase').setAttribute('aria-pressed',String(!belt.maxFit));
+    $('fitMax').setAttribute('aria-pressed',String(!!belt.maxFit));
+    $('fitDelta').hidden=!belt.maxFit;
+    setText('fitDelta',belt.maxFit?tr('fit'+id):'');
+    syncFireModes();
+    const version=(belt.maxFit?'max':'stock')+(flightView===1?'-2d':'');
+    if(rack.dataset.version!==version){
+      rack.dataset.version=version;rack.replaceChildren();
+      for(const key of FlightCraft.ids){
+        const button=document.createElement('button');
+        button.type='button';button.dataset.craft=key;
+        button.style.setProperty('--accent',FlightCraft.specs[key].color);
+        const sample=document.createElement('canvas');
+        sample.width=480;sample.height=270;sample.setAttribute('aria-hidden','true');
+        ExpeditionVessel.setCraft(key,belt.maxFit);
+        const image=ExpeditionVessel.render(2.15,.55,0,0,640);
+        const size=hybridDemo?390:key==='B'?444:486;
+        sample.getContext('2d').drawImage(image,240-size/2,135-size/2,size,size);
+        if(flightView===1)BrokerArt.preview(sample,key,belt.maxFit,268);
+        const name=document.createElement('b'),title=document.createElement('span');
+        name.textContent=key+'　'+tr('hull'+key);title.textContent=tr('attack'+key);
+        button.append(sample,name,title);button.onclick=()=>selectCraft(key);
+        rack.append(button);
+      }
+      ExpeditionVessel.setCraft(id,belt.maxFit);
+    }
+    for(const button of rack.children)button.setAttribute('aria-pressed',String(id===button.dataset.craft));
+    $('hangar').querySelector('small').textContent=String(FlightCraft.ids.indexOf(id)+1).padStart(2,'0')+'　/　'+FlightCraft.ids.length;
+    const f=FlightCraft.frame({...belt,sortie:{overhead:flightView===1}});
+    $('hangar').style.setProperty('--accent',FlightCraft.specs[id].color);
+    setText('frameStats',[tr('statSpeed')+' '+Math.round(100*f.speed*(driveIndex?1.5:1))+'%',tr('statArmor')+' '+f.armor,tr('statSlots')+' '+f.slots].join('　 /　 '));
+    setText('craftInfo',tr('play'+id));
+    setText('frameAbility','H　'+tr('module'+id)+' · '+skillDescription(id));
+    setText('frameTask','◇　'+tr('intel'+id));
+    if(!showroom.hidden)previewCraft();
+  }
+  function craftHud(grounded){
+    const gauge=$('craftGauge'),id=belt.craft;
+    gauge.hidden=grounded||!id||phase!=='flight';
+    if(gauge.hidden)return;
+    const config=FlightCraft.specs[id],laser=belt.laserInstalled;
+    const seconds=laser?.25:config.delay;
+    gauge.style.setProperty('--accent',config.color);
+    setText('craftGun',id+'　'+(laser?tr('laserFit'):tr('attack'+id)));
+    const dash=FlightCraft.swift(belt);
+    const marks=dash?FlightCraft.marked(belt):[];
+    const surge=id==='C'&&!laser&&belt.sortie?.encounter==='live';
+    gauge.classList.toggle('primed',!!marks.length||!!(surge&&belt.cap===config.capacity));
+    if(marks.length||surge){
+      const value=marks.length?Math.min(...marks.map(e=>e.cut.time))/config.window:
+        belt.lance?belt.lance.life/config.duration:(belt.cap||0)/config.capacity;
+      gauge.querySelector('i').style.transform='scaleX('+value+')';
+      setText('craftState',marks.length?tr('cutCount',{n:marks.length}):belt.lance?tr('surging'):
+        belt.cap===config.capacity?tr('surgeKey'):'Space  ·  '+(belt.cap||0)+' / '+config.capacity);
+      return;
+    }
+    const filled=1-Math.min(1,dash?recharge/config.recharge:belt.cooldown/seconds);
+    const charging=id==='B'&&!laser&&(keys.has(' ')||belt.charge>0)&&!belt.cooldown;
+    gauge.querySelector('i').style.transform='scaleX('+(charging?belt.charge:filled)+')';
+    const guard=belt.sortie?.block?tr('blockA'):belt.sortie?.guard?tr('guardA'):'';
+    setText('craftState',dash?((guard?guard+' · ':'')+(recharge>0?'Shift · '+recharge.toFixed(1)+' s':'Shift')):
+      charging?tr('linked',{n:belt.locks.length,limit:FlightCraft.lockLimit(belt)}):belt.pull>0?tr('pulling'):
+      belt.cooldown>.14?belt.cooldown.toFixed(1)+' s':belt.auxLaser?'L · '+tr('laserFit'):tr('holdKey'));
+  }
+  function combatHint(){
+    if(FlightCraft.swift(belt)&&flightView===1)return belt.sortie.assisted?'hyVector':'hyDrift';
+    if(FlightCraft.swift(belt))return 'hyPass';
+    return belt.craft==='C'&&!belt.laserInstalled?'hySweep':'hyEvade';
+  }
+  function setFlightMode(mode){
+    if(!mixed())return;
+    HybridFlight.switchMode(belt.sortie,mode);
+    tracking=mode==='signal';
+    levelAssist=false;
+    ping(mode==='route'?650:455);
+  }
+  function toggleFlightMode(){
+    if(onPassage())return;
+    if(!mixed()||paused||BrokerDesk.active)return;
+    if(hybridDemo&&belt.sortie.duel){returnToBay();return}
+    setFlightMode(belt.sortie.mode==='route'?'free':'route');hud();view.focus();
+  }
+  const cycleNames=Array.from({length:5},(_,i)=>tr('step'+i));
+  function cycleBrief(){
+    const {stage,scans,sales,fight,earned,water}=Voyage.cycleProgress(BrokerDesk.state);
+    const finished=trip.completed,first=!trip.seconds&&!scans&&!trip.dock;
+    const steps=$('cycleSteps').children;
+    for(let i=0;i<steps.length;i++)steps[i].dataset.status=i<stage?'past':i===stage?'now':'next';
+    $('cycleBrief').hidden=false;
+    $('game').classList.toggle('cycle-end',!!finished);
+    $('game').classList.toggle('cycle-start',first);
+    setText('cycleName',tr(finished?'complete':first?'leg0':'paused'));
+    setText('cycleLead',finished?tr('score',{time:elapsed(trip.seconds),earn:earned,cash:BrokerDesk.credits()}):
+      first?tr(mixed()?'hyLead':'lead'):$('runHint').textContent);
+    const counts=BrokerDesk.state.samples.map(r=>r.natural+r.scrap);
+    const info=[
+      tr('counts',{a:counts[0],b:counts[1]}),
+      tr('landed'),
+      fight?tr('defended',{n:fight.kills,wear:Math.round(fight.wear),r:trip.attempts}):'',
+      tr('sales',{n:sales,a:BrokerDesk.state.payments?.sold??120,b:water?.paid||0}),
+      tr('mods',{n:Math.round(player.hull)})
+    ];
+    for(let i=0;i<stage;i++)steps[i].querySelector('span').textContent=info[i];
+    setText('cycleNote',tr(saveFailed?'failed':finished?'finishNote':hybridDemo?'hyDemo':'help'));
+    $('resume').hidden=!!finished;
+    $('resumeDock').hidden=!trip.dock||!!finished;
+    $('restart').hidden=first;
+    setText('restart',tr('retry'));
+    if(first)setText('resume',tr('launch')+'　→');
+    if(finished)$('restart').focus();
+    const practice=hybridDemo&&mixed()&&belt.sortie.duel;
+    $('cycleSteps').hidden=!!practice;
+    if(practice){
+      const s=belt.sortie;
+      setText('cycleName',bossLabel(s));
+      setText('cycleLead',tr('tactic'+s.design));
+      setText('resume',tr(first?'startDuel':'resume')+'　→');
+      setText('restart',tr('bossSelect'));
+      if(s.result){
+        setText('cycleLead',tr(s.result)+'　/　'+Math.round(player.hull)+'%');
+        $('resume').hidden=true;$('restart').hidden=false;$('restart').focus();
+      }
+    }
+  }
   const voyagePort=()=>Voyage.route[trip.leg];
   const voyageTask=()=>Voyage.task(trip,BrokerDesk.state);
   let saveFailed=false,lastSave=0,resetArmed=false;
@@ -155,16 +476,25 @@
       if(trip.dock){
         initFieldKit();
         kit.region=FieldEnvironment.regions[s.port];$('helm').dataset.climate=s.port;
-        switchChart('origin-orbit.voyage.'+s.port);
+        switchChart(chartPrefix+s.port);
       }
       Object.assign(approach,s.approach);Object.assign(belt,s.belt);
+      if(belt.craft){
+        belt.maxFit=!!(hybridDemo&&belt.maxFit);
+        belt.auxLaser=belt.maxFit||!!BrokerDesk.state.shipLaser;
+        belt.laserInstalled=false;
+        ExpeditionVessel.setCraft(belt.craft,belt.maxFit);
+      }
+      if(phase!=='flight'||destination)delete belt.sortie;
+      else if(belt.sortie&&s.tracking)HybridFlight.switchMode(belt.sortie,'signal');
+      HybridFlight.channel(belt,s.player);
       player={...s.player};groundMotion=structuredClone(s.motion);corridor={...s.corridor};
       ({clock,shipSeconds,flightView,detected,tracking,engine,pitchRate,turnSpeed,strafe,
         levelAssist,burstTime,recharge,boostGlow,chaseYaw}=s);
     }else return;
     // Hold simulation until the pilot has control, including on a slow first frame.
     lastSave=trip.seconds;pause(true);
-    setText('resume',groundTrial?'방어전 이어하기':'비행 이어하기');
+    if(!cycle||trip.seconds)setText('resume',tr(groundTrial?'battle':'flight'));
   }
   function saveVoyage(){
     if(!trip)return;
@@ -176,6 +506,7 @@
     }
     trip.cargo={...belt.cargo};trip.engine=driveIndex;
     if(onGround()||(landing()&&groundMotion.contact&&groundMotion.settled>.55))trip.hull=player.hull;
+    if(passage){lastSave=trip.seconds;return}
     try{
       trip.resume=captureProgress();
       saveFailed=!BrokerDesk.checkpoint();
@@ -192,9 +523,9 @@
   }
   function startDefense(saved=null){
     PlanetSurface.setArena(Battlefields.forLeg(trip.leg));
-    if(PlanetSurface.arena)switchChart('origin-orbit.voyage.arena.'+trip.leg);
+    if(PlanetSurface.arena)switchChart(chartPrefix+'arena.'+trip.leg);
     keys.clear();releaseStick();setOverview(false);showSuitDetails(false);
-    const mission={saved,v:trip,region:FieldEnvironment.regions[voyagePort()],save:saveVoyage,success(b){
+    const mission={saved,v:trip,rules:campaign?Contracts.rules(trip):null,region:FieldEnvironment.regions[voyagePort()],save:saveVoyage,success(b){
       if(trip.fights.length!==trip.leg||!Voyage.reportReady(b))return;
       const reports=Voyage.reports(b);
       trip.buffer=false;
@@ -207,7 +538,7 @@
       }
       keys.clear();groundTrial=null;
       PlanetSurface.setArena(null);
-      switchChart('origin-orbit.voyage.'+voyagePort());
+      switchChart(chartPrefix+voyagePort());
       $('gasHUD').hidden=$('waveMix').hidden=true;
       $('helm').classList.remove('probe-ground');
       player.hull=Math.min(100,player.hull+35);
@@ -226,6 +557,13 @@
   }
   function taskTarget(){
     const task=voyageTask();
+    // The west-bank house and canopy posts obstruct the direct bearing.
+    // Point at the west entrance until the pilot can take the market aisle.
+    if(cycle&&phase==='field'&&home.x<17&&home.y<17&&
+       ((task==='trade'&&player.x<20&&player.y<15.6)||
+        (task==='depart'&&player.x>20&&!canBoard()))){
+      return {x:18.6,y:17.45,label:'시장 서쪽 통로',via:true};
+    }
     if(task==='trade')return outposts[voyagePort()];
     const key=voyagePort()+'/'+task;
     if(task==='liquid'||task==='vent'){
@@ -239,28 +577,30 @@
     const task=voyageTask(),next=Voyage.route[trip.leg+1],b=groundTrial?.battle;
     const name=FieldEnvironment.regions[destination||regionId()].name;
     const leg=(destination||regionId()!==voyagePort())?Math.min(3,trip.leg+1):trip.leg;
-    const title=(leg+1)+' / 4　'+Voyage.titles[leg];
+    const progress=cycle?Voyage.cycleProgress(BrokerDesk.state):null;
+    const title=cycle?(trip.completed?tr('complete'):(progress.stage+1)+' / 5　'+cycleNames[progress.stage]):(leg+1)+' / 4　'+tr('leg'+leg);
     const total=trip.fights.reduce((n,f)=>n+f.kills,0);
     const summary=Voyage.time(trip.seconds)+' · '+total+'기 격파 · 잔액 '+BrokerDesk.credits()+' 아크';
-    setText('title',saveFailed?'저장 실패 · 브라우저 저장소 확인':name+'　/　'+Voyage.time(trip.seconds)+'　/　'+BrokerDesk.credits()+' 아크');
+    setText('title',saveFailed?tr('failed'):tr('status',{place:tr(destination||regionId()),time:elapsed(trip.seconds),cash:BrokerDesk.credits()}));
     setText('runTitle',title);
     let hint=$('hint').textContent;
     if(b){
       hint=b.mode==='ready'?Battlefields.sites[trip.leg].name+' · 왼쪽 장비함 E / W로 출입문까지 이동 → E로 열고 경사로로 나가기':
         b.mode==='lost'?'우주복 파손 · E로 이번 방어전 재도전 · 장비함과 G 순간 방어를 활용하세요':b.mode==='won'?(Voyage.reportReady(b)?'조사 성공 · E로 정보를 보관하고 마을로 이동':Voyage.surveyText(b)):
-        b.swarm.clock<20?'전장 외곽을 수색해 장비함 발견 · 가까이서 E로 장비와 전지 획득 · 청록 점선 G 방어 / 붉은 실선 회피':
+        b.swarm.clock<20?'전장 외곽의 장비함에서 E로 보급 · '+BankSignals.legend:
+        b.rules?.drain?'방전 지대 · 시료 회수 시 전지만 충전':
         b.swarm.clock%24<12?['보호막 45% 미만 · 시료 10개당 +'+Voyage.recoveryRate(b.kit)+'% 복구 · 중보스 격파 후 자동 분석','빙결 지대 · 얼음 위에서 군집이 느려집니다. 빙판 너머로 유인하세요.','고압 분출구 · 주황빛이 모이면 가스가 분출하며 적을 밀어냅니다.','양쪽에서 군집이 접근합니다. 측면을 확인하세요.'][trip.leg]:
-        '청록 점선은 G로 방어 · 붉은 실선은 회피 · 장비함 E · 시료를 모아 보호막과 전지 충전';
+        BankSignals.legend+' · 시료를 모아 보호막과 전지 충전';
     }else if(landing()&&destination){
       const g=groundMotion,h=Lander.altitude(g.alt),angle=Math.round(g.pitch*180/Math.PI);
       hint=h<65?name+'행 · R로 65 m까지 상승':
         h<93000?(angle<25?'S로 기수를 25~35°까지 들고 Space로 가속':angle>35?'W로 기수를 조금 낮추세요':'Space 유지 · 100 km 부근에서 W로 수평 전환'):
         'Space 유지 · W/S로 기수 ±20°와 상승 경로 0~14° 유지';
     }else if(landing()&&groundMotion.contact&&!destination&&groundMotion.settled>.55){
-      hint=trip.fights[trip.leg]?'E로 다시 하선 · 함선 옆에서 E로 시료실 열기':Battlefields.sites[trip.leg].name+' 방어 · E로 후방 장비실에 입장 · 접지 지점 자동 저장';
+      hint=trip.fights[trip.leg]?'E로 다시 하선 · 함선 옆에서 E로 시료실 열기':passage?RouteChart.label('touch'):cycle?tr('cabin'):Battlefields.sites[trip.leg].name+' 방어 · E로 후방 장비실에 입장 · 접지 지점 자동 저장';
       setText('act',trip.fights[trip.leg]?'E · 하선':'E · 장비실');
     }else if(landing()&&!groundMotion.contact&&!groundMotion.abort){
-      hint='X로 감속하며 V로 하강 · 지면 근처에서는 Shift + V로 천천히 접지';
+      hint=tr('descend');
     }else if(phase==='field'){
       const goal=taskTarget(),d=dist(player,goal);
       const a=Math.atan2(goal.y-player.y,goal.x-player.x)-groundMotion.yaw;
@@ -271,12 +611,73 @@
         goal.label==='선내 시료실'?'E로 시료실 열고 성분 분석':goal.label+' · 4번 채집기로 F 길게';
       hint=goalText+'　/　'+bearing;
       if(!$('fieldLab').hidden)hint=task==='depart'?($('labSite').value===next?Voyage.clearance(trip,BrokerDesk.state,next,kit.mods)||'개조 확인 완료 · 아래의 항로 설정 버튼으로 조종석 탑승':'항해 목적지에서 '+FieldEnvironment.regions[next].name+' 선택 · 환경에 맞게 개조 후 탑승'):task==='trade'?'현재 행성에서 하선 · '+trade:'시료를 분석한 뒤 현재 행성에서 다시 하선하세요.';
-      if(task==='done')hint='순환 항해 완료　'+summary+' · 자유 탐사 가능';
+      if(task==='done'){
+        settleRisk();
+        hint='순환 항해 완료　'+summary+' · '+RiskMenu.t('unlock')+' '+Contracts.limit();
+      }
       setText('fieldTask',goalText);setText('fieldContract',title);
       $('surveyEvidence').hidden=$('fieldProof').hidden=true;
     }
+    if(cycle){
+      if(phase==='flight'&&!tracking&&!trip.completed){
+        const target=firstSurvey()||approach;
+        const angle=Math.atan2(target.y-player.y,target.x-player.x)-player.a;
+        const turn=Math.atan2(Math.sin(angle),Math.cos(angle))*180/Math.PI;
+        if(Math.abs(player.z)>24||Math.abs(player.vz)>8){
+          hint=tr(levelAssist||flightView===1?'leveling':'level',{d:OrbitNav.distance(Math.abs(player.z)*OrbitNav.kmPerUnit)});
+        }else if(firstSurvey()&&dist(player,target)<=RouteSurvey.reach)hint=tr('measure');
+        else if(Math.abs(turn)>18)hint=tr('turn',{key:turn>0?'D':'A',n:Math.round(Math.abs(turn))});
+        else hint=tr(firstSurvey()?'scan':'approach');
+      }
+      if(b?.mode==='combat'&&b.swarm.clock<20)hint=tr('collect');
+      if(phase==='field'&&task==='trade'&&!b&&$('fieldLab').hidden){
+        const stock=[!BrokerDesk.state.sold&&'파편 수',!progress.water?.sold&&'원수 채취 지점'].filter(Boolean);
+        hint=hint.replace('파편 수와 원수 채취 지점',stock.join('와 '));
+      }
+      if(!b&&phase==='field'&&task==='depart'&&$('fieldLab').hidden)
+        hint=hint.replace('네브행 · E로 시료실에서 항로 설정','함선으로 복귀 · E 시료실 · 네브 선택 후 단열층과 단열 호스 장착');
+      if(phase==='field'&&!b&&$('fieldLab').hidden&&taskTarget().via){
+        hint='시장 서쪽 통로를 따라 '+(task==='trade'?'루안에게 이동':'함선으로 복귀')+'　/　'+hint.split('　/　').at(-1);
+        setText('fieldTask','시장 서쪽 통로');
+      }
+    }
+    if(cycle&&trip.completed)hint=tr('complete');
+    const sortie=mixed();
+    $('flightMode').hidden=!sortie;
+    if(sortie){
+      const auto=sortie.mode==='route',site=firstSurvey();
+      const inRange=site&&HybridFlight.distance(player,site)<=RouteSurvey.reach;
+      const mode=auto?'hyRoute':tracking?'hySignal':sortie.mode==='combat'?'hyFight':'hyFree';
+      const stage=site?tr('hyScan',{n:BrokerDesk.state.samples.length+1}):tr('slo');
+      setText('runTitle',tr(mode,{n:sortie.enemies.length})+'　/　'+stage);
+      setText('flightMode',tr(auto?'hyOff':'hyOn'));
+      hint=sortie.hit?tr('hyHit',{n:player.hull}):inRange?tr('hyRead'):tracking?tr('hyLocate'):
+        !auto?tr(sortie.mode==='combat'?combatHint():sortie.encounter==='clear'?'hyClear':'hyManual'):
+        detected&&!surveyed?tr('hyFork'):tr('hyHelm');
+      setText('ad',tr(auto?'hySide':'hyTurn'));
+      setText('ws',tr(auto?'hyThrottle':'hyThrust'));
+      setText('gunFit',tr(belt.laserInstalled?'hyHold':'play'+belt.craft));
+    }
     setText('runHint',hint);
     setText('objective',title);setText('hint',hint);
+    if(sortie?.duel){
+      setText('runTitle',tr('bossDuel')+'　/　'+bossLabel(sortie));
+      setText('objective',bossLabel(sortie));
+      setText('flightMode','T　'+tr('bossSelect'));
+      setText('runHint',tr('tactic'+sortie.design));setText('hint',tr('tactic'+sortie.design));
+    }
+    if(onPassage()){
+      const id=passage.target||SloRoute.current(passage).id;
+      const d=OrbitNav.leg(player,passage.graph[id],id==='slo'?entryRadius:0);
+      const fighting=passage.mode==='fight',name=RouteChart.label(id);
+      const info=fighting&&id==='flag'?tr('tactic'+passage.boss):RouteChart.label(passage.exit?'enterGate':fighting?'fight':'fly');
+      $('flightMode').hidden=true;
+      setText('title',tr('sloRoute')+'　/　'+belt.craft+' · '+tr('hull'+belt.craft));
+      const targetName=id==='flag'?bossLabel({design:passage.boss}):RouteChart.label(passage.pool[id]||'pass');
+      setText('runTitle',passage.exit?sortie.clearNotice:name+'　'+(fighting?targetName:OrbitNav.distance(d.km)));
+      setText('runHint',info);setText('objective',name);setText('hint',info);
+      $('act').disabled=true;$('openDesk').disabled=true;
+    }
     if(paused)setText('voyageSummary',summary+' · 재도전 '+trip.attempts+'회　/　'+(saveFailed?'저장 실패':(trip.resume?'현재 진행 위치 저장됨':'마지막 접지 지점까지 저장됨')));
   }
   const riverRun=entryScene==='slo-run';
@@ -289,6 +690,7 @@
   }
   $('surveyBearing').onclick=switchBearing;
   if(trip){
+    if(cycle)$('game').classList.add('cycle');
     $('voyageStart').hidden=true;$('voyageSummary').hidden=false;
     $('resumeDock').hidden=false;$('resumeDock').onclick=()=>{
       removeEventListener('pagehide',saveVoyage);
@@ -299,11 +701,12 @@
   if(trip||riverRun||surveyRun){
     $('runOrders').hidden=false;$('game').classList.add('river-run');
   }
-  if(riverRun||entryScene==='landing'||entryScene==='takeoff')flightView=3;
+  if(riverRun||(cycle&&!hybridDemo)||entryScene==='landing'||entryScene==='takeoff')flightView=3;
   if(entryScene==='ship-modules')flightView=2;
   if(surveyRun)flightView=2;
   if(new URLSearchParams(location.search).get('view')==='2d')flightView=1;
   if(new URLSearchParams(location.search).get('view')==='3d')flightView=3;
+  if(passage)flightView=1;
   function warmOverhead(){
     const prepare=()=>{if(flightView===1)TopDownEntry.prepare(regionId()==='slo')};
     if(window.requestIdleCallback)window.requestIdleCallback(prepare,{timeout:1500});else setTimeout(prepare,0);
@@ -314,7 +717,7 @@
   let mapOpen=true;
   try{mapOpen=localStorage.getItem('fieldMinimapOpen')!=='0'}catch{}
   const chartStore=()=>trip?localStorage:sessionStorage;
-  const mainChart=trip?'origin-orbit.voyage.slo':riverRun?'origin-orbit.slo.run-chart':'origin-orbit.slo.surface-chart.v1';
+  const mainChart=trip?chartPrefix+'slo':riverRun?'origin-orbit.slo.run-chart':'origin-orbit.slo.surface-chart.v1';
   let chartKey=mainChart;
   let exploredGround=new SurfaceChart(PlanetSurface.fieldLabelRange),chartDirty=false,lastChartSave=0;
   try{if(!riverRun)exploredGround.restore(JSON.parse(chartStore().getItem(chartKey)))}catch{}
@@ -340,9 +743,11 @@
   }
   $('suitToggle').onclick=()=>showSuitDetails($('suitDetails').hidden);
   const compactDeck=matchMedia('(max-width: 1050px), (max-height: 580px), (orientation: portrait)');
-  let flightDeckChoice=null,fieldDeckOpen=false,deckGround=null;
+  let flightDeckChoice=null,fieldDeckOpen=false,deckGround=null,combatDeckOpen=false,deckCombat=false;
   function syncDeck(){
-    const ground=onGround(),open=ground?fieldDeckOpen:(flightDeckChoice??!compactDeck.matches);
+    const ground=onGround();
+    deckCombat=!!mixed()&&OrbitFeedback.active(player,belt);
+    const open=ground?fieldDeckOpen:deckCombat?combatDeckOpen:(flightDeckChoice??!compactDeck.matches);
     deckGround=ground;
     $('helm').classList.toggle('deck-open',open);
     $('instrumentDeck').hidden=!open;
@@ -352,7 +757,9 @@
   compactDeck.addEventListener('change',syncDeck);
   $('fieldDeck').onclick=()=>{
     const open=$('instrumentDeck').hidden;
-    if(onGround())fieldDeckOpen=open;else flightDeckChoice=open;
+    if(onGround())fieldDeckOpen=open;
+    else if(deckCombat)combatDeckOpen=open;
+    else flightDeckChoice=open;
     syncDeck();
   };
   function setDial(id,level,value){
@@ -360,6 +767,7 @@
     if(dial.dataset.reading===value)return;
     dial.dataset.reading=value;
     const meter=$(id+'Meter');
+    if(id==='shield')$('suitToggle').style.setProperty('--sweep',Math.max(0,Math.min(100,level*100))+'%');
     if(meter){
       meter.style.setProperty('--level',Math.max(0,Math.min(100,level*100))+'%');
       meter.querySelector('b').textContent=value;
@@ -402,6 +810,9 @@
   $('mapToggle').onclick=toggleMap;
   $('mapZoom').onclick=()=>{setOverview(!overview);hud();view.focus()};
   function drawFieldMap(position,heading,ship,goal){
+    const circular=!!groundTrial?.battle?.swarm&&!groundTrial.battle.practice&&!overview;
+    const height=circular?mapCanvas.width:234;
+    if(mapCanvas.height!==height)mapCanvas.height=height;
     const w=mapCanvas.width,h=mapCanvas.height;
     const bounds=exploredGround.bounds;
     const cx=overview?(bounds.left+bounds.right)/2:position.x,cy=overview?(bounds.top+bounds.bottom)/2:position.y;
@@ -410,7 +821,7 @@
     const sx=x=>w/2+(x-cx)*scale,sy=y=>h/2+(y-cy)*scale;
     const ctx=mapCtx;
     // Clip the entire geographical layer, including marker outlines, to explored ground.
-    ctx.fillStyle='#0b131a';ctx.fillRect(0,0,w,h);
+    ctx.fillStyle=circular?'#071526':'#0b131a';ctx.fillRect(0,0,w,h);
     ctx.save();ctx.beginPath();
     for(const [y,spans] of exploredGround.rows){
       if(sy(y+1)<0||sy(y)>h)continue;
@@ -418,7 +829,7 @@
         if(sx(right)>0&&sx(left)<w)ctx.rect(sx(left),sy(y),(right-left)*scale,scale);
       }
     }
-    ctx.clip();ctx.fillStyle='#284347';ctx.fillRect(0,0,w,h);
+    ctx.clip();ctx.fillStyle=circular?'#1b4456':'#284347';ctx.fillRect(0,0,w,h);
     const step=10**Math.ceil(Math.log10(32/scale));
     ctx.strokeStyle='#3b585b';ctx.lineWidth=1;ctx.beginPath();
     for(let x=Math.floor((cx-w/2/scale)/step)*step;sx(x)<w;x+=step){ctx.moveTo(sx(x),0);ctx.lineTo(sx(x),h)}
@@ -467,7 +878,7 @@
     ctx.save();ctx.translate(sx(position.x),sy(position.y));ctx.rotate(heading);
     ctx.beginPath();ctx.moveTo(11,0);ctx.lineTo(-7,-7);ctx.lineTo(-4,0);ctx.lineTo(-7,7);ctx.closePath();
     ctx.fillStyle='#91ffdc';ctx.fill();ctx.strokeStyle='#163833';ctx.lineWidth=2;ctx.stroke();ctx.restore();
-    ctx.font='bold 19px monospace';ctx.fillStyle='#d4e7e4';ctx.fillText('N ↑',9,21);
+    if(!circular){ctx.font='bold 19px monospace';ctx.fillStyle='#d4e7e4';ctx.fillText('N ↑',9,21)}
   }
   let stick=null;
   let missileCursor=null;
@@ -479,12 +890,12 @@
   }
   function updateMissilePoint(){
     if(!missileCursor)return;
-    const scale=Math.min(view.width/660,view.height/600);
+    const scale=Math.min(view.width/660,view.height/600)*(flightView===1?orbitZoom:1);
     const x=500+(missileCursor.u-.5)*view.width/scale,y=300+(missileCursor.v-.5)*view.height/scale;
     const kick=belt.impact*18;
     belt.aimPoint=flightView===1?{x:player.x+lookX+x-500-Math.sin(clock*95)*kick,
       y:player.y+lookY+y-300-Math.cos(clock*83)*kick,z:player.z}:
-      SpatialFlight.aimPoint(player,flightView,chaseYaw,boostGlow,entryScene==='ship-modules',x,y,missileCursor.depth);
+      SpatialFlight.aimPoint(player,flightView,chaseYaw,boostGlow,entryScene==='ship-modules',x,y,missileCursor.depth,belt.sortie?.blend,belt.sortie?.focus);
     const p=belt.aimPoint;
     setText('aimDistance',p?'거리 '+OrbitNav.distance(Math.hypot(p.x-player.x,p.y-player.y,p.z-player.z)*OrbitNav.kmPerUnit):'시야 밖');
   }
@@ -565,6 +976,13 @@
     }
   }
   function fitWeapon(id){
+    if(trip){
+      belt.auxLaser=!!belt.maxFit||!!BrokerDesk.state.shipLaser||!!passage?.rewards.includes('laser');
+      if(id==='laser')id='popgun';
+    }
+    if(belt.laserInstalled!==(id==='laser')){
+      if(belt.craft)FlightCraft.equip(belt,belt.craft);
+    }
     belt.laserInstalled=id==='laser';
     ExpeditionVessel.setWeapon(id);
     for(const button of fittingControls.querySelectorAll('[data-weapon]')){
@@ -580,23 +998,44 @@
     showFitting(button.dataset.fitting);view.focus();draw();
   };
   function chooseView(n){
+    if(onPassage())return;
     if(onGround()||landing())return;
     clearMissileAim();
     flightView=n;chaseYaw=player.a;
+    if(belt.sortie)belt.sortie.overhead=n===1;
     if(n===1)warmOverhead();
     for(const b of viewButtons)b.setAttribute('aria-pressed',String(Number(b.dataset.view)===n));
     if(!paused)view.focus();
     draw();
   }
   for(const b of viewButtons)b.onclick=()=>chooseView(Number(b.dataset.view));
+  function useSystem(){
+    if(paused||phase!=='flight'||missileCursor||!FlightCraft.activate(belt,player))return;
+    if(belt.craft==='A'){
+      const cooldown=recharge;
+      burstTime=recharge=0;
+      boost();
+      recharge=cooldown;
+    }else{
+      const cue={B:'tune',C:'primed',D:'salvage',F:'resonate',G:'rush',H:'tune',I:'nova',J:'shear',K:'snap',L:'chime'};
+      effect(cue[belt.craft]);
+    }
+    message(tr('module'+belt.craft)+' · '+skillDescription(belt.craft));hud();
+  }
   function boost(){
     if(paused||onGround()||landing()||recharge>0||burstTime>0||!player.hull)return;
-    const limit=drives[driveIndex].limit,cp=Math.cos(player.pitch);
+    const limit=FlightCraft.drive(belt,drives[driveIndex]).limit,cp=Math.cos(player.pitch);
     const nx=Math.cos(player.a)*cp,ny=Math.sin(player.a)*cp,nz=Math.sin(player.pitch);
     const forward=player.vx*nx+player.vy*ny+player.vz*nz;
-    const kick=Math.min(limit*1.2,Math.max(0,limit*3.6-forward));
+    const dash=FlightCraft.swift(belt)&&belt.sortie?.mode==='combat';
+    const kick=Math.min(limit*(dash?1.66:1.2),Math.max(0,limit*(dash?OrbitNav.dashLimit:3.6)-forward));
     player.vx+=nx*kick;player.vy+=ny*kick;player.vz+=nz*kick;
-    burstTime=1.45;recharge=5.45;effect('boost');
+    if(FlightCraft.swift(belt)){
+      FlightCraft.ignite(belt);
+      burstTime=dash&&belt.sortie.assisted&&flightView===1?.28:FlightCraft.specs.A.burn;recharge=FlightCraft.specs.A.recharge;
+    }else{burstTime=1.45;recharge=5.45}
+    effect('boost');
+    if(dash)effect('rush');
   }
   function upgradeDrive(){
     if(paused||phase!=='flight'||driveIndex!==0||belt.cargo.합금+belt.cargo.철니켈<driveCost)return;
@@ -718,22 +1157,108 @@
       if(kind==='break'){layer('noise',2800,280,.29,.28,.026);layer('triangle',410,71,.27,.13,.035)}
     }
   }
+  // Mechanical transients and a low, longer pressure tail. Keep noise out of
+  // the simulation RNG and leave headroom for several simultaneous contacts.
+  function hullSound(kind,t,out){
+    const layers={
+      counter:[[0,3900,580,.11,.21],[.018,510,75,.38,.21],[.076,1920,370,.18,.069]],
+      nova:[[0,1380,140,.23,.23],[.025,370,56,.63,.26],[.103,2680,510,.29,.078]],
+      rupture:[[0,2180,215,.16,.16],[.057,640,68,.47,.24],[.16,3700,510,.19,.088],[.23,590,98,.31,.125]],
+      snap:[[0,5010,752,.067,.21],[.016,860,102,.27,.16]],
+      ripple:[[0,1230,220,.126,.113]]
+    }[kind];
+    if(!layers)return;
+    let seed=719;
+    for(const [delay,from,to,len,level] of layers){
+      const start=t+delay,filter=audio.createBiquadFilter(),env=audio.createGain();
+      const noise=audio.createBufferSource(),buffer=audio.createBuffer(1,Math.ceil(len*audio.sampleRate),audio.sampleRate);
+      const data=buffer.getChannelData(0);
+      for(let i=0;i<data.length;i++)data[i]=(seed=Math.imul(seed,16807))/2147483648;
+      noise.buffer=buffer;filter.type='bandpass';filter.Q.value=.65;
+      filter.frequency.setValueAtTime(from,start);
+      filter.frequency.exponentialRampToValueAtTime(to,start+len*.85);
+      env.gain.setValueAtTime(0,start);env.gain.linearRampToValueAtTime(level,start+.002);
+      env.gain.exponentialRampToValueAtTime(level*.41,start+len*.29);
+      env.gain.exponentialRampToValueAtTime(.0001,start+len);
+      noise.connect(filter);filter.connect(env);env.connect(out);noise.start(start);
+    }
+  }
   function effect(kind,weapon,enhanced=false){
     if(!sound||!audio)return;
-    if(waveMix?.effect(kind,weapon,enhanced))return;
-    if(waveMix&&kind==='collect'){waveMix.cue('pickup');return}
+    if(mixed()&&orbitMix?.effect(kind,weapon,belt.laserInstalled?null:belt.craft))return;
+    if(groundAudio()?.effect(kind,weapon,enhanced))return;
+    if(['recall','snap','primed','surge','sear','parry','shear','pierce','rupture','discharge','rush','evade','counter','nova','ripple','perfect'].includes(kind)){
+      const cues={
+        perfect:[[0,2350,285,.125,.062],[.014,110,49,.22,.13],[.06,587,587,.27,.07],[.122,880,880,.32,.062],[.176,1175,1175,.5,.05]],
+        evade:[[0,480,1450,.16,.056],[.049,1050,1890,.23,.034],[0,176,59,.2,.09]],
+        ripple:[[0,690,145,.12,.069],[.003,163,72,.24,.122]],
+        counter:[[0,2260,153,.13,.07],[0,218,40,.29,.18],[.029,120,61,.32,.1],[.037,1300,670,.18,.046],[.062,249,94,.36,.085]],
+        nova:[[0,144,39,.57,.182],[0,815,97,.25,.05],[.04,171,71,.32,.09],[.083,302,82,.57,.086]],
+        rush:[[0,228,54,.24,.12],[0,94,220,.44,.046],[.052,482,104,.42,.032]],
+        shear:[[0,4170,340,.075,.078],[.004,231,43,.28,.18],[.018,1690,302,.18,.06],[.052,118,38,.38,.14],[.068,3130,1550,.24,.024]],
+        pierce:[[0,2340,180,.066,.073],[.003,172,44,.16,.132],[.026,849,283,.1,.036]],
+        rupture:weapon==='frigate'||weapon==='flagship'?
+          [[0,410,98,.16,.11],[.076,550,74,.18,.1],[.15,240,42,.48,.21],[.156,890,87,.28,.078],[.22,112,33,.76,.15]]:
+          weapon==='salvo'?[[0,1630,138,.11,.081],[.072,264,47,.3,.159],[.108,1270,104,.14,.083],[.119,152,36,.37,.134]]:
+          weapon==='field'?[[0,180,1180,.13,.068],[.13,750,73,.18,.093],[.134,148,40,.44,.17],[.14,1600,860,.35,.042]]:
+          [[0,820,122,.09,.085],[.035,330,57,.22,.15],[.053,112,35,.49,.16],[.092,780,80,.23,.045]],
+        discharge:[[0,922,133,.048,.043],[0,246,67,.115,.089]],
+        parry:[[0,1350,280,.18,.06],[.025,260,1650,.34,.048],[0,133,46,.32,.115]],
+        recall:[[0,150,1040,.18,.061],[.045,330,1680,.15,.04]],
+        snap:[[0,206,35,.34,.145],[.014,2520,180,.156,.046],[.043,790,64,.31,.068]],
+        primed:[[0,660,660,.14,.044],[.082,990,990,.24,.045],[.15,1320,1320,.24,.024]],
+        surge:[[0,490,66,.86,.074],[0,1460,156,.23,.044],[.026,90,51,.92,.12],[.03,155,92,.82,.044]],
+        sear:[[0,223,45,.22,.08],[.012,820,64,.14,.04]]
+      };
+      const out=audioOutput(),t=audio.currentTime;
+      hullSound(kind,t,out);
+      if(kind==='shear'||kind==='rush'){
+        const slash=kind==='shear',len=slash?.17:.56;
+        const buffer=audio.createBuffer(1,Math.ceil(len*audio.sampleRate),audio.sampleRate);
+        const samples=buffer.getChannelData(0);
+        // Local noise avoids changing asteroid generation when audio is enabled.
+        let seed=817;
+        for(let i=0;i<samples.length;i++)samples[i]=((seed=Math.imul(seed,16807))|0)/2147483648;
+        const noise=audio.createBufferSource(),tone=audio.createBiquadFilter(),env=audio.createGain();
+        noise.buffer=buffer;tone.type='bandpass';tone.Q.value=slash?1.1:.7;
+        tone.frequency.setValueAtTime(slash?6600:440,t);
+        tone.frequency.exponentialRampToValueAtTime(slash?1830:2400,t+len*.34);
+        tone.frequency.exponentialRampToValueAtTime(slash?480:180,t+len);
+        env.gain.setValueAtTime(0,t);env.gain.linearRampToValueAtTime(slash?.22:.105,t+(slash?.004:.12));
+        env.gain.exponentialRampToValueAtTime(.0001,t+len);
+        noise.connect(tone);tone.connect(env);
+        if(slash&&audio.createStereoPanner){
+          const pan=audio.createStereoPanner();pan.pan.value=.58*(weapon||0);
+          env.connect(pan);pan.connect(out);
+        }else env.connect(out);
+        noise.start(t);
+      }
+      for(const [delay,f,to,len,volume] of cues[kind]){
+        const osc=audio.createOscillator(),env=audio.createGain(),start=t+delay;
+        osc.type=kind==='primed'||f<245?'sine':'triangle';
+        osc.frequency.setValueAtTime(f,start);osc.frequency.exponentialRampToValueAtTime(to,start+len);
+        env.gain.setValueAtTime(0,start);env.gain.linearRampToValueAtTime(volume,start+Math.min(.008,len*.04));
+        if(kind==='surge'&&len>.5)env.gain.linearRampToValueAtTime(volume*.68,start+len*.8);
+        env.gain.exponentialRampToValueAtTime(.0001,start+len);
+        osc.connect(env);env.connect(out);osc.start(start);osc.stop(start+len);
+      }
+      return;
+    }
+
+    if(groundAudio()&&kind==='collect'){waveMix.cue('pickup');return}
     if(['hatch','deckStep','locker','brineHit','crystalHit','plateHit','guard','deflect','spark','resonate','echo'].includes(kind)){weaponSound(kind);return}
     if(['baton','launcher','auger','scatter','lance','hush','pulse'].includes(weapon)){weaponSound(kind,weapon,enhanced);return}
-    const tones={hatch:[142,54,.82],locker:[230,95,.16],pop:[265,84,.075],pulse:[1000,145,.15],missile:[130,610,.28],shock:[120,27,.48],hit:[620,118,.12],break:[185,30,.35],impact:[90,30,.25],touchdown:[85,32,.17],collect:[640,980,.09],boost:[52,176,.95],drill:[170,66,.16],swing:[230,49,.18]};
+    const tones={chime:[1120,660,.34],ratchet:[1700,430,.06],crush:[360,39,.29],slice:[1450,80,.29],ripple:[730,172,.095],tune:[295,960,.55],salvage:[166,32,.36],hatch:[142,54,.82],locker:[230,95,.16],pop:[265,84,.075],pulse:[1000,145,.15],missile:[130,610,.28],shock:[120,27,.48],hit:[620,118,.12],break:[185,30,.35],impact:[90,30,.25],touchdown:[85,32,.17],collect:[640,980,.09],boost:[52,176,.95],drill:[170,66,.16],swing:[230,49,.18]};
     const [from,to,duration]=tones[kind],now=audio.currentTime;
     const osc=audio.createOscillator(),gain=audio.createGain();
     osc.type=kind==='pulse'?'sawtooth':kind==='collect'?'sine':'triangle';osc.frequency.setValueAtTime(from,now);osc.frequency.exponentialRampToValueAtTime(to,now+duration);
     gain.gain.setValueAtTime(.07,now);gain.gain.exponentialRampToValueAtTime(.001,now+duration);
     osc.connect(gain);gain.connect(audioOutput());osc.start(now);osc.stop(now+duration);
-    if(kind==='break'||kind==='hit'||kind==='boost'||kind==='shock'||kind==='hatch'){
+    if(kind==='break'||kind==='hit'||kind==='boost'||kind==='shock'||kind==='hatch'||kind==='salvage'){
       const buffer=audio.createBuffer(1,Math.ceil(duration*audio.sampleRate),audio.sampleRate);
       const data=buffer.getChannelData(0);
-      for(let i=0;i<data.length;i++)data[i]=(Math.random()*2-1)*(1-i/data.length)**3;
+      let seed=391;
+      for(let i=0;i<data.length;i++)data[i]=((seed=Math.imul(seed,16807))/2147483648)*(1-i/data.length)**3;
       const noise=audio.createBufferSource(),filter=audio.createBiquadFilter();
       noise.buffer=buffer;filter.type='lowpass';filter.frequency.value=kind==='break'?1800:3400;
       noise.connect(filter);filter.connect(gain);noise.start(now);
@@ -832,9 +1357,11 @@
   }
   function makeDefense(mission){return GasDefense.init(keys,strike=>strike?effect('shock'):ping(238),(weapon,enhanced)=>effect('pulse',weapon,enhanced),(enhanced,id)=>effect('swing',id||'baton',enhanced),(kind,impact)=>{if(!impact||!sound||!waveMix?.hit(impact))effect(kind)},(id,side)=>waveMix?.cue(id,side),mission)}
   function reset(){
+    CrewHud.close();
+    SurfaceHud.close();
     groundTrial=entryScene==='gas-defense'?makeDefense():entryScene==='trike'?SloTrike.init(keys):entryScene==='crawler'?SloCrawler.init(keys):entryScene==='probe-surface'?ProbeSurface.init():null;
-    $('waveMix').hidden=!groundTrial?.battle?.swarm;
-    if(groundTrial?.battle?.swarm)SloSoundtrack.preload();
+    $('waveMix').hidden=!groundTrial?.battle?.enemies;
+    if(groundTrial?.battle?.enemies)SloSoundtrack.preload();
     $('helm').classList.toggle('probe-ground',!!groundTrial);
     $('gasHUD').hidden=entryScene!=='gas-defense';
     $('probeGround').hidden=entryScene!=='probe-surface';
@@ -851,10 +1378,17 @@
     releaseStick();orbitPitchLatch=false;
     detected=tracking=surveyed=fieldRoute=false;
     belt=new DebrisField();fitWeapon(BrokerDesk.state.shipLaser?'laser':'popgun');driveIndex=BrokerDesk.state.drive?1:0;turnSpeed=beltNotice=0;
+    if(trip){
+      FlightCraft.equip(belt,trip.craft||(!trip.seconds&&!trip.dock?preferences.craft:'C'));
+      trip.craft=belt.craft;
+      belt.fireModes={main:false,laser:true,missile:false,drone:true,...preferences.fireModes};
+      ExpeditionVessel.setCraft(belt.craft);
+    }
     selectedProbe=ScoutProbes.types[0];probeOpen=entryScene==='probe-link';probeLinked=false;probeDeployed=false;probeFrameAt=-1;
     burstTime=recharge=lookX=lookY=boostGlow=strafe=chaseYaw=0;
+    orbitZoom=1;
     paused=false;near=null;burn=false;keys.clear();$('logs').replaceChildren();
-    $('overlay').hidden=true;$('pause').textContent='Ⅱ 일시정지';message('항해 일지 · 슬로 보급처 위치를 지도에 표시했습니다.');
+    $('overlay').hidden=true;$('pause').textContent='Ⅱ '+tr('pause');message('항해 일지 · 슬로 보급처 위치를 지도에 표시했습니다.');
     const inspect=entryScene==='ship-modules';
     fittingControls.hidden=!inspect;
     showFitting(surveyRun&&BrokerDesk.state.surveyHull?'surveyor':inspect?'base':null);
@@ -914,11 +1448,22 @@
     }
     else if(entryScene==='takeoff'){phase='landing';player.x=player.y=0;Lander.plant(groundMotion,player,PlanetSurface.landingHeight);message('AI · 착륙 다리 네 곳 접지. R을 눌러 이륙하세요.')}
     else if(trip){
+      if(!trip.dock&&!trip.completed&&!trip.leg){
+        belt.sortie=HybridFlight.start();
+        belt.sortie.overhead=flightView===1;
+        if(hybridDemo){
+          const design=refitQuery.get('boss');
+          belt.sortie.design=design==='C'||design==='B'?design:'A';
+          belt.sortie.duel=refitQuery.get('duel')==='1';
+          belt.sortie.assault=belt.sortie.duel||refitQuery.get('fleet')==='assault';
+        }
+        HybridFlight.channel(belt);
+      }
       player.hull=trip.hull??100;Object.assign(belt.cargo,trip.cargo);driveIndex=trip.engine||driveIndex;
       if(trip.dock){
         const port=voyagePort();
         Object.assign(approach,orbits[port]);Object.assign(player,{x:trip.dock.x,y:trip.dock.y});
-        $('helm').dataset.climate=port;switchChart('origin-orbit.voyage.'+port);
+        $('helm').dataset.climate=port;switchChart(chartPrefix+port);
         phase='landing';Lander.plant(groundMotion,player,PlanetSurface.landingHeight);
         Object.assign(groundMotion,trip.dock.pose);
         message('항해 재개 · '+Markets.ports[port].port+' 접지 지점');
@@ -945,10 +1490,15 @@
     hud();
   }
   function enterAtmosphere(){
+    if(onPassage()){
+      passage.mode='landed';
+      $('game').classList.remove('passage-flight');
+    }
+    delete belt.sortie;
     clearMissileAim();
     if(destination){
       kit.region=FieldEnvironment.regions[destination];$('helm').dataset.climate=destination;
-      switchChart(trip?'origin-orbit.voyage.'+destination:destination==='slo'&&entryScene!=='environment'?mainChart:'origin-orbit.lab.'+destination+'.chart');
+      switchChart(trip?chartPrefix+destination:destination==='slo'&&entryScene!=='environment'?mainChart:'origin-orbit.lab.'+destination+'.chart');
       Object.assign(home,{x:expedition()?20:0,y:expedition()?13:0,pose:null});
       destination=null;
     }
@@ -1017,7 +1567,8 @@
     setOverview(false);syncMap();showSuitDetails(false);fieldDeckOpen=false;
     if(landing()){home.x=player.x;home.y=player.y;home.pose=groundMotion}
     phase=parkedPhase;syncDeck();groundMotion=PlanetSurface.start();groundMotion.yaw=-.65;groundMotion.facing=-.65;
-    Object.assign(player,PlanetSurface.exitPoint(home,regionId()==='slo'),{z:0,vx:0,vy:0,vz:0,pitch:0,bank:0});
+    const marketExit=trip?.leg===0&&voyageTask()==='trade'&&home.x<17&&home.y<17;
+    Object.assign(player,PlanetSurface.exitPoint(home,regionId()==='slo',marketExit?{x:18.6,y:17.45}:null),{z:0,vx:0,vy:0,vz:0,pitch:0,bank:0});
     recordGround(home);
     recordGround(player);
     const goal=fieldGoal();groundMotion.facing=groundMotion.yaw=Math.atan2(goal.y-player.y,goal.x-player.x);keys.clear();releaseStick();
@@ -1149,13 +1700,24 @@
     const site=$('labSite').value;
     if(trip&&Voyage.clearance(trip,BrokerDesk.state,site,kit.mods))return;
     if(site!==regionId()){
-      destination=site;setLabVisible(false);board(true);
-      message('항로 설정 · '+Markets.ports[site].port+'. R로 이륙한 뒤 기수를 들어 주엔진으로 가속하세요.');return;
+      const depart=()=>{
+        destination=site;setLabVisible(false);board(true);
+        if(trip)saveVoyage();
+        message('항로 설정 · '+Markets.ports[site].port+'. R로 이륙한 뒤 기수를 들어 주엔진으로 가속하세요.');
+      };
+      // The cycle ends at orbital insertion. Only the continuing voyage has
+      // another playable leg after Slo.
+      if(campaign&&!cycle&&!trip.contracts?.[trip.leg+1]){
+        keys.clear();releaseStick();
+        RiskMenu.show(trip,trip.leg+1,false,depart,()=>$('labDepart').focus());
+      }else depart();
+      return;
     }
     $('helm').dataset.climate=site;setLabVisible(false);syncMap();hud();view.focus();
   };
   function board(forVoyage=false){
     if(paused||!canBoard())return;
+    if(cycle&&!destination){openLab();return}
     if(expedition()&&forVoyage!==true){openLab();return}
     saveChart();
     parkedPhase=phase;phase='landing';groundMotion=home.pose||PlanetSurface.start();
@@ -1177,6 +1739,7 @@
     if(destination)Object.assign(approach,orbits[destination]);
     orbitPitchLatch=keys.has('r')||keys.has('v');
     engine=pitchRate=turnSpeed=strafe=boostGlow=burstTime=0;levelAssist=false;chaseYaw=player.a;
+    if(cycle&&Voyage.finishCycle(BrokerDesk.state,destination,kit?.mods)){settleRisk();pause(true);return}
     message(destination?'항법 · '+Markets.ports[destination].port+' 접근 표지를 따라 비행하세요.':'AI · 대기권 이탈. 궤도 항법으로 전환합니다. W로 추진하고 행성 쪽으로 선회하면 다시 진입합니다.');
   }
   function useTool(selected,aim){
@@ -1240,9 +1803,18 @@
   const distanceText=d=>d>=1000?(d/1000).toFixed(1)+' km':Math.round(d)+' m';
   function toggleTracking(){
     if(paused||phase!=='flight'||!detected||surveyed)return;
+    if(mixed()){setFlightMode(tracking?'route':'signal');hud();return}
     tracking=!tracking;ping(620);hud();
   }
-  function setText(id,value){if($(id).textContent!==value)$(id).textContent=value}
+  const controlHints=new Set(['flightMode','gunFit','pulse','runHint','hint','craftState','frameAbility','craftInfo','act','fieldTask','routeSite']);
+  function setText(id,value){
+    if(PilotInput.pad&&controlHints.has(id)&&typeof value==='string'){
+      if(groundTrial)value=PilotInput.waveHint(value);
+      else if(phase==='flight')value=PilotInput.flightHint(value);
+      else if(onGround())value=PilotInput.fieldHint(value);
+    }
+    if($(id).textContent!==value)$(id).textContent=value;
+  }
   function verticalSpeedText(){
     const speed=Math.abs(groundMotion.landingSpeed)*Lander.metresPerUnit(groundMotion.alt)/Lander.timeScale(groundMotion.alt);
     return (speed<100?speed.toFixed(1):Math.round(speed))+' m/s';
@@ -1344,8 +1916,11 @@
   }
   function hud(){
     const ground=onGround(),field=phase==='field',all=evidenceReady();
+    const inCombat=!!mixed()&&OrbitFeedback.active(player,belt);
+    view.parentElement.classList.toggle('intercept-hud',inCombat);
     if(!groundTrial)GearHud.update(field?kit:null);
     const surface=ground||landing();
+    craftHud(surface);
     $('orbitNav').hidden=surface;
     if(!surface){
       const goal=orbitGoal(),route=OrbitNav.leg(player,goal.point,goal.edge);
@@ -1361,12 +1936,17 @@
     $('collectorGauge').hidden=!field||kit.tool!==3;
     $('surveyHUD').hidden=!ground;$('signalPanel').hidden=ground;
     const battle=groundTrial?.battle;
+    const parked=landing()&&groundMotion.contact&&groundMotion.settled>.55&&!destination;
+    SurfaceHud.location(!groundTrial&&(ground||parked)&&!BrokerDesk.active&&$('fieldLab').hidden
+      ?{region:FieldEnvironment.regions[regionId()],mods:kit?.mods||trip?.mods||{},parked,
+        hull:player.hull,heading:groundMotion.yaw,position:player,home}
+      :null);
     view.parentElement.classList.toggle('wave-view',!!battle?.swarm&&!battle.practice);
     $('suitHud').hidden=$('fieldMap').hidden=!ground&&!battle;
     if(battle)bankInstruments(battle);
     view.parentElement.classList.toggle('field-view',ground);
     $('helm').classList.toggle('on-foot',ground);
-    if(deckGround!==ground)syncDeck();
+    if(deckGround!==ground||deckCombat!==inCombat)syncDeck();
     if(ground){
       const goal=fieldGoal(),dx=goal.x-player.x,dy=goal.y-player.y;
       surfaceInstruments(kit,player,groundMotion.yaw,home,goal);
@@ -1498,7 +2078,12 @@
           groundMotion.departed?(groundMotion.alt>Lander.stationTop-75?'Space로 속도를 유지하고 W/S로 기수를 수평에 가깝게 맞추세요. 경로각은 실제 속도 방향입니다.':'R은 저고도 수직 추진기입니다. S로 기수를 25~35° 들어 올린 뒤 Space를 유지해 전방과 위쪽으로 가속하세요.'):
           flightView===1?(Lander.altitude(groundMotion.alt)>520?'왼쪽 아래에서 고도와 하강 속도를 확인하세요. S로 기수를 들고 X로 감속하세요.':'×는 현재 속도로 내려갈 위치입니다. 안전한 지면 위에서 X로 감속하고 Shift + V로 내리세요.'):
           '안전한 지면을 찾아 A/D로 선회하세요. W/S와 Space로 진입 각도를 바꾸고 X로 속도를 줄인 뒤 Shift + V로 접지하세요.';
-        if(destination&&groundMotion.contact)hint=Markets.ports[destination].port+'행 · R로 이륙하고 S로 기수를 들어 Space로 가속하세요.';
+        if(parked&&groundMotion.lift<=.6){
+          title=FieldEnvironment.regions[regionId()].name+' 착륙 완료';
+          if(trip&&!trip.fights[trip.leg])hint=Battlefields.sites[trip.leg].name+' 방어 · 장비실에서 준비하고 후방 출입문으로 나가세요.';
+          else if(seekingMerchant())hint='하선 후 보급처 상인에게 탐사 정보를 제시하세요.';
+          else hint='하선해 주변을 조사하거나 '+(PilotInput.pad?PilotInput.buttons[7]:'R')+' 키로 다시 이륙하세요.';
+        }else if(destination&&groundMotion.contact)hint=Markets.ports[destination].port+'행 · R로 이륙하고 S로 기수를 들어 Space로 가속하세요.';
         else if(groundMotion.contact&&seekingMerchant())hint='E로 하선한 뒤 보급처 상인까지 걸어가 탐사 정보를 제시하세요.';
         enabled=groundMotion.contact&&groundMotion.settled>.55;
         action=enabled?'E · 하선':groundMotion.contact?'다리 하중 안정 중':Math.abs(groundMotion.landingSpeed)<.06?'고도 유지':(groundMotion.landingSpeed>0?'상승 ':'하강 ')+verticalSpeedText();break;
@@ -1536,9 +2121,14 @@
       $('fieldFeedback').hidden=!prompt||kit.tool===3;setText('fieldFeedback',prompt);
     }
     engineSound();
-    const drive=drives[driveIndex];
+    const drive=FlightCraft.drive(belt,drives[driveIndex]);
     setText('driveLevel',drive.name);setText('accel',(OrbitNav.velocity(drive.accel)*1000/OrbitNav.cruiseRate).toFixed(1)+' m/s²');setText('limit',OrbitNav.velocity(drive.limit).toFixed(2)+' km/s');
-    setText('cargo',salvageTypes.map(m=>m.resource+' '+belt.cargo[m.resource]).join('  ·  '));
+    const prefix=belt.craft?tr('statSlots')+' '+FlightCraft.slots(belt)+' / '+FlightCraft.frame(belt).slots+'　':'';
+    setText('cargo',prefix+salvageTypes.map(m=>m.resource+' '+belt.cargo[m.resource]).join('  ·  '));
+    if(belt.craft){
+      releaseOre.hidden=phase!=='flight'||FlightCraft.slots(belt)<FlightCraft.frame(belt).slots;
+      if(!releaseOre.hidden)for(const btn of releaseOre.children)btn.hidden=!belt.cargo[btn.dataset.resource];
+    }
     setText('boost',driveIndex?'개량 완료':'U · 합금·철니켈 총 6개로 개량');
     $('boost').disabled=paused||phase!=='flight'||driveIndex>0||belt.cargo.합금+belt.cargo.철니켈<driveCost;
     setText('integrity',player.hull+'%');$('plating').value=player.hull;
@@ -1546,15 +2136,16 @@
     $('hullStatus').classList.toggle('damaged',player.hull<100);
     $('hullStatus').classList.toggle('impact',!ground&&belt.damageFlash>0);
     const target=surface?null:belt.aim(player).target;
-    $('targetInfo').hidden=!target;
-    if(target){const type=salvageTypes[target.type];setText('targetInfo',type.name+(target.drifting?' 파편':'')+' · '+type.resource)}
-    const gun=belt.laserInstalled?'파쇄 레이저':'기본 단발포';
-    setText('pulse',gun+' · Space');setText('shipGunName',gun);setText('gunFit',belt.laserInstalled?'광학 발사기 · 길게 눌러 연사':'한 번 눌러 한 발 · 슬로 나루 시장에서 레이저 장착');
+    $('targetInfo').hidden=!target||target.role===4;
+    if(target?.drone)setText('targetInfo',tr('hyDrone',{n:Math.ceil(target.hp),max:target.maxHp}));
+    else if(target){const type=salvageTypes[target.type];setText('targetInfo',type.name+(target.drifting?' 파편':'')+' · '+type.resource)}
+    const gun=belt.laserInstalled?tr('laserFit'):belt.craft?tr('attack'+belt.craft):'기본 단발포';
+    setText('pulse',(FlightCraft.swift(belt)&&!FlightCraft.marked(belt).length?tr('pulseA'):gun)+' · Space');setText('shipGunName',gun);setText('gunFit',belt.laserInstalled?tr('hyHold'):belt.craft?tr((belt.maxFit?'fit':'play')+belt.craft):'한 번 눌러 한 발 · 슬로 나루 시장에서 레이저 장착');
     $('pulse').disabled=paused||phase!=='flight';
     const missileReady=!surface&&!belt.missileReload;
     $('shipMissile').hidden=phase!=='flight';
     $('shipMissile').disabled=paused||BrokerDesk.active||!missileReady;
-    setText('shipMissile',belt.missileReload?'Q · 재장전 '+belt.missileReload.toFixed(1)+'초':missileCursor?'Q · 지정 지점 발사':'Q · 미사일 조준');
+    setText('shipMissile',PilotInput.label('Q')+' · '+(belt.missileReload?'재장전 '+belt.missileReload.toFixed(1)+'초':missileCursor?'지정 지점 발사':'미사일 조준'));
     $('afterburner').disabled=paused||ground||recharge>0||!player.hull;
     setText('boostState',ground?'부스터 대기':!player.hull?'외장 파손 · 점화 잠금':burstTime>0?'부스터 점화':recharge>0?'재충전 '+recharge.toFixed(1)+'초':'부스터 준비');
     $('track').hidden=phase!=='flight'||!detected||surveyed;
@@ -1571,6 +2162,7 @@
     if(trip)voyageOrders();
   }
   function interact(){
+    if(onPassage())return;
     if(!paused&&phase==='field'&&near?.id==='resident'&&!BrokerDesk.active){
       keys.clear();releaseStick();BrokerDesk.greetResident();return;
     }
@@ -1586,7 +2178,7 @@
           return;
         }
         if(detected&&!surveyed&&dist(player,beacon)<surveyRange){
-          surveyed=true;tracking=false;BrokerDesk.receiveRelay();openDesk();break;
+          surveyed=true;tracking=false;setFlightMode('route');BrokerDesk.receiveRelay();openDesk();break;
         }
         openDesk();return;
       case 'landing':
@@ -1627,13 +2219,38 @@
     hud();
   });
   function pause(value){
-    if(trip){setText('resume','계속하기');resetArmed=false;setText('restart','순환 항해 처음부터');saveVoyage()}
+    if(RiskMenu.open)return;
+    if(passageChart?.open)return;
+    if(zoneGuide.active)return;
+    if(!value&&hybridDemo&&belt?.sortie?.duel&&belt.sortie.result){returnToBay();return}
+    if(cycle&&trip.completed&&!value)return;
+    if(value&&belt){belt.wind=0;belt.winding=false}
+    if(trip){setText('resume',tr('resume'));resetArmed=false;setText('restart',tr('retry'));saveVoyage()}
     clearMissileAim();
     paused=value;syncWaveAudio();engineSound();keys.clear();releaseStick();$('overlay').hidden=!value;
+    $('waveMix').hidden=!(mixed()||groundTrial?.battle?.enemies);
     $('helm').inert=value;$('brokerDesk').inert=value;
-    $('pause').textContent=value?'▷ 재개':'Ⅱ 일시정지';
+    $('pause').textContent=value?'▷ '+tr('resume'):'Ⅱ '+tr('pause');
     if(value)$('resume').focus();else if(BrokerDesk.talking)($('talkChoices').firstElementChild||$('talkNext')).focus();else if(BrokerDesk.active)$('leaveDesk').focus();else view.focus();
     hud();
+    if(cycle&&value)cycleBrief();
+    if(campaign&&value&&trip.difficulty){
+      const leg=trip.leg+Number(!!destination&&!cycle);
+      $('riskStatus').hidden=false;
+      setText('riskStatus',RiskMenu.describe(Contracts.rules(trip,leg))+
+        (trip.riskResult!=null?'　·　'+RiskMenu.t('unlock')+' '+trip.riskResult:''));
+    }
+    if(passage&&value){
+      $('cycleSteps').hidden=true;setText('cycleNote',RouteChart.label('demo'));
+      if(onPassage()){
+        setText('cycleName',RouteChart.label(passage.target));setText('cycleLead',$('runHint').textContent);
+        setText('resume',tr('resume'));
+      }
+      $('restart').hidden=false;$('resumeDock').hidden=true;
+    }
+    $('hangar').hidden=!!passage||!(value&&trip&&mixed()&&!trip.seconds&&!trip.dock&&!BrokerDesk.state.samples.length);
+    if(!$('hangar').hidden)syncHangar();
+    else if(value)syncFireModes();
   }
   const deckPages={nav:['.mission','#surfaceGuide','#signalPanel'],gear:['#drivePanel','#equipment'],radio:['.log']};
   const pageButtons=document.querySelectorAll('[data-page]');
@@ -1650,22 +2267,86 @@
     $('helpToggle').setAttribute('aria-expanded',String(!$('pilotKeys').hidden));
   };
   for(const button of document.querySelectorAll('[data-scene]'))button.onclick=()=>{
-    if(trip||button.dataset.scene==='voyage'||groundTrial||['probe-surface','crawler','trike','gas-defense'].includes(button.dataset.scene)){location.assign('?scene='+button.dataset.scene+(button.dataset.wave?'&wave='+button.dataset.wave:''));return}
+    if(trip||button.dataset.scene==='cycle'||button.dataset.scene==='voyage'||groundTrial||['probe-surface','crawler','trike','gas-defense'].includes(button.dataset.scene)){location.assign('?scene='+button.dataset.scene+(button.dataset.wave?'&wave='+button.dataset.wave:''));return}
     if(surveyRun||button.dataset.scene==='slo-survey'||riverRun||button.dataset.scene==='slo-run'){location.assign('?scene='+button.dataset.scene+(button.dataset.wave?'&wave='+button.dataset.wave:''));return}
     if(BrokerDesk.active)BrokerDesk.close();
     entryScene=button.dataset.scene;flightView=entryScene==='ship-modules'?2:['takeoff','landing'].includes(entryScene)?3:1;
     pause(false);showDeck('nav');reset();
   };
+  const releaseOre=document.createElement('div');
+  releaseOre.id='releaseOre';releaseOre.hidden=true;$('cargo').after(releaseOre);
+  for(const {resource} of salvageTypes){
+    const btn=document.createElement('button');btn.dataset.resource=resource;
+    btn.textContent=resource+' '+tr('eject');btn.type='button';
+    btn.onclick=()=>{
+      if(paused||phase!=='flight'||!belt.cargo[resource])return;
+      belt.cargo[resource]--;hud();view.focus();
+    };
+    releaseOre.append(btn);
+  }
   const validKeys=['w','s','a','d','z','x','r','v','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'];
   function level(){if(!paused&&!onGround()&&!landing())levelAssist=true}
   $('levelFlight').onclick=()=>{level();view.focus()};
+  function presentLinkGuide(manual=false){
+    if(paused||CrewHud.opened||!zoneGuide.beginLink(groundTrial?.battle,view,manual))return;
+    paused=true;keys.clear();releaseStick();
+    view.focus({preventScroll:true});syncWaveAudio();
+    zoneGuide.paint(ctx,view.width,view.height,tr);
+  }
+  function presentZoneGuide(){
+    if(paused||!player.hull||flightView!==1||!zoneGuide.begin(mixed(),view))return;
+    paused=true;
+    keys.clear();releaseStick();clearMissileAim();
+    belt.wind=0;belt.winding=false;
+    view.focus({preventScroll:true});syncWaveAudio();
+    zoneGuide.paint(ctx,view.width,view.height,tr);
+  }
+  function navigateZoneGuide(dir){
+    if(zoneGuide.navigate(dir)){
+      paused=false;last=undefined;view.style.cursor='';
+      keys.clear();view.focus({preventScroll:true});syncWaveAudio();draw();
+    }else zoneGuide.paint(ctx,view.width,view.height,tr);
+  }
+  addEventListener('keydown',e=>{
+    if(passageChart?.open){
+      if(e.ctrlKey||e.metaKey||e.altKey||e.key==='Tab')return;
+      if(e.key==='Enter'&&e.target?.closest?.('#passage a,#passage [data-stop]'))return;
+      e.preventDefault();e.stopImmediatePropagation();
+      if(!e.repeat)passageChart.key(e.key);
+      return;
+    }
+    if(!zoneGuide.active)return;
+    e.stopImmediatePropagation();
+    if(e.ctrlKey||e.metaKey||e.altKey)return;
+    e.preventDefault();
+    if(e.repeat)return;
+    if(e.key==='ArrowLeft'||e.key==='Backspace')navigateZoneGuide(-1);
+    if(e.key==='ArrowRight'||e.key==='Enter')navigateZoneGuide(1);
+  },true);
+  for(const type of ['pointerdown','pointerup','pointermove','click','wheel']){
+    addEventListener(type,e=>{
+      if(!zoneGuide.active)return;
+      e.stopImmediatePropagation();
+      if(e.cancelable)e.preventDefault();
+      const dir=zoneGuide.hit(view,e.clientX,e.clientY);
+      view.style.cursor=dir?'pointer':'default';
+      if(type==='click'&&dir&&e.button===0)navigateZoneGuide(dir);
+    },{capture:true,passive:false});
+  }
   addEventListener('keydown',e=>{
     const key=e.key.length===1?e.key.toLowerCase():e.key;
     if(missileCursor&&key==='Escape'){e.preventDefault();clearMissileAim();hud();return}
+    if(groundTrial&&CrewHud.opened&&!paused){
+      e.preventDefault();if(!e.repeat)CrewHud.key(key);return;
+    }
     if(key==='Escape'&&!e.repeat){if(BrokerDesk.active&&!paused)BrokerDesk.close();else pause(!paused);return}
     if(groundTrial){
       if(paused)return;
-      if(groundTrial.battle&&!groundTrial.battle.practice&&surfaceShortcut(key,e))return;
+      if(key==='h'&&groundTrial.battle?.swarm?.personal&&!groundTrial.battle.practice){
+        if(!e.repeat)presentLinkGuide(true);
+        e.preventDefault();return;
+      }
+      if(!groundTrial.choosing&&groundTrial.battle&&!groundTrial.battle.practice&&surfaceShortcut(key,e))return;
       groundTrial.key?.(key,e);return;
     }
     if(BrokerDesk.talking&&!paused){
@@ -1682,6 +2363,16 @@
       return;
     }
     if(paused||BrokerDesk.active||!$('fieldLab').hidden)return;
+    if(key==='m'&&phase==='flight'&&!e.repeat){orbitMapOpen=!orbitMapOpen;e.preventDefault();return}
+    if(key==='h'&&mixed()&&!e.repeat){useSystem();return}
+    if(key==='j'&&flightView===1&&mixed()&&!e.repeat){
+      belt.sortie.assisted=!belt.sortie.assisted;hud();return;
+    }
+    if(key==='t'&&mixed()&&!e.repeat){toggleFlightMode();return}
+    if(mixed()&&!e.repeat){
+      if(key==='l'&&belt.auxLaser){FlightCraft.laser(belt,player,effect);return}
+      if(key==='y'&&belt.maxFit){FlightCraft.intercept(belt,player,effect);return}
+    }
     if(missileCursor&&key.startsWith('Arrow')){
       e.preventDefault();
       missileCursor.u=Math.max(.02,Math.min(.98,missileCursor.u+.025*((key==='ArrowRight')-(key==='ArrowLeft'))));
@@ -1703,7 +2394,12 @@
     if((onGround()||landing())&&key==='Shift'){keys.add(key);return}
     if(validKeys.includes(key)){e.preventDefault();keys.add(key)}
     if(key==='g'&&!e.repeat)switchBearing();
-    if(key==='c')level();
+    if(key==='c'){
+      if(flightView===1&&mixed()?.mode==='combat'&&belt.craft&&!belt.laserInstalled&&!missileCursor){
+        e.preventDefault();
+        if(!e.repeat)FlightCraft.maneuver(belt,player,Number(keys.has('x'))-Number(keys.has('z')),effect);
+      }else level();
+    }
     if(key==='Shift'&&!e.repeat){boost();return}
     if(key===' '&&!onGround()&&!landing()&&(!e.target?.closest?.('button')||e.target===$('pulse'))){
       e.preventDefault();keys.add(' ');if(!e.repeat)belt.fire(player,effect);
@@ -1717,7 +2413,7 @@
     const key=e.key.length===1?e.key.toLowerCase():e.key;
     if(key==='f'&&!groundTrial)releaseToolKey();else keys.delete(key);
   });
-  addEventListener('blur',()=>{keys.clear();releaseStick()});document.addEventListener('visibilitychange',()=>{if(document.hidden&&!paused&&!BrokerDesk.active)pause(true)});
+  addEventListener('blur',()=>{keys.clear();if(belt){belt.wind=0;belt.winding=false}releaseStick()});document.addEventListener('visibilitychange',()=>{if(document.hidden&&!paused&&!BrokerDesk.active)pause(true)});
   for(const b of document.querySelectorAll('[data-key]')){
     let activeKey;
     b.onpointerdown=e=>{
@@ -1729,11 +2425,13 @@
     b.onlostpointercapture=()=>keys.delete(activeKey);
   }
   $('pause').onclick=()=>pause(!paused);$('resume').onclick=()=>pause(false);$('restart').onclick=()=>{
+    if(passage){location.reload();return}
     if(trip){
-      if(!resetArmed){resetArmed=true;setText('restart','순환 항해 기록 삭제 확인');return}
+      if(hybridDemo&&belt?.sortie?.duel){returnToBay();return}
+      if(!resetArmed){resetArmed=true;setText('restart',tr('confirm'));return}
       removeEventListener('pagehide',saveVoyage);removeEventListener('pagehide',saveChart);
-      for(let i=1;i<Voyage.route.length;i++)chartStore().removeItem('origin-orbit.voyage.arena.'+i);
-      for(const id of new Set(Voyage.route))chartStore().removeItem('origin-orbit.voyage.'+id);
+      for(let i=1;i<Voyage.route.length;i++)chartStore().removeItem(chartPrefix+'arena.'+i);
+      for(const id of new Set(Voyage.route))chartStore().removeItem(chartPrefix+id);
       BrokerDesk.reset();location.reload();return;
     }
     if(groundTrial){groundTrial.clear();pause(false);reset();return}
@@ -1744,6 +2442,7 @@
     pause(false);BrokerDesk.reset();entryScene='broker';flightView=1;showDeck('nav');reset();
   };$('act').onclick=interact;
   $('track').onclick=toggleTracking;
+  $('flightMode').onclick=toggleFlightMode;
   $('afterburner').onclick=()=>{boost();view.focus()};
   $('boost').onclick=()=>{upgradeDrive();view.focus()};
   function launchMissile(){
@@ -1770,15 +2469,61 @@
   };
   pulse.onlostpointercapture=()=>keys.delete(' ');
   pulse.onclick=e=>{if(e.detail===0&&!paused&&phase==='flight')belt.fire(player,effect);view.focus()};
-  $('sound').onclick=async()=>{
+  async function toggleSound(){
     if(!audio){const AC=window.AudioContext||window.webkitAudioContext;if(!AC){setText('sound','음향 미지원');return}audio=new AC()}
     await audio.resume();
-    if((trip||groundTrial?.battle?.swarm)&&!waveMix){
+    if(groundTrial?.battle?.enemies&&!waveMix){
       waveMix=BankAudio.create(audio);mixLevels();
     }
-    sound=!sound;syncWaveAudio();syncDrillSound();$('sound').setAttribute('aria-pressed',String(sound));setText('sound',sound?'음향 켜짐':'음향 꺼짐');ping();
-  };
+    sound=!sound;syncWaveAudio();syncDrillSound();$('sound').setAttribute('aria-pressed',String(sound));setText('sound',tr('sound')+' '+tr(sound?'on':'off'));ping();
+    preferences.sound=sound;Origin.save();
+  }
+  $('sound').onclick=toggleSound;
+  if(preferences.sound){
+    function unlock(e){
+      removeEventListener('pointerdown',unlock,true);removeEventListener('keydown',unlock,true);
+      if(!sound&&!$('sound').contains(e.target))toggleSound();
+    }
+    addEventListener('pointerdown',unlock,true);addEventListener('keydown',unlock,true);
+  }
   const pressed=(a,b)=>Number(keys.has(a)||keys.has(b));
+  function passageMap(){
+    paused=true;keys.clear();releaseStick();clearMissileAim();
+    $('helm').inert=true;syncWaveAudio();engineSound();
+    passageChart.show(belt,player);
+  }
+  function launchPassage(){
+    // Retain the ship, momentum, debris, cooldowns and all earned modules.
+    // Encounter-local hazards and aim locks cannot follow across sectors.
+    const prev=belt.sortie;
+    belt.sortie={...HybridFlight.start(),rules:prev.rules,overhead:flightView===1,assisted:prev.assisted,channel:true,encounter:'inbound'};
+    SloRoute.corridor(passage,belt,player);
+    belt.pellets=[];belt.missile=null;belt.locks=[];belt.wind=0;belt.winding=false;
+    lookX=lookY=0;burstTime=0;last=undefined;
+    pause(false);ping(625);
+  }
+  function stepPassage(dt){
+    const before=passage.mode;
+    const reserve=passage.reserve;
+    SloRoute.advance(passage,belt,player,dt,
+      n=>BrokerDesk.state.samples.length>=n||BrokerDesk.surveyRoute(player,belt.rocks),
+      (formation,boss)=>HybridFlight.patrol(belt.sortie,player,belt.rocks,formation,boss));
+    if(reserve&&!passage.reserve){
+      passageChart.loadout();
+      message(RouteChart.label('reserve')+' +'+reserve);
+    }
+    if(passage.mode===before)return;
+    if(passage.mode==='fight'){ping(285);message(tr(combatHint()))}
+    if(passage.mode==='exit'){
+      belt.sortie.clearNotice=RouteChart.label('secured')+'　+ '+RouteChart.label(passage.rewards.at(-1));
+      if(passage.lastGain.healed)belt.sortie.clearNotice+=' · '+RouteChart.label('hull')+' +'+passage.lastGain.healed;
+      passageChart.loadout();
+      ping(915);message(belt.sortie.clearNotice+' · '+RouteChart.label('enterGate'));
+    }
+    if(passage.mode==='map'||passage.mode==='lost'){
+      ping(passage.mode==='map'?905:165);passageMap();
+    }
+  }
   function cruiseClock(){
     const dx=player.x-approach.x,dy=player.y-approach.y,dz=player.z,r=Math.hypot(dx,dy,dz);
     const t=Math.max(0,Math.min(1,(r-entryRadius)*OrbitNav.kmPerUnit/680));
@@ -1793,6 +2538,7 @@
     return cruise+(Math.min(cruise,approachRate)-cruise)*local;
   }
   function advance(dt){
+    if(zoneGuide.active)return;
     if(groundTrial){
       groundTrial.advance(dt);
       if(groundTrial.battle){clock+=dt;bankInstruments(groundTrial.battle)}
@@ -1813,7 +2559,9 @@
       if(g.alt>Lander.stationTop-53){
         corridor.offsetX+=g.vx*.035*dt;corridor.offsetY+=g.vy*.035*dt;
       }
-      if(trip&&!destination&&g.contact&&g.settled>.55&&!g.savedDock){g.savedDock=true;dockVoyage()}
+      if(trip&&!destination&&g.contact&&g.settled>.55&&!g.savedDock){
+        g.savedDock=true;dockVoyage();nextApproachReadout=0;
+      }
       if(wasDown&&!groundMotion.contact){g.savedDock=false;message('AI · 착륙 다리 하중 해제. 이륙했습니다.');ping(480)}
       if(!g.inbound&&g.landingSpeed>=0&&Lander.canOrbit(g))joinOrbit();
       if(!wasDown&&groundMotion.contact){
@@ -1821,45 +2569,137 @@
         message(groundMotion.damage?'AI · 강한 접지. 외장 '+groundMotion.damage+'% 손상.':'AI · 착륙 다리 접지 확인.');
       }
     }else if(!onGround()){
-      const drive=drives[driveIndex];
+      const manualExit=onPassage()&&passage.mode==='exit';
+      const assisted=belt.sortie?.assisted&&flightView===1&&(belt.sortie.mode==='combat'||manualExit);
+      if(!assisted&&ud<0&&burstTime>0&&FlightCraft.swift(belt))burstTime=0;
       const boosting=burstTime>0;
       if(!keys.has('r')&&!keys.has('v'))orbitPitchLatch=false;
       const pitchInput=(!orbitPitchLatch&&(Number(keys.has('r'))-Number(keys.has('v'))))||stick?.pitch||0;
-      if(pitchInput)levelAssist=false;
-      pitchRate+=(pitchInput*1.32-pitchRate)*(1-Math.exp(-7*dt));
-      player.pitch=Math.max(-1.25,Math.min(1.25,player.pitch+pitchRate*dt));
-      if(levelAssist)player.pitch*=Math.exp(-3*dt);
-      const lateral=Number(keys.has('x'))-Number(keys.has('z'));
-      if(Math.sign(strafe)!==lateral)strafe=0;
-      strafe+=(lateral-strafe)*(1-Math.exp(-10*dt));
-      const speedRatio=Math.min(1,Math.hypot(player.vx,player.vy,player.vz)/drive.limit);
-      const steering=boosting?1.55:3.5-.7*speedRatio;
-      const yawInput=lr||stick?.yaw||0;
-      turnSpeed+=(yawInput*steering-turnSpeed)*(1-Math.exp(-(yawInput?9:15)*dt));
-      player.a+=turnSpeed*dt;
-      player.bank+=((-turnSpeed*.13+strafe*.15)-player.bank)*(1-Math.exp(-5*dt));
-      const delta=player.a-chaseYaw;
-      chaseYaw+=Math.atan2(Math.sin(delta),Math.cos(delta))*(1-Math.exp(-9*dt));
-      const throttle=boosting?1:ud;
-      if(Math.sign(engine)!==throttle)engine=0;
-      engine+=(throttle-engine)*(1-Math.exp(-(boosting?20:8)*dt));
       const travelDt=phase==='flight'?dt*rate/OrbitNav.cruiseRate:dt;
-      OrbitNav.thrust(player,drive,engine,strafe,boosting,travelDt);
-      if(levelAssist){
-        const descent=Math.max(-115,Math.min(115,-player.z*1.2));
-        player.vz+=(descent-player.vz)*(1-Math.exp(-5*dt));
-        if(Math.abs(player.z)<.4&&Math.abs(player.vz)<1&&Math.abs(player.pitch)<.01){
-          player.vz=player.z=player.pitch=0;levelAssist=false;
+      const sortie=mixed(),guided=sortie&&sortie.mode==='route',combat=sortie?.mode==='combat'||manualExit;
+      // Depth is hidden overhead. Let pitch input take priority, then cancel
+      // out-of-plane drift without latching manual levelling in another view.
+      const autoLevel=phase==='flight'&&OrbitNav.autoLevel(flightView,guided,pitchInput);
+      if(pitchInput)levelAssist=false;
+      const previous=sortie&&flightView===1?{x:player.x,y:player.y,z:player.z}:null;
+      if(sortie){
+        sortie.vector=!!assisted;sortie.overhead=flightView===1;
+        const target=sortie.mode==='combat'?.75:1;
+        const scale=sortie.hullScale??1;
+        sortie.hullScale=scale+Math.max(-dt,Math.min(dt,target-scale));
+      }
+      const drive=FlightCraft.drive(belt,drives[driveIndex]);
+      if(guided){
+        const site=onPassage()?(passage.mode==='approach'?null:passage.graph[passage.target]):firstSurvey();
+        strafe=lr||stick?.yaw||Number(keys.has('x'))-Number(keys.has('z'));
+        const control=HybridFlight.guide(player,site||approach,!!site,drive,
+          {side:strafe,lift:pitchInput,forward:ud,boost:boosting},travelDt);
+        turnSpeed=control.turn;engine=control.burn;pitchRate=0;levelAssist=false;
+      }else if(assisted&&!boosting){
+        const side=Number(keys.has('x'))-Number(keys.has('z'));
+        const jets=OrbitNav.vectorDrive(player,drive,lr||stick?.yaw||0,-ud,side,travelDt);
+        turnSpeed=jets.yaw;engine=jets.main;strafe=jets.side;
+        sortie.jets={side:strafe,yaw:turnSpeed/8,main:engine};
+        pitchRate=0;player.pitch*=Math.exp(-9*dt);
+        player.vz+=(pitchInput*drive.limit*.7-player.vz)*(1-Math.exp(-9*dt));
+      }else{
+        pitchRate+=(pitchInput*(combat?2.02:1.32)-pitchRate)*(1-Math.exp(-(combat?24:7)*dt));
+        player.pitch=Math.max(-1.25,Math.min(1.25,player.pitch+pitchRate*dt));
+        if(levelAssist||autoLevel)player.pitch*=Math.exp(-3*dt);
+        const lateral=Number(keys.has('x'))-Number(keys.has('z'));
+        if(Math.sign(strafe)!==lateral)strafe=0;
+        strafe+=(lateral-strafe)*(1-Math.exp(-(combat?29:10)*dt));
+        const speedRatio=Math.min(1,Math.hypot(player.vx,player.vy,player.vz)/drive.limit);
+        const steering=boosting?1.55:3.5-.7*speedRatio;
+        const yawInput=assisted?0:(lr||stick?.yaw||0)*(drive.turn||1);
+        if(combat)turnSpeed=OrbitNav.combatTurn(turnSpeed,yawInput,boosting,FlightCraft.swift(belt),dt);
+        else turnSpeed+=(yawInput*steering-turnSpeed)*(1-Math.exp(-(yawInput?9:15)*dt));
+        player.a+=turnSpeed*dt;
+        const roll=combat?Math.max(-.64,Math.min(.64,-turnSpeed*.16+strafe*.32)):-turnSpeed*.13+strafe*.15;
+        player.bank+=(roll-player.bank)*(1-Math.exp(-(combat?14:5)*dt));
+        const throttle=boosting?1:ud;
+        if(Math.sign(engine)!==throttle)engine=0;
+        engine+=(throttle-engine)*(1-Math.exp(-(combat?28:boosting?20:8)*dt));
+        OrbitNav.thrust(player,drive,engine,strafe,boosting,travelDt,combat,combat&&FlightCraft.swift(belt));
+        if(combat)sortie.jets={side:strafe,yaw:turnSpeed/3.8,main:engine};
+        // Active counterthrust during the recovery window. Letting go preserves drift.
+        if(ud<0&&!boosting&&recharge>0&&FlightCraft.swift(belt)){
+          const speed=Math.hypot(player.vx,player.vy,player.vz);
+          if(speed>drive.limit*.45){
+            const f=Math.max(drive.limit*.45,speed-(combat?10:8)*drive.accel*travelDt)/speed;
+            player.vx*=f;player.vy*=f;player.vz*=f;
+          }
         }
       }
+      const delta=player.a-chaseYaw;
+      chaseYaw+=Math.atan2(Math.sin(delta),Math.cos(delta))*(1-Math.exp(-(combat?16:9)*dt));
+      if((levelAssist||autoLevel)&&OrbitNav.levelDepth(player,dt))levelAssist=false;
       burn=boosting?4.6:Math.abs(engine)>.035?engine*(driveIndex?1.5:1):0;
       boostGlow+=((boosting?1:0)-boostGlow)*(1-Math.exp(-(boosting?15:4)*dt));
       burstTime=Math.max(0,burstTime-dt);recharge=Math.max(0,recharge-dt);
+      const passStart=boosting&&FlightCraft.swift(belt)?{x:player.x,y:player.y,z:player.z}:null;
       player.x+=player.vx*travelDt;player.y+=player.vy*travelDt;player.z+=player.vz*travelDt;
-      const follow=1-Math.exp(-3*dt);
-      lookX+=(player.vx*.16-lookX)*follow;lookY+=(player.vy*.16-lookY)*follow;
+      if(sortie?.move)FlightCraft.moveJets(belt,player,travelDt);
+      if(combat&&sortie.overhead&&(boosting||ud||keys.has('z')||keys.has('x')||
+          (sortie.move?.side&&sortie.move.age<sortie.move.duration)))sortie.pilotThrust=.4;
+      const flagship=combat&&sortie?.enemies.find(o=>o.role===4);
+      if(flagship||sortie?.focus){
+        const f=sortie.focus??={x:0,y:0,z:0,amount:0},mix=1-Math.exp(-dt*4);
+        for(const k of ['x','y','z'])f[k]+=((flagship?(flagship[k]-player[k])*.46:0)-f[k])*mix;
+        f.amount+=(Number(!!flagship)-f.amount)*mix;
+        if(!flagship&&f.amount<.002)delete sortie.focus;
+      }
+      const boss=flightView===1&&flagship;
+      const gate=manualExit&&passage.exit;
+      const zoom=boss?Math.min(.86,452/(Math.abs(boss.y-player.y)+235),535/(Math.abs(boss.x-player.x)+275)):
+        gate?Math.min(1,300/(Math.abs(gate.y-player.y)*.66+114),430/(Math.abs(gate.x-player.x)*.66+114)):1;
+      orbitZoom+=(Math.max(.62,zoom)-orbitZoom)*(1-Math.exp(-dt*3));
+      if(boss){
+        const follow=1-Math.exp(-dt*4);
+        lookX+=((boss.x-player.x)*.48-lookX)*follow;
+        lookY+=((boss.y-player.y)*.49-lookY)*follow;
+      }else if(gate){
+        // Keep the ring in view as the pilot coasts past. Never steer the ship.
+        const follow=1-Math.exp(-dt*4);
+        lookX+=(Math.max(-150,Math.min(150,(gate.x-player.x)*.34))-lookX)*follow;
+        lookY+=(Math.max(-110,Math.min(110,(gate.y-player.y)*.34))-lookY)*follow;
+      }else if(combat||sortie?.after>0){
+        lookX=HybridFlight.followCamera(lookX,player.vx,dt);
+        lookY=HybridFlight.followCamera(lookY,player.vy,dt);
+      }else{
+        const follow=1-Math.exp(-3*dt);
+        lookX+=(player.vx*.16-lookX)*follow;lookY+=(player.vy*.16-lookY)*follow;
+      }
       const hullBefore=player.hull;
-      belt.update(travelDt,player,keys.has(' '),effect);
+      const prior=sortie?.encounter;
+      if(sortie){
+        ExpeditionVessel.actuate(belt,burstTime,dt,player);
+        HybridFlight.update(sortie,player,BrokerDesk.routeReady,travelDt,effect,belt);
+      }
+      if(sortie?.perfect?.age===0)recharge=0;
+      if(passStart)FlightCraft.flyby(belt,passStart,player,effect);
+      belt.update(travelDt,player,keys.has(' '),effect,previous,boosting);
+      if(belt.recoverBoost){
+        belt.recoverBoost=false;
+        if(FlightCraft.swift(belt))recharge=Math.min(recharge,.38);
+      }
+      if(!sortie)ExpeditionVessel.actuate(belt,burstTime,dt,player);
+      if(sortie&&belt.intel&&!BrokerDesk.state.special&&BrokerDesk.recordSpecial(belt.intel)){
+        ping(845);message(tr('intelReady')+' · '+BrokerDesk.specialTitle());
+      }
+      if(sortie&&player.hull<hullBefore)sortie.reply=null;
+      if(sortie&&prior!==sortie.encounter){
+        if(sortie.encounter==='live'){ping(285);message(tr(combatHint()))}
+        if(sortie.encounter==='clear'&&!onPassage()){ping(915);message(tr(sortie.duel?'bossWin':'hyClear'))}
+      }
+      if(onPassage()){
+        stepPassage(dt);
+        if(passageChart.open)return;
+      }
+      if(sortie?.duel&&(!player.hull||sortie.encounter==='clear'&&!sortie.after)){
+        sortie.result=player.hull?'bossWin':'bossLost';
+        pause(true);return;
+      }
       if(surveyRun&&observing){
         const site=surveyTarget();
         if(site){
@@ -1872,19 +2712,21 @@
           }
         }
       }
-      if(player.hull<hullBefore){
+      if(player.hull<hullBefore&&sortie?.hit>0){
+        burstTime=0;belt.damageFlash=.45;belt.impact=.2;message(tr('hyHit',{n:player.hull}));
+      }else if(player.hull<hullBefore){
         burstTime=0;message('충돌 · 외부 선체 '+(hullBefore-player.hull)+'% 손상. 잔여 '+player.hull+'%.');
       }
       if(phase==='flight'){
         const upcoming=player.x>=4050?4600:1380;
         if(player.x>=upcoming-550&&player.x<upcoming+1220&&Math.abs(player.y)<480&&beltNotice!==upcoming){
-          beltNotice=upcoming;message('AI · 전방 파편대. 외곽으로 돌아갈 수 있습니다. '+(belt.laserInstalled?'레이저로 파쇄하세요.':'Space를 한 번씩 눌러 단발포를 쏘세요.'));
+          beltNotice=upcoming;message(sortie?tr('hyHelm'):'AI · 전방 파편대. 외곽으로 돌아갈 수 있습니다. '+(belt.laserInstalled?'레이저로 파쇄하세요.':'Space를 한 번씩 눌러 단발포를 쏘세요.'));
         }
       }
-      if(phase==='flight'&&(!destination||trip)&&BrokerDesk.routeReady&&!detected&&dist(player,beacon)<detectionRange){
+      if(phase==='flight'&&!onPassage()&&(!destination||trip)&&BrokerDesk.routeReady&&!detected&&dist(player,beacon)<detectionRange){
         detected=true;message('AI · 다른 방향에서 약한 신호가 잡힙니다. 행성 방위는 유지합니다. F로 발신원을 추적할 수 있습니다.');ping(880);
       }
-      if(phase==='flight'&&(!trip||BrokerDesk.routeReady)&&dist(player,approach)<=entryRadius&&
+      if(phase==='flight'&&(!onPassage()||passage.mode==='approach')&&(!trip||BrokerDesk.routeReady)&&dist(player,approach)<=entryRadius&&
         (player.x-approach.x)*player.vx+(player.y-approach.y)*player.vy+player.z*player.vz<0)enterAtmosphere();
     }else if(phase==='field'){
       PlanetSurface.look(groundMotion,(Number(keys.has('ArrowRight'))-Number(keys.has('ArrowLeft')))*dt*1.8,(Number(keys.has('ArrowDown'))-Number(keys.has('ArrowUp')))*dt);
@@ -1931,19 +2773,31 @@
     ctx.save();ctx.translate(camera.x+frame.left,camera.y+frame.top);
     TopDownEntry.planet(ctx,frame.width,frame.height,dx,dy,alt,surfacePoint,lookX,lookY,clock,(destination||regionId())==='slo');
     ctx.restore();
-    if(!descent)belt.draw(ctx,player,clock);
+    if(!descent)belt.draw(ctx,player,clock,camera,frame);
+    if(flying&&(belt.sortie||belt.craft)){
+      ctx.save();ctx.translate(camera.x,camera.y);
+      const project=(x,y)=>({x:x-camera.x,y:y-camera.y,k:1});
+      OrbitFeedback.drift(ctx,player,belt,frame,project,null,boostGlow);
+      if(belt.sortie)HybridFlight.paint(ctx,belt.sortie,player,project,frame,true);
+      if(belt.craft)FlightCraft.paint(ctx,belt,player,project);
+      OrbitFeedback.boostArc(ctx,project(player.x,player.y),belt,burstTime,recharge);
+      ctx.restore();
+    }
     if(flying){
-      const site=surveyRun?null:firstSurvey();
-      if(surveyRun){const g=orbitGoal();Art.marker(ctx,g.point.x,g.point.y,42,g.color,g.label,clock)}
+      const site=surveyRun||onPassage()?null:firstSurvey();
+      if(onPassage()&&passage.exit)RouteChart.paintExit(ctx,passage.exit,clock);
+      if(surveyRun||onPassage()&&passage.mode==='travel'){const g=orbitGoal();Art.marker(ctx,g.point.x,g.point.y,42,g.color,g.label,clock)}
       if(site)Art.marker(ctx,site.x,site.y,38,'#ffcb82',site.label,clock);
       if(detected&&dist(player,beacon)<identifyRange){
         Art.wreck(ctx,beacon.x,beacon.y);
         Art.marker(ctx,beacon.x,beacon.y,32,'#ffbd8e',surveyed?'기록 수신 완료':'표류 중계기',clock);
       }
     }
-    if(!separateHull)Art.ship(ctx,player.x,player.y,player.a,burn,clock,1.15,turnSpeed,strafe,player.pitch,player.bank);
+    if(!separateHull)Art.ship(ctx,player.x,player.y,player.a,burn,clock,BrokerArt.size(flying&&belt.sortie),turnSpeed,strafe,player.pitch,player.bank,flying?belt.sortie?.perfect:null);
+    if(flying&&belt.sortie&&!separateHull)HybridFlight.paintIncoming(ctx,belt.sortie);
     for(const p of patrol())ScoutProbes.marker(ctx,p,p.x,p.y);
     if(!descent)belt.drawBeam(ctx,player);
+    if(flying&&belt.sortie&&!separateHull)HybridFlight.paintSanctuary(ctx,belt.sortie,player);
     const speed=Math.hypot(player.vx,player.vy);
     if(speed>25&&(!separateHull||flying)){
       ctx.save();ctx.translate(player.x,player.y);ctx.rotate(Math.atan2(player.vy,player.vx));
@@ -1956,17 +2810,21 @@
       ctx.strokeStyle='#ffc68a99';ctx.lineWidth=1.3;ctx.beginPath();ctx.moveTo(95,-4);ctx.lineTo(100,0);ctx.lineTo(95,4);ctx.stroke();ctx.restore();
     }
     ctx.restore();
-    if(flying){
+    if(flying&&belt.sortie?.mode!=='combat'){
       const goal=orbitGoal(),target=goal.point;
-      const dx=target.x-player.x,dy=target.y-player.y;
+      const dx=target.x-player.x-(goal.gate?lookX:0),dy=target.y-player.y-(goal.gate?lookY:0);
       const edgeX=frame.width/2-95,edgeY=frame.height/2-100;
       const framingPlanet=target===approach&&alt<1050000;
-      if(!framingPlanet&&(Math.abs(dx)>edgeX||Math.abs(dy)>edgeY||(tracking&&Math.hypot(dx,dy,player.z)>=identifyRange))){
+      const outside=goal.gate?Math.abs(dx)>frame.width/2||Math.abs(dy)>frame.height/2:
+        Math.abs(dx)>edgeX||Math.abs(dy)>edgeY||(tracking&&Math.hypot(dx,dy,player.z)>=identifyRange);
+      if(!framingPlanet&&outside){
         const reach=Math.min(edgeX/Math.max(1,Math.abs(dx)),edgeY/Math.max(1,Math.abs(dy)),1);
         const x=500+dx*reach,y=300+dy*reach,color=goal.color;
         ctx.save();ctx.translate(x,y);ctx.rotate(Math.atan2(dy,dx));Art.poly(ctx,[[11,0],[-6,-6],[-3,0],[-6,6]],color);ctx.restore();
         ctx.fillStyle=color;ctx.font='600 15px "Malgun Gothic",sans-serif';ctx.textAlign='center';
-        ctx.fillText(goal.label+' · '+OrbitNav.distance(OrbitNav.leg(player,target,goal.edge).km),x,y+24);
+        const label=goal.label+' · '+OrbitNav.distance(OrbitNav.leg(player,target,goal.edge).km);
+        const margin=ctx.measureText(label).width/2+8;
+        ctx.fillText(label,Math.max(frame.left+margin,Math.min(frame.left+frame.width-margin,x)),y+24);
       }
     }
     ctx.restore();
@@ -1987,9 +2845,24 @@
     ctx.setTransform(1,0,0,1,0,0);ctx.drawImage(Art.sky,0,0,w,h);
     ctx.setTransform(scale,0,0,scale,(w-1000*scale)/2,(h-600*scale)/2);
     const frame={width:w/scale,height:h/scale,left:500-w/(2*scale),top:300-h/(2*scale)};
-    if(flightView===1)return drawVoyage(pose,flying,separateHull,frame);
-    return SpatialFlight.render(ctx,{frame,mode:flightView,inspect:entryScene==='ship-modules',player:pose,belt,time:clock,yaw,glow:boostGlow,burn,turn:turnSpeed,strafe,
-      approach,beacon,detected,tracking,goal:orbitGoal(),flying,separateHull,probes:patrol(),scan:phase==='scan'});
+    const z=flightView===1&&flying&&!separateHull?orbitZoom:1;
+    const wide={width:frame.width/z,height:frame.height/z,left:500-frame.width/(2*z),top:300-frame.height/(2*z)};
+    if(z!==1){ctx.save();ctx.translate(500,300);ctx.scale(z,z);ctx.translate(-500,-300)}
+    const hull=flightView===1?drawVoyage(pose,flying,separateHull,wide):
+      SpatialFlight.render(ctx,{frame,mode:flightView,inspect:entryScene==='ship-modules',player:pose,belt,time:clock,yaw,glow:boostGlow,burn,turn:turnSpeed,strafe,
+      approach,beacon,detected,tracking,goal:orbitGoal(),flying,separateHull,probes:patrol(),scan:phase==='scan',burstTime,recharge});
+    if(z!==1)ctx.restore();
+    if(flying&&!separateHull){
+      const hudFrame=OrbitFeedback.layout(view.clientWidth||w,view.clientHeight||h);
+      const combat=OrbitFeedback.active(pose,belt);
+      ctx.save();
+      ctx.setTransform(w/hudFrame.width,0,0,h/hudFrame.height,0,0);
+      ctx.translate(-hudFrame.left,-hudFrame.top);
+      if(orbitMapOpen)OrbitFeedback.map(ctx,pose,belt,hudFrame,approach,entryRadius,destination||regionId(),orbitGoal(),tr,combat);
+      if(combat)OrbitFeedback.instruments(ctx,pose,belt,hudFrame,burstTime,recharge,FlightCraft.drive(belt,drives[driveIndex]),tr,keys.has(' '),orbitMapOpen);
+      ctx.restore();
+    }
+    return hull;
   }
   function drawOverheadApproach(w,h,scale){
     const g=groundMotion,pose=orbitalPose(),width=w/scale,height=h/scale;
@@ -2000,6 +2873,7 @@
     TopDownEntry.render(ctx,width,height,player,g,clock,pose.a,lookX,lookY);
   }
   function draw(){
+    if(zoneGuide.active){zoneGuide.paint(ctx,view.width,view.height,tr);return}
     if(groundTrial){groundTrial.draw(ctx,view.width,view.height);return}
     updateMissilePoint();
     const w=view.width,h=view.height,scale=Math.min(w/660,h/600);
@@ -2012,12 +2886,12 @@
       ctx.setTransform(scale,0,0,scale,0,0);
       if(BrokerDesk.talking){
         const sites=localSites(),npc=BrokerDesk.visitingResident?carrier:sites.find(s=>s.id==='merchant');
-        const angle=BrokerDesk.visitingResident?-.5:.18;
+        const angle=BrokerDesk.visitingResident?-.5:regionId()==='slo'?-.24:.18;
         const isRuan=!BrokerDesk.visitingResident&&regionId()==='slo';
-        const distance=isRuan?1.16:1.7;
+        const distance=isRuan?1.32:1.7;
         const camera={x:npc.x+distance*Math.cos(angle),y:npc.y+distance*Math.sin(angle)};
         const shot={...groundMotion,conversation:true,ruanExpression:isRuan?Conversation.expression:undefined,
-          first:true,yaw:Math.PI+angle,tilt:isRuan?.075:.18,jump:PlanetSurface.height(npc.x,npc.y)-PlanetSurface.height(camera.x,camera.y),collectBlend:0};
+          first:true,yaw:Math.PI+angle,tilt:isRuan?.136:.18,jump:PlanetSurface.height(npc.x,npc.y)-PlanetSurface.height(camera.x,camera.y),collectBlend:0};
         PlanetSurface.render(ctx,camera,shot,false,sites,items,home,clock,w/scale,h/scale,null);
         return;
       }
@@ -2086,10 +2960,21 @@
   }
   watchDensity();
   function frame(now){
+    if(RiskMenu.open){last=now;requestAnimationFrame(frame);return}
+    if(passageChart?.open){passageChart.hints();requestAnimationFrame(frame);return}
     // Landing integrates its suspension and engines in 120 Hz substeps, so a
     // late display frame can still cover the elapsed approach time safely.
     const dt=Math.min(groundTrial?.timed?.25:landing()?.10:.05,(now-(last??now))/1000);last=now;
+    if(zoneGuide.active){
+      zoneGuide.paint(ctx,view.width,view.height,tr,dt);
+      requestAnimationFrame(frame);return;
+    }
     if(!paused&&ExpeditionVessel.fitting==='antenna')ExpeditionVessel.moveAntenna(antennaRaised,dt);
+    if(CrewHud.opened&&!paused){CrewHud.hints();requestAnimationFrame(frame);return}
+    if(groundTrial?.choosing&&!paused){
+      SurfaceHud.hints();
+      syncWaveAudio();requestAnimationFrame(frame);return;
+    }
     if(trip&&!paused&&!document.hidden){
       if(voyageTask()!=='done')trip.seconds+=dt;
       if(trip.seconds-lastSave>5)saveVoyage();
@@ -2110,11 +2995,12 @@
           if(complete){refreshLab();if(riverRun)riverOrders()}else $('labAnalysis').value=3-kit.analysis.remaining;
         }
       }
-      if($('fieldLab').hidden){advance(dt);draw()}
+      if($('fieldLab').hidden){advance(dt);draw();if(groundTrial)presentLinkGuide();else if(mixed())presentZoneGuide()}
     }
     syncWaveAudio();syncDrillSound();pumpSound();requestAnimationFrame(frame);
   }
   function openDesk(){
+    if(onPassage())return;
     if(paused||onGround())return;
     clearMissileAim();
     keys.clear();releaseStick();BrokerDesk.open();engineSound();
@@ -2165,8 +3051,27 @@
     fieldRoute=true;tracking=false;message('항법 · 취수지 조사 지점을 표시했습니다.');hud();
   },plot:()=>{
     detected=true;tracking=true;
+    setFlightMode('signal');
     message(phase==='flight'?'항법 · 서쪽 관측 중계기를 지정했습니다. 주황색 표지까지 직접 조종하세요.':'항법 · 서쪽 관측 중계기를 지정했습니다. 이륙 후 궤도에서 F로 신호를 추적하세요.');hud();
   }});
+  document.documentElement.classList.remove('loading-cycle');
   reset();showRadio();draw();
+  function readyVoyage(){
+    if(campaign&&belt.sortie)belt.sortie.rules=Contracts.flightRules(trip);
+    settleRisk();
+    if(passage){
+      $('game').classList.add('passage-flight');
+      belt.sortie.encounter='inbound';
+      passageMap();
+    }else if((cycle||trip&&mixed()&&!trip.seconds)&&!paused)pause(true);
+  }
+  if(campaign&&!trip.difficulty)RiskMenu.show(trip,0,!!passage,readyVoyage,()=>location.assign('?'));
+  else readyVoyage();
+  if(hybridDemo&&mixed()&&!trip.seconds&&(refitQuery.get('fit')==='max'||belt.sortie.duel)){
+    const id=refitQuery.get('hull');
+    if(FlightCraft.ids.includes(id))selectCraft(id);
+    if(refitQuery.get('fit')==='max')configureFit(true);
+    if(showroom.hidden)$('inspectCraft').click();
+  }
   requestAnimationFrame(frame);
 })();

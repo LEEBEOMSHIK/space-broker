@@ -46,6 +46,24 @@ test('shooting a high piece of debris breaks it and releases salvage at its alti
   }
 });
 
+test('salvage variants stay attached to the same wreck as it drifts and breaks', () => {
+  const variant = runInNewContext(source+'\nwreckVariant');
+  const b=field(37);
+  for(const [type,count] of [[3,4],[4,7]]){
+    const variants=new Set();
+    for(let i=0;i<48;i++){
+      const rock=b.addRock(i*53,12,24,type);
+      const id=variant(rock);
+      variants.add(id);
+      rock.x+=300;rock.y-=120;rock.angle+=2;
+      assert.equal(variant(JSON.parse(JSON.stringify(rock))),id);
+      b.damageRock(rock,10,1,0,()=>{});
+      assert.ok(b.chunks.slice(-3).every(o=>o.texture===rock.texture&&o.variant===id));
+    }
+    assert.equal(variants.size,count);
+  }
+});
+
 test('the starter fires one travelling pellet per press and the laser upgrade enables sustained stronger hits',()=>{
   const b=field(18),ship={x:0,y:0,z:0,a:0,pitch:0,vx:0,vy:0,vz:0,hull:100};
   b.rocks.length=0;

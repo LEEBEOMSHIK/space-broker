@@ -176,7 +176,8 @@ const GasForms=(()=>{
     const weight=release?release**2:1-(e.reform||0)/.82;
     if(weight<.012)return;
     const z=PlanetSurface.height(e.x,e.y),phase=t*1.68+e.seed;
-    const width=(1-.49*gather)*grow*weight,lift=(1+1.38*gather)*grow*weight;
+    const burst=release?Math.sin(Math.PI*(1-release))**.65:0;
+    const width=(1-.57*gather+2.35*burst)*grow*weight,lift=(1+1.68*gather)*grow*weight/(1+2.3*burst);
     for(let j=0;j<4;j++){
       const a=phase+tau*j/4+.41*gather;
       put('vortex-fold',[e.x,e.y,z+.07],[width,width,lift],.08*Math.sin(phase+j),0,a);
@@ -451,6 +452,24 @@ const GasForms=(()=>{
     }
     models.set(key,q.faces);return q.faces;
   }
+  // The wind-up and the recoil use the same clock as the contact check.
+  // These are local mesh offsets. Only the collision body moves the pack.
+  function assault(e){
+    if(!e.small||e.hp<=0||e.throwMove||(!e.attack&&!e.recover))return;
+    const fluid=e.type==='brine',u=e.attack?1-e.attack/BankSignals.contact.windup:1;
+    const ease=x=>{x=clamp(x,0,1);return x*x*(3-2*x)};
+    const back=e.attack?0:1-e.recover/.24,follow=1-ease(back);
+    // Spend the extra warning time gathering weight. The actual strike
+    // still lands in a short beat instead of playing the whole clip slowly.
+    const wind=ease(u/.72),snap=ease((u-(fluid?.79:.84))/(fluid?.21:.16));
+    const coil=wind*(1-snap),strike=snap*follow;
+    const travel=fluid?.68:.35,hop=fluid?Math.sin(Math.PI*ease((u-.74)/.35)):.46;
+    return {fluid,coil,strike,back,
+      x:-.64*coil+travel*strike,
+      z:fluid?(1.16*hop+.22*snap)*follow:.58*coil+.09*Math.sin(back*Math.PI),
+      pitch:fluid?.54*coil-.43*strike:.56*coil-.38*strike,
+      claws:1.06*coil-.16*strike};
+  }
   function height(e,t){
     if(e.small)return .38;
     if(e.type==='brine')return .46+.23*(e.attack?1-e.attack/1.08:0);
@@ -461,13 +480,13 @@ const GasForms=(()=>{
   }
   function draw(b,submit){
     contact(b,submit);
-    function put(name,pos,scale,pitch,roll,yaw){
+    function put(name,pos,scale,pitch,roll,yaw,light){
       const faces=model(name);
       if(submit){
         for(const f of faces)submit({...f,p:f.p.map(p=>Lander.rotate(p.map((n,i)=>n*scale[i]),pitch,roll,yaw).map((n,i)=>pos[i]+n))});
       }else{
         if(!buffers.has(name))buffers.set(name,SceneGraphics.build(faces));
-        SceneGraphics.draw(buffers.get(name),pos,scale,pitch,roll,yaw);
+        SceneGraphics.draw(buffers.get(name),pos,scale,pitch,roll,yaw,light);
       }
     }
     for(const c of b.swarm?.cases||[]){
@@ -552,21 +571,39 @@ const GasForms=(()=>{
           [size,size,liquid?size*(1.8-u):size*1.24],spin,spin*.72,e.angle+phase);
       }
     }
-    for(const e of b.swarm?b.enemies.concat(b.swarm.falling):b.enemies){
-
-      const grow=(.20+.80*clamp(e.age/.75,0,1))*(e.scale??1),t=b.time;
+    for(const actor of b.swarm?b.enemies.concat(b.swarm.falling):b.enemies){
+      // The gameplay warning is already cancelled. Retain its pose only
+      // on the frozen mesh, including the wind-up of a defeated swimmer.
+      const lock=actor.timeLock?.until>b.time?actor.timeLock:null;
+      const e=lock?{...actor,hp:Math.max(1,actor.hp),attack:lock.attack}:actor;
+      const grow=(.20+.80*clamp(e.age/.75,0,1))*(e.scale??1),t=lock?lock.start:b.time;
       if(e.type==='co2'){vortex(e,t,put,grow);continue}
       const base=[e.x,e.y,PlanetSurface.height(e.x,e.y)+height(e,t)*grow];
       if(e.type==='brine'||e.type==='quartz'){
         const ground=PlanetSurface.height(e.x,e.y),c=Math.cos(e.yaw),s=Math.sin(e.yaw);
         const impactAge=t-e.struckAt;
         const flinch=impactAge>=0&&impactAge<.23?Math.sin(Math.min(1,impactAge/.036)*Math.PI/2)*(1-impactAge/.23)**2:0;
-        const recoil=flinch*(e.chief?1.65:1);
+        const shock=e.impulse&&e.kind==='sweep';
+        const offBalance=e.hp>0&&e.staggerEnd>t?Math.sin(Math.PI*(t-e.staggerStart)/(e.staggerEnd-e.staggerStart)):0;
+        const recoil=flinch*(shock?1.46:e.chief?1.65:1)+offBalance*1.28;
         const pushX=recoil*Math.cos(e.struckYaw||0),pushY=recoil*Math.sin(e.struckYaw||0);
-        const compression=e.type==='brine'&&!e.chief?1-.42*flinch:1;
+        const compression=e.type==='brine'&&!e.chief?1-.48*flinch:shock?1-.27*flinch:1;
+        const pose=assault(e);
+        const power=pose?pose.coil*.77+pose.strike*.54:0;
+        const light=lock?(actor.hp<=0?[.58,.12,.45]:[.10,.52,.62]):power?[power,power*.43,power*.11]:undefined;
         function part(name,f,l,z,sx,sy,sz,pitch=0,roll=0,turn=0){
-          put(name,[e.x+(f*c-l*s)*grow+.24*pushX,e.y+(f*s+l*c)*grow+.24*pushY,ground+z*grow+(e.z||0)],
-            [sx*grow,sy*grow,sz*grow*compression],pitch+(e.roll||0)*.64-.23*(pushX*c+pushY*s),roll+(e.roll||0)*.76+.24*(pushY*c-pushX*s),e.yaw+turn);
+          if(pose){
+            const {coil,strike,fluid}=pose;
+            f+=pose.x;z+=pose.z;
+            if(name!=='geode-foot'){
+              pitch+=pose.pitch;
+              sx*=1-.28*coil+.22*strike;
+              sy*=1+.31*coil-.11*strike;
+              sz*=1-(fluid?.45:.12)*coil+.16*strike;
+            }
+          }
+          put(name,[e.x+(f*c-l*s)*grow+.24*pushX,e.y+(f*s+l*c)*grow+.24*pushY,ground+z*grow+(e.z||e.suspended||0)+(e.throwZ||0)],
+            [sx*grow*(shock?1+.24*flinch:1),sy*grow,sz*grow*compression],pitch+(e.roll||0)*.64-.23*(pushX*c+pushY*s),roll+offBalance*(e.small?1.1:.34)+(e.roll||0)*.76+.24*(pushY*c-pushX*s),e.yaw+turn,light);
         }
 
         function swimmer(length,width,lift,beat){
@@ -587,18 +624,20 @@ const GasForms=(()=>{
               [coreSize,coreSize,coreSize],e.roll,0,e.angle);
             if(split===1)continue;
           }
-          const sway=Math.sin(e.stride*3+e.seed),brace=e.attack?1-e.attack/.4:0;
+          const sway=Math.sin(e.stride*3+e.seed),brace=pose?.coil||0;
           const shell=1-clamp(((e.breakup||0)-.06)*4,0,1);
           if(e.type==='brine'){
-            const beat=Math.sin(e.stride*2.8+e.seed+1.5*t);
+            const beat=Math.sin(e.stride*2.8+e.seed+1.5*t)+1.5*brace-(pose?.strike||0);
             swimmer((.48+.03*beat)*shell,(.49+.08*brace)*shell,(.59+.21*brace)*shell,beat);
           }else{
             const lift=.28+.048*Math.abs(sway);
             part('geode',0,0,lift,shell,shell,(.87+.17*brace)*shell,.08*sway,.11*sway);
             for(const d of [-1,1])for(const end of [-1,1]){
               const phase=e.stride*4.6+e.seed+(d===end?Math.PI:0),step=Math.sin(phase);
-              part('geode-foot',end*.26,d*.26,.25+.145*Math.max(0,step),.95*shell,shell,shell,
-                .14*Math.max(0,step),0,d*((end>0?.76:2.38)+.34*Math.cos(phase)));
+              const front=pose&&end>0,claw=front?pose.claws:0;
+              const lift=pose?(front?claw:-pose.z):.145*Math.max(0,step);
+              part('geode-foot',end*.26+(front?.39*pose.strike:0),d*(.26+.13*brace),.25+lift,
+                (.95+(front?.48*(brace+pose.strike):0))*shell,shell,shell,claw+.14*Math.max(0,step),0,d*((end>0?.76:2.38)+.34*Math.cos(phase)));
             }
           }
           continue;
@@ -630,10 +669,11 @@ const GasForms=(()=>{
       }
       const wet=e.drop>0?1:e.wet,fold=e.dash>0?1:e.attack?1-e.attack/.94:0;
       const beat=Math.sin(t*3.4+e.seed),furl=1-.81*wet;
-      const width=grow*(.94+.085*beat-.25*fold)*furl;
+      const pressure=e.dash?Math.sin(Math.PI*e.dash/.44):0;
+      const width=grow*(.94+.085*beat-.43*fold-.20*pressure)*furl;
       const spin=e.yaw+.27*Math.sin(t*2+e.seed);
       if(!e.drop){
-        put('mantle',base,[width,width,grow*furl],pitch,roll,spin);
+        put('mantle',base,[width,width,grow*furl*(1-.32*fold+.49*pressure)],pitch,roll,spin);
         put('vapor-orb',attach([0,0,.4*furl]),[grow*.86,grow*.86,grow*.9],pitch,roll,spin);
         for(let j=0;j<7;j++){
           const a=j*tau/7+.26*Math.sin(t+e.seed),along=Math.cos(a),across=Math.sin(a);
@@ -744,5 +784,5 @@ const GasForms=(()=>{
     if(core)cloud(ctx,2,...core,r*size*(.65-.17*gather),r*size*(.32+.34*gather),alpha*(release?.87:.23));
 
   }
-  return {draw,height,carbon,cloud};
+  return {draw,height,carbon,cloud,assault};
 })();

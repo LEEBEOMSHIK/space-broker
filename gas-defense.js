@@ -51,7 +51,11 @@ const GasDefense=(()=>{
   // Landing pack only. Field exploration still uses its own ore-based refill.
   const supply={capacity:60,cacheCells:16,perCharge:2,between:20,backup:8,delay:3};
   function recharge(b,count,source){
-    const added=Math.min(count,supply.capacity-b.kit.ammo);
+    // Accumulate partial cells across small pickups instead of rounding every
+    // one-cell recovery back to one. Never carry overflow past a full battery.
+    const scaled=count*(b.rules?.supply??1)+(b.cellFraction||0);
+    const added=Math.min(Math.floor(scaled+1e-8),supply.capacity-b.kit.ammo);
+    b.cellFraction=added+b.kit.ammo>=supply.capacity?0:Math.max(0,scaled-added);
     if(added<=0)return;
     b.kit.ammo+=added;
     const last=b.chargeNotice;
@@ -70,7 +74,8 @@ const GasDefense=(()=>{
       const d=b.drops[i];
       const range=dist(b.p,d);
       if(!d.pull)d.lift=Math.max(0,(d.lift||0)-3*dt);
-      if(!d.pull&&range>magnetRadii[b.magnetLevel])continue;
+      const bonus=b.swarm?.crew&&FieldCrew.has(b.swarm.crew,'well')?1.5:0;
+      if(!d.pull&&range>magnetRadii[b.magnetLevel]+bonus+(b.swarm?.run?.picks.includes('pull')?2:0))continue;
       const to=[b.p.x,b.p.y,ground(b.p.x,b.p.y)+.72];
       const from=[d.x,d.y,ground(d.x,d.y)+.31+(d.lift||0)];
       if(coverEnd(from,to,b.cabin)!==to){
@@ -90,6 +95,8 @@ const GasDefense=(()=>{
       b.bag[d.type]+=d.amount;b.drops.splice(i,1);
       if(b.mode!=='won'){
         b.recovered+=d.amount;
+        if(b.swarm?.crew)FieldCrew.pickup(b,d.amount);
+        if(b.swarm?.run?.picks.includes('flux'))b.kit.shield=Math.min(100,b.kit.shield+2);
         if(b.swarm?.leg!==undefined)Voyage.recover(b,d.amount);
         if(b.swarm&&['heavy','nova','echo'].includes(BankEvents.primary(b.kit))){
           b.swarm.reclaim=(b.swarm.reclaim||0)+d.amount;
@@ -128,7 +135,7 @@ const GasDefense=(()=>{
     const gates=xs.flatMap(x=>ys.map((_,j)=>({x,y:ys[(j+i)%ys.length]})))
       .filter(q=>side*(q.x-b.p.x)>=14);
     const gate=PlanetSurface.arena?.entrance(b.p,i,side,16,0)||gates.find(q=>b.enemies.every(e=>dist(q,e)>2.7))||gates[0];
-    b.enemies.push({type,...gate,hp:maxHp[type],seed:i*2.399+b.stage*.71,
+    b.enemies.push({type,...gate,hp:Math.max(1,Math.round(maxHp[type]*(b.rules?.hp??1)))+Number(!!b.rules?.elite),seed:i*2.399+b.stage*.71,
       age:0,stride:i*.67,yaw:side>0?Math.PI:0,wet:0,hit:0,attack:0,dash:0,recover:0,
       drop:0,evap:0,wait:1.3+i*.12,dx:0,dy:0,side,mark:null});
   }
@@ -141,9 +148,23 @@ const GasDefense=(()=>{
     e.stride+=d*s;e.x+=dx*s;e.y+=dy*s;
   }
   function hurt(b,n,source,attacker,attack){
-    if(BankSignals.blocked(b,attack))return;
+    const defended=BankSignals.blocked(b,attack);
+    if(defended&&b.swarm?.personal)PersonalArms.parry(b,attacker);
+    if(b.swarm?.crew&&typeof CrewArts!=='undefined'&&CrewArts.block(b,attack,attacker,defended))return;
+    if(defended)return;
     if(b.hurt>0)return;
+    if(b.rules)n=Math.max(1,Math.round(n*b.rules.damage));
+    // Teo's stored charge buffers one floor hit, never a successful dodge or a charge.
+    const crew=b.swarm?.crew;
+    if(crew?.major==='wall'&&crew.charge>=6&&attacker?.floor){
+      crew.charge-=6;
+      n-=6;
+      b.swarm.notice={text:'장벽 완충 · 충전 6 소모 · 피해 −6',until:b.time+1.1};
+      b.onGear?.('plateHit');
+    }
     const {absorbed,wear}=FieldKit.damageSuit(b.kit,n);
+    const broken=absorbed>0&&b.kit.shield===0;
+    if(b.swarm?.crew?.major==='wall')b.swarm.crew.charge=Math.min(20,b.swarm.crew.charge+absorbed);
     // Only unshielded force from the final guardian injures the pilot.
     const injury=attacker?.chief?.final||attacker?.crown?Math.min(b.kit.health,wear):0;
     b.kit.health-=injury;
@@ -152,10 +173,11 @@ const GasDefense=(()=>{
       b.swarm.notice={text:'긴급 보호막 작동 · 25% 복구',until:b.time+2.5};
       b.onGear?.('guard');
     }
-    b.hurt=.70;b.lastHit=source;
+    b.hurt=attacker?.small ? .52 : .70;b.lastHit=source;
     const length=attacker?Math.hypot(attacker.dx,attacker.dy)||1:1;
     const dx=attacker?attacker.dx/length:0,dy=attacker?attacker.dy/length:0;
-    b.impact={time:b.time,dx,dy,damage:n,absorbed,wear,injury,kind:attacker?'strike':'exposure'};
+    b.impact={time:b.time,dx,dy,damage:n,absorbed,wear,injury,kind:attacker?'strike':'exposure',
+      material:attacker?.type,small:!!attacker?.small,broken};
     if(attacker){
       const force=clamp(n/19,.32,1),speed=1.1+5.7*force;
       const angle=Math.atan2(dy,dx)-(b.g.footYaw??b.g.facing);
@@ -164,7 +186,7 @@ const GasDefense=(()=>{
       b.g.vx+=dx*speed;b.g.vy+=dy*speed;
     }
     if(b.swarm)b.swarm.stats[b.swarm.wave].damage+=n;
-    if(b.onCue)b.onCue(wear?'suitHit':'shieldHit',dx*.65);
+    if(b.onCue)b.onCue(b.impact.broken?'shieldCrack':wear?'suitHit':'shieldHit',-dx*.65);
     else b.onImpact?.(Boolean(attacker));
     if(!b.hp||!b.kit.health)b.mode='lost';
   }
@@ -181,7 +203,7 @@ const GasDefense=(()=>{
       const a=Math.atan2(d.y-q.y,d.x-q.x),dx=Math.cos(a),dy=Math.sin(a);
       const x=b.p.x-q.x,y=b.p.y-q.y;
       if(!f.hit&&Math.abs(x*dx+y*dy)<.52&&Math.abs(-x*dy+y*dx)<BankSignals.surge.radius){
-        f.hit=true;hurt(b,f.returnWave?14:f.crown?27:12,f.returnWave?'후속 쇄파':f.crown?'왕관 쇄파':'염수형 쇄파',{dx,dy,crown:f.crown},BankSignals.surge);
+        f.hit=true;hurt(b,f.returnWave?14:f.crown?27:12,f.pincer?'왕관 협공':f.undertow?'회수 쇄파':f.flank?'협공 쇄파':f.returnWave?'후속 쇄파':f.crown?'왕관 쇄파':'염수형 쇄파',{dx,dy,crown:f.crown},BankSignals.surge);
       }
     }
     b.surges=b.surges.filter(f=>f.u<1);
@@ -222,7 +244,7 @@ const GasDefense=(()=>{
     if(e.wait<=0&&d<attackRange){
       e.yaw=Math.atan2(b.p.y-e.y,b.p.x-e.x);
       e.line={x:e.x,y:e.y,dx:Math.cos(e.yaw),dy:Math.sin(e.yaw),length:d+1.8,bend:brine?.72*e.side:0};
-      e.attack=BankSignals.kind(e).windup;
+      e.attack=BankSignals.kind(e).windup*(b.rules?.tell??1);
       b.onCue?.(brine?'wave':'rush',(b.p.x-e.x)/9);
     }else if(d>(brine?4.2:2.5)){
       move(e,b.p.x,b.p.y,brine?2.75:2.16+.55*Math.cos(e.stride*3),dt);
@@ -230,11 +252,33 @@ const GasDefense=(()=>{
   }
   function advanceEnemy(b,e,dt){
     const p=b.p,t=b.time,co2=e.type==='co2';
-    e.hit=Math.max(0,e.hit-dt);e.wait=Math.max(0,e.wait-dt);
+    if(e.timeLock){
+      if(t<e.timeLock.until)return;
+      delete e.timeLock;
+    }
+    e.hit=Math.max(0,e.hit-dt);e.wait=Math.max(0,e.wait-dt*(b.rules?.rate??1));
     e.age+=dt;
     if(e.age<.85)return;
+    if(e.staggerEnd>b.time||e.throwMove)return;
+    if(!e.chief&&e.frostUntil>b.time&&!e.attack&&!e.dash&&!e.recover)dt*=.36;
+    // Commit to both corners of the intake. Releasing a flanker at the
+    // first corner sends it straight back into the obstruction.
+    if(b.swarm&&!PlanetSurface.arena&&!e.attack&&!e.dash&&!e.recover&&!e.fuse&&!e.suspended&&
+       (e.small||e.type==='brine')&&(!e.chief||!e.chief.final&&!e.floor&&!e.flanks)){
+      const bank=Math.sign(p.y-intake.y),across=(e.y-intake.y)*bank;
+      if(e.detour&&(e.detour.bank!==bank||across>=.62))delete e.detour;
+      if(!e.detour&&across<0&&across>-3.5&&e.x>intake.x0-.5&&e.x<intake.x1+.5&&
+         (!e.chief||!BankSwarm.linked(b,p,e))){
+        e.detour={bank,x:e.x+p.x<intake.x0+intake.x1?intake.x0-.85:intake.x1+.85};
+      }
+      if(e.detour){
+        const route=e.detour;
+        if(Math.abs(e.x-route.x)<.24)route.rounded=true;
+        move(e,route.x,intake.y+bank*(route.rounded?.82:-.82),2.8,dt);
+        return;
+      }
+    }
     if(e.chief){BankEvents.attack(b,e,dt,move,hurt);return}
-    if(e.frostUntil>b.time&&!e.attack&&!e.dash&&!e.recover)dt*=.36;
     if(e.small){BankSwarm.minor(b,e,dt,move,hurt);return}
     if(e.type==='brine'||e.type==='quartz'){advanceMaterial(b,e,dt);return}
     if(co2){
@@ -250,7 +294,7 @@ const GasDefense=(()=>{
         e.attack=Math.max(0,e.attack-dt);
         e.gather=1-e.attack/gatherTime;
         if(!e.attack){
-          e.gather=0;e.release=1;
+          e.gather=0;e.release=1;b.onCue?.('carbonVent',e.side*.56);
           b.pools.push({x:e.x,y:e.y,side:e.side,seed:e.seed,life:spillTime});
           e.wait=5.8;
         }
@@ -259,7 +303,9 @@ const GasDefense=(()=>{
       const choke=clamp(p.x+e.side*3.6,12,35);
       const lane=17.6+.45*Math.sin(e.seed+e.x*.25);
       move(e,choke,lane,dist(e,{x:choke,y:lane})>6?2.25:1.7,dt);
-      if(e.wait<=0&&Math.abs(e.x-choke)<1.1)e.attack=gatherTime;
+      if(e.wait<=0&&Math.abs(e.x-choke)<1.1){
+        e.attack=gatherTime;b.onCue?.('carbonDraw',e.side*.56);
+      }
       return;
     }
     if(e.drop>0){
@@ -282,7 +328,7 @@ const GasDefense=(()=>{
       e.attack=Math.max(0,e.attack-dt);
       if(!e.attack){
         e.dx=(e.mark.x-e.x)/.44;e.dy=(e.mark.y-e.y)/.44;e.dash=.44;
-        e.wait=2.6;
+        e.wait=2.6;b.onCue?.('steamJet',-Math.cos(e.yaw)*.58);
       }
       return;
     }
@@ -297,7 +343,7 @@ const GasDefense=(()=>{
     if(e.wait<=0&&dist(p,e)<4.25){
       e.yaw=Math.atan2(p.y-e.y,p.x-e.x);
       e.mark={x:e.x+5.1*Math.cos(e.yaw),y:e.y+5.1*Math.sin(e.yaw)};
-      e.attack=.94;
+      e.attack=.94;b.onCue?.('steamSeal',-Math.cos(e.yaw)*.58);
     }
   }
 
@@ -311,16 +357,20 @@ const GasDefense=(()=>{
         if(d<space){
           const force=(space-d)*Math.min(.5,dt*11);
           const x=d?dx/d:Math.cos(a.seed),y=d?dy/d:Math.sin(a.seed);
-          a.x+=force*x;b.x-=force*x;a.y+=force*y;b.y-=force*y;
+          // A queued attacker has planted its feet. Only the incoming
+          // ranks yield, so crowd pressure cannot slide its warning away.
+          if(!a.fuse&&!a.attack&&!a.timeLock){a.x+=force*x;a.y+=force*y}
+          if(!b.fuse&&!b.attack&&!b.timeLock){b.x-=force*x;b.y-=force*y}
         }
         continue;
       }
-      if(a.type!==b.type||a.drop||b.drop||a.release||b.release||a.slam||b.slam||a.attack||b.attack||a.dash||b.dash||a.recover||b.recover)continue;
+      if(a.throwMove||b.throwMove||a.type!==b.type||a.drop||b.drop||a.release||b.release||a.slam||b.slam||a.attack||b.attack||a.dash||b.dash||a.recover||b.recover)continue;
       const spacing=a.type==='co2'?2.30:1.52,dx=a.x-b.x,dy=a.y-b.y,d=Math.hypot(dx,dy);
       if(d>=spacing)continue;
       const force=(spacing-d)*Math.min(.5,dt*2.4);
       const x=d?dx/d:Math.cos(a.seed),y=d?dy/d:Math.sin(a.seed);
-      a.x+=force*x;b.x-=force*x;a.y+=force*y;b.y-=force*y;
+      if(!a.timeLock){a.x+=force*x;a.y+=force*y}
+      if(!b.timeLock){b.x-=force*x;b.y-=force*y}
     }
   }
   function pick(b){
@@ -352,7 +402,9 @@ const GasDefense=(()=>{
     if(impact!==end){b.coverHits.push({point:impact,life:.16});return}
     if(shield)shield.hit=.23;
     if(!target)return;
+    const before=target.hp;
     target.hp=target.drop>0?0:target.hp-1;target.hit=.23;
+    globalThis.CombatRate?.hit(b,before,before-target.hp);
     if(target.hp===0){
       dropResource(b,target);
       b.kills++;b.flashes.push({x:target.x,y:target.y,type:target.type,life:.50});
@@ -378,7 +430,9 @@ const GasDefense=(()=>{
   }
   function tick(b,input,dt){
     const previousFacing=b.g.facing;
+    let previousPosition;
     b.time+=dt;
+    globalThis.CombatRate?.tick(b,dt);
     if(b.swarm&&(b.mode==='combat'||b.mode==='intermission'))b.swarm.clock+=dt;
     for(const list of [b.shots,b.flashes,b.pools,b.coverHits]){
       for(let i=list.length-1;i>=0;i--){list[i].life-=dt;if(list[i].life<=0)list.splice(i,1)}
@@ -387,7 +441,7 @@ const GasDefense=(()=>{
     if(b.kit.fx&&(b.kit.fx.life-=dt)<=0)b.kit.fx=null;
     if(b.practice){BankPractice.step(b,input,dt);return}
     if(['combat','intermission','won'].includes(b.mode)){
-      walkBank(b,input,dt);
+      previousPosition=walkBank(b,input,dt);
       if(b.swarm?.search)BankEvents.discover(b);
       collectNearby(b,dt);
       if(b.swarm?.leg!==undefined)Voyage.survey(b,dt);
@@ -420,6 +474,7 @@ const GasDefense=(()=>{
       b.next=b.elapsed+(b.stage>=3?(b.spawned===1?1.4:3.2):b.spawned%2===1?.22:b.stage===2?1.35:2.5);
     }
     if(b.swarm?.leg!==undefined)Voyage.terrain(b,dt);
+    if(b.swarm)BankSwarm.approach(b);
     for(const e of b.enemies){if(e.hp>0)advanceEnemy(b,e,dt);if(b.mode==='lost')return}
     advanceSurges(b,dt);if(b.mode==='lost')return;
     spreadPack(b.enemies,dt);
@@ -429,8 +484,9 @@ const GasDefense=(()=>{
     if(exposed&&b.exposure>=1)hurt(b,7,'저지대 가스층 체류');
     if(b.mode==='lost')return;
     b.focus=b.swarm?null:pick(b);
-    if(b.swarm){BankSwarm.weapons(b,input,dt,previousFacing);BankSwarm.advanceBolts(b,dt)}
+    if(b.swarm){BankSwarm.weapons(b,input,dt,previousFacing,previousPosition);BankSwarm.advanceBolts(b,dt)}
     else if(input.fire&&b.reload===0)fire(b,b.focus);
+    if(b.swarm?.crew)FieldCrew.update(b,dt,escapeStep);
     b.enemies=b.enemies.filter(e=>e.hp>0);
     if(b.swarm){BankSwarm.finish(b);return}
     if(b.kills===waves[b.stage].length){
@@ -449,7 +505,18 @@ const GasDefense=(()=>{
     const previous={...b.p};
     const hit=b.impact?.kind==='strike'&&b.time-b.impact.time<.68?b.impact:null;
     const running=input.run&&!b.kit.winded&&b.kit.stamina>0&&Boolean(input.forward||input.side);
-    PlanetSurface.walk(b.g,b.p,dt,input.forward,input.side,running,home,1,false,hit);
+    const art=b.swarm?.crew?.arts;
+    const pace=b.swarm?.personal?.finish||art?.returning||art?.motion?0:b.swarm?.personal?.charge ? .72 :b.swarm?.crew?.major==='wall'&&art?.second?.left ? .84 : 1;
+    // A sighted side step has to fit between the boots. Leave free runs
+    // and fore/aft movement alone, including with a rotated camera.
+    let footing=1;
+    if(b.swarm?.crew&&input.holdAim&&(input.side||input.forward)){
+      const angle=b.g.yaw+Math.atan2(input.side,input.forward)-b.g.facing;
+      const lateral=Math.abs(Math.sin(angle));
+      const limit=running?3.24/8:2.25/4.8;
+      footing=1-(1-limit)*lateral**4;
+    }
+    PlanetSurface.walk(b.g,b.p,dt,input.forward*pace,input.side*pace,running&&pace===1,home,footing,false,hit);
     if(b.mode!=='won'){
       FieldKit.advanceSuit(b.kit,dt,running&&b.g.speed>.2);
       if(!b.kit.health)b.mode='lost';
@@ -460,11 +527,13 @@ const GasDefense=(()=>{
     }
     const {left,right,front,back}=limits();
     b.p.x=clamp(b.p.x,left,right);b.p.y=clamp(b.p.y,front,back);
+    if(b.mode!=='combat'&&b.swarm?.crew&&typeof CrewSuit!=='undefined')CrewSuit.advance(b,previous,dt,input);
     if(hit&&dt){
       if(previous.x===b.p.x)b.g.vx=hit.vx=0;
       if(previous.y===b.p.y)b.g.vy=hit.vy=0;
       hit.travel+=dt*(hit.vx*hit.dx+hit.vy*hit.dy);
     }
+    return previous;
   }
 
   let pipeMesh,pipeFaces,bankTrace,landedTrace;
@@ -595,6 +664,48 @@ const GasDefense=(()=>{
     if(submit){for(const f of intakeFaces())submit(f);return}
     pipeMesh??=SceneGraphics.build(intakeFaces());SceneGraphics.draw(pipeMesh);
   }
+  // Paint only the struck portion of the visor shield. Its rim must remain
+  // visible after the isolated pilot pass without covering the suit itself.
+  function shieldImpact(ctx,b,project){
+    const hit=b.impact;
+    if(!hit?.absorbed)return;
+    const age=b.time-hit.time,u=age/(hit.broken?.46:.32);
+    if(u<0||u>=1)return;
+    const {x,y}=b.p,z=ground(x,y)+(b.g.jump||0)+(b.g.deckLift||0)+.95;
+    const center=project([x,y,z]),source=project([x-hit.dx,y-hit.dy,z]),right=project([x+1,y,z]);
+    if(!center||!source||!right)return;
+    const r=clamp(Math.hypot(right[0]-center[0],right[1]-center[1]),18,ctx.canvas.height*.13);
+    const yaw=hit.kind==='exposure'?Math.PI/2:Math.atan2(source[1]-center[1],source[0]-center[0]);
+    const fade=(1-u)**1.4,press=.34*Math.sin(Math.PI*Math.min(1,u*2.7));
+    const color=hit.broken?'255,150,66':'80,223,255';
+    ctx.save();ctx.translate(...center);ctx.rotate(yaw);ctx.scale(r,r);
+    const node=(a,d)=>{
+      const length=d-press*Math.exp(-a*a*7);
+      return [length*Math.cos(a),length*Math.sin(a)];
+    };
+    ctx.lineJoin='round';
+    for(let i=-5;i<=5;i++){
+      const a=i*.24,weight=fade*(1-Math.abs(i)*.135);
+      if(Math.abs(a)>u*6+.35)continue;
+      const gap=hit.broken?u*u*(1.2+.35*Math.sin(i*7)):0;
+      const point=(da,d)=>node(a+da,1.06+gap+d+.23*u);
+      ctx.beginPath();
+      for(const p of [point(-.112,0),point(-.1,.19),point(0,.26),point(.1,.19),point(.112,0),point(0,-.1)])ctx.lineTo(...p);
+      ctx.closePath();ctx.fillStyle='rgba('+color+','+.47*weight+')';ctx.fill();
+      ctx.strokeStyle='rgba('+color+','+.91*weight+')';ctx.lineWidth=.038;ctx.stroke();
+    }
+    ctx.globalCompositeOperation='lighter';
+    const core=node(0,1.17+.21*u),glow=ctx.createRadialGradient(...core,0,...core,.87);
+    glow.addColorStop(0,'rgba(255,255,255,'+fade+')');glow.addColorStop(.4,'rgba('+color+','+fade*.64+')');
+    glow.addColorStop(1,'rgba('+color+',0)');ctx.fillStyle=glow;ctx.fillRect(core[0]-1,-1,2,2);
+    for(let i=0;i<16;i++){
+      const a=(i-7.5)*.22,d=(.78+.46*Math.sin(i*17))*Math.sqrt(u)*1.9;
+      ctx.beginPath();ctx.moveTo(core[0]+d*.69*Math.cos(a),d*.69*Math.sin(a));
+      ctx.lineTo(core[0]+d*Math.cos(a),d*Math.sin(a));ctx.lineWidth=i%3?.028:.06;
+      ctx.strokeStyle='rgba('+color+','+fade+')';ctx.stroke();
+    }
+    ctx.restore();
+  }
   function overlay(ctx,b,project,h,eye){
     const t=b.time,z=ground,pt=(x,y,dz)=>project([x,y,z(x,y)+dz]),scale=clamp(h/620,.63,1.6);
     if(b.cabin&&b.mode==='ready'){
@@ -645,6 +756,13 @@ const GasDefense=(()=>{
       const p=pt(x,y,dz);if(!p)return;
       ctx.font='600 '+Math.max(11,12*scale)+'px system-ui';ctx.textAlign='center';
       const width=ctx.measureText(text).width+13;
+      const hero=b.swarm?.personal&&pt(b.p.x,b.p.y,.98);
+      if(hero&&Math.abs(p[0]-hero[0])<width/2+62*scale&&Math.abs(p[1]-hero[1])<66*scale){
+        const dx=p[0]<hero[0]?-1:1,end=hero[0]+dx*71*scale;
+        const y=Math.max(p[1],hero[1]+24*scale);
+        path([p,[end,y-5*scale]],'#ffe7b36b',1.1*scale);
+        p[0]=end+dx*width/2;p[1]=y;
+      }
       ctx.fillStyle='#132120d9';ctx.fillRect(p[0]-width/2,p[1]-15*scale,width,19*scale);
       ctx.fillStyle=color;ctx.fillText(text,p[0],p[1]);
     }
@@ -690,7 +808,7 @@ const GasDefense=(()=>{
       if(marker){
         bloom(marker[0],marker[1],9*scale,29*scale,hue,.52);
         if(!breaking&&(c===focusCase||dist(b.p,c)<3.3))
-          label(c.x,c.y,1.62,(c===focusCase?'E  ':'')+BankEvents.names[c.item]+' · 전지','rgb('+hue+')');
+          label(c.x,c.y,1.62,(c===focusCase?'E  ':'')+(b.swarm.personal?'전용 무기 개조':BankEvents.names[c.item])+' · 전지','rgb('+hue+')');
       }
     }
     let nearest=null,near=3.6;
@@ -721,12 +839,26 @@ const GasDefense=(()=>{
       const w=Math.hypot(a[0]-wide[0],a[1]-wide[1]),d=Math.hypot(a[0]-deep[0],a[1]-deep[1]);
       const fade=clamp(rx,0,1);
       GasForms.cloud(ctx,j%4,...a,w,d*.91,.80*fade);
-      const rim=[];
-      for(let k=0;k<=14;k++){
-        const u=k/7-1;
-        rim.push(pt(x+rx*u,y+ry*(.54*Math.sqrt(Math.max(0,1-u*u))+.11*Math.sin(4*u+t+j)),.08));
+      const vent=clamp((spillTime-q.life-j*.17)/.74,0,1);
+      if(vent<1){
+        for(let i=-2;i<=2;i++){
+          const wind=u=>pt(x-q.side*rx*u,y+ry*(i*.32+.12*Math.sin(i+u*4)),.09+.19*(1-u));
+          path([wind(.14),wind(.66),wind(1)],'rgba(255,213,133,'+.75*(1-vent)+')',scale*2);
+        }
       }
-      path(rim,'rgba(232,205,163,'+(.52*fade)+')',scale*1.25);
+      // Only the low, exposed parts of the plume can hit the suit.
+      const locked=ground(b.p.x,b.p.y)<=.42&&BankSignals.late(b,Math.max(1-b.exposure,b.hurt),
+        (px,py)=>(Math.hypot((px-x)/rx,(py-y)/ry)-1)*Math.min(rx,ry));
+      const edge=[];
+      for(let i=0;i<=36;i++){
+        const angle=i*Math.PI/18,px=x+rx*Math.cos(angle),py=y+ry*Math.sin(angle);
+        if(ground(px,py)<=.42)edge.push(pt(px,py,.1));
+        else edge.push(null);
+        if(i&&edge[i-1]&&edge[i]){
+          const pair=[edge[i-1],edge[i]];
+          path(pair,'#15111e',4*scale);path(pair,locked?BankSignals.red:BankSignals.yellow,2*scale);
+        }
+      }
       const drift=(t*.41+j*.37)%1;
       const eddy=pt(x+q.side*rx*(.55-drift),y+ry*(.14+.32*drift),.12);
       if(eddy)GasForms.cloud(ctx,(j+1)%4,...eddy,w*.76,d*.60,.44*fade*Math.sin(Math.PI*drift));
@@ -900,6 +1032,32 @@ const GasDefense=(()=>{
           }
         }
       }
+      if(e.small&&(e.attack||e.recover)){
+        const pose=GasForms.assault(e);
+        if(pose){
+          const {fluid,coil,strike,back}=pose,c=Math.cos(e.yaw),s=Math.sin(e.yaw);
+          const local=(f,l,z)=>pt(e.x+c*f-s*l,e.y+s*f+c*l,z);
+          const tint=e.attack?(BankSignals.contactLate(b,e)?'255,41,61':'255,229,28'):fluid?'60,251,255':'244,151,255';
+          // Keep the windup on the body, leaving one marker near the pilot.
+          for(const sign of [-1,1]){
+            const tip=local(-.44+pose.x,sign*.35,.67+pose.z+coil*.43);
+            if(tip)bloom(...tip,10*scale,9*scale,tint,.5*coil+.7*strike);
+            if(strike>.04){
+              const trail=Array.from({length:9},(_,i)=>{
+                const u=i/8;
+                return local(-1.2+u*1.95,sign*(.28+.32*(1-u)),fluid?.19+1.2*Math.sin(u*2.4):1.67*(1-u*u)+.12);
+              });
+              path(trail,'rgba('+tint+','+strike*.46+')',8*scale);
+              path(trail,'rgba(245,255,255,'+strike+')',2*scale);
+            }
+          }
+          if(e.recover)for(let i=0;i<12;i++){
+            const a=i*2.4,r=.31+back*(.85+.26*Math.sin(i));
+            const start=local(.56+Math.cos(a)*r,Math.sin(a)*r,.13+back*(1-back)*(fluid?3.8:1.6));
+            if(start)bloom(...start,3*scale,scale*(fluid?5:3),tint,1-back);
+          }
+        }
+      }
       if(!e.small&&!e.chief?.final&&e.type==='brine'){
         const c=Math.cos(e.yaw),s=Math.sin(e.yaw);
         for(let j=0;j<3;j++){
@@ -911,7 +1069,14 @@ const GasDefense=(()=>{
           path(foam,'rgba(145,219,206,'+(.65*(1-u))+')',scale*1.5);
         }
       }
-      if(gas)GasForms.carbon(ctx,e,t,pt,r);
+      if(gas){
+        GasForms.carbon(ctx,e,t,pt,r);
+        if(e.gather>0)for(let i=0;i<11;i++){
+          const a=i*2.4+t*2,u=(t*1.9+i*.62)%1,d=2.25-1.94*u;
+          const q=pt(e.x+Math.cos(a)*d,e.y+Math.sin(a)*d,.08+u*u*1.47*e.gather);
+          if(q)GasForms.cloud(ctx,i%4,...q,.50*r,.21*r,e.gather*Math.sin(u*Math.PI),a);
+        }
+      }
       if(!gas&&e.wet>.12&&!e.drop){
         for(let i=0;i<5;i++){
           const phase=(t*1.3+i*.2)%1,angle=e.seed+i*2.4;
@@ -927,14 +1092,18 @@ const GasDefense=(()=>{
         }
       }
       if(e.type==='steam'&&(e.attack||e.dash)&&e.mark){
-        const across=[-.35*Math.sin(e.yaw),.35*Math.cos(e.yaw)];
-        for(const sign of [-1,1]){
-          const offset=across.map(n=>n*sign);
-          path([pt(e.x+offset[0],e.y+offset[1],.1),pt(e.mark.x,e.mark.y,.10)],'#d6fcf5bf',1.6*scale);
-        }
         if(e.dash){
+          const across=[-.35*Math.sin(e.yaw),.35*Math.cos(e.yaw)];
           const wake=pt(e.x-.105*e.dx,e.y-.105*e.dy,height+.42);
           path([wake,p],'#dffbffc9',4*scale);
+          const length=Math.min(.44-e.dash,.24);
+          for(let j=0;j<14;j++){
+            const f=(j*.618+t*4)%1,s=Math.sin(j*8),l=length*f;
+            const q=pt(e.x-e.dx*l+across[0]*s*f*2,e.y-e.dy*l+across[1]*s*f*2,height+f*(.55+.52*Math.cos(j*5)));
+            if(!q)continue;
+            bloom(...q,r*(.12+.3*f),r*(.16+.33*f),'193,246,255',.78*(1-f));
+            if(j%3===0)path([q,p],'rgba(226,255,255,'+.84*(1-f)+')',scale*2.4);
+          }
         }
       }
       if(!e.small&&e.type==='quartz'&&flash>0&&!e.recover&&(!e.chief||e.attack||e.dash))label(e.x,e.y,height+1.15,'결정판에 튕김','#efd7aa');
@@ -1044,7 +1213,7 @@ const GasDefense=(()=>{
       if(!p)continue;
       if(f.small){
         if(f.struck){
-          drawContact(f,age*.5);
+          if(!f.personal)drawContact(f,age*.5);
           continue;
         }
         const count=6;
@@ -1074,7 +1243,7 @@ const GasDefense=(()=>{
       const p=project(head);if(p&&visible(head))bloom(...p,8*scale,8*scale,'131,255,236',1-age);
     }
     if(b.swarm){
-      const sight=BankSwarm.sightPoint(b);
+      const sight=(!b.swarm.crew||b.practice)&&BankSwarm.sightPoint(b);
       if(!b.hideGuide&&sight&&visible(sight.end)){
         const point=project(sight.end);
         if(point){
@@ -1088,8 +1257,10 @@ const GasDefense=(()=>{
         }
       }
       BankSwarm.draw(ctx,b,pt,scale,tracer,project,visible,bloom);
+      if(b.swarm.crew)CrewArt.effects(ctx,b,pt,scale);
     }
     if(b.practice)BankPractice.markers(ctx,b,pt,scale,path);
+    BankSignals.bearing(ctx,b,project,scale,coverEnd);
     // Keep the warning outlines and guard badges above the player's effects.
     BankSignals.draw(ctx,b,pt,atRoute,scale,path,bloom);
     for(const hit of b.coverHits){
@@ -1129,7 +1300,8 @@ const GasDefense=(()=>{
         ctx.textAlign='center';ctx.font='bold '+Math.round(15*scale)+'px system-ui';
         const msg=[hit.absorbed&&'보호막 −'+hit.absorbed,hit.wear&&(hit.injury?'체력·내구도 −':'내구도 −')+hit.wear].filter(Boolean).join('  ·  ');
         const w=ctx.measureText(msg).width+12*scale;
-        const x=breaking?clamp(at[0]-152*scale,w/2+6,ctx.canvas.width-w/2-6):at[0];
+        const x=breaking?clamp(at[0]-152*scale,w/2+6,ctx.canvas.width-w/2-6):
+          b.swarm?.personal?Math.min(at[0]+86*scale+w/2,ctx.canvas.width-w/2-6):at[0];
         const y=breaking?at[1]+scale*38:at[1]-scale*(38+age*17);
         ctx.fillStyle=hit.wear?'#302023dc':'#11243bef';ctx.fillRect(x-w/2,y-15*scale,w,20*scale);
         ctx.fillStyle=hit.wear?'#ffb59a':'#b5d8ff';ctx.fillText(msg,x,y);ctx.restore();
@@ -1143,13 +1315,18 @@ const GasDefense=(()=>{
     const wave=mission?'swarm':new URLSearchParams(location.search).get('wave');
     const demoLeg=mission?0:['','pass','crater','terminal'].indexOf(wave);
     const demo=demoLeg>0;
+    const hammerMode=!mission&&wave==='swarm'&&new URLSearchParams(location.search).get('hammer');
+    const weapons=new URLSearchParams(location.search).get('weapons');
+    const individual=(mission||wave==='swarm')&&hammerMode!=='1'&&weapons!=='legacy';
+    const compare=!mission&&individual&&weapons==='compare';
+    const hammerTrial=hammerMode==='1'||hammerMode==='full'||compare;
     if(demo)PlanetSurface.setArena(Battlefields.forLeg(demoLeg));
     const firstStage=demo?6:new Map([['mixed',2],['liquid',3],['mineral',4],['materials',5],['swarm',6],['surge',6],['arsenal',6],['practice',6]]).get(wave)??0;
     let b=start(firstStage),hideGuide=false;
     let owned=[];
     const hold=emptyBag(),saveKey=demo?'origin-orbit.arena.hold.'+demoLeg:wave==='surge'?'slo-surge-demo.v1':'slo-bank-materials.v1';
     try{
-      const saved=mission?mission.v.hold:wave==='arsenal'||wave==='practice'?null:JSON.parse(localStorage.getItem(saveKey));
+      const saved=mission?mission.v.hold:hammerTrial||wave==='arsenal'||wave==='practice'?null:JSON.parse(localStorage.getItem(saveKey));
       if(Array.isArray(saved?.equipment))owned=saved.equipment;
       b.magnetLevel=saved?.magnetLevel===1?1:0;
       for(const id of Object.keys(hold))if(Number.isSafeInteger(saved?.[id])&&saved[id]>0)hold[id]=saved[id];
@@ -1159,13 +1336,32 @@ const GasDefense=(()=>{
         mission.v.hold={...hold,equipment:owned,magnetLevel:b.magnetLevel};
         mission.save();return;
       }
-      if(wave==='arsenal'||wave==='practice')return;
+      if(hammerTrial||wave==='arsenal'||wave==='practice')return;
       try{localStorage.setItem(saveKey,JSON.stringify({...hold,equipment:owned,magnetLevel:b.magnetLevel}))}catch{}
     }
     const $=id=>document.getElementById(id),action=$('gasAction');
+    const preference='origin-orbit.field-crew.v1';
+    let pairing=mission?.v.crew;
+    if(!mission)try{pairing=JSON.parse(localStorage.getItem(preference))}catch{}
+    function openCrew(){
+      if(!b.swarm?.crew||b.mode!=='ready')return;
+      keys.clear();
+      CrewHud.open(b,choice=>{
+        if(choice&&FieldCrew.equip(b,choice)){
+          pairing=choice;
+          if(mission){mission.v.crew=choice;mission.save()}
+          else try{localStorage.setItem(preference,JSON.stringify(choice))}catch{}
+          onCabin?.('locker');
+        }
+        keys.clear();refresh();$('view').focus();
+      });
+    }
+    $('crewCall').onclick=openCrew;
     function board(){
       BankCabin.board(b);b.onCue=onCue;
+      FieldCrew.equip(b,pairing);
       if(mission){
+        b.rules=mission.rules;b.cellFraction=0;
         b.kit.region=mission.region;
         Object.assign(b.kit.mods,mission.v.mods);
         b.swarm.leg=mission.v.leg;
@@ -1178,7 +1374,8 @@ const GasDefense=(()=>{
         document.querySelector('.gas-mission small').textContent=b.kit.region.name+'　/　'+PlanetSurface.arena.name+' 방어';
         $('gasHUD').setAttribute('aria-label',PlanetSurface.arena.name+' 방어전');
       }
-      BankEvents.prepare(b,wave==='surge'||wave==='arsenal',owned,wave==='arsenal');
+      BankEvents.prepare(b,wave==='surge'||wave==='arsenal',hammerTrial?['gravity']:owned,wave==='arsenal');
+      if(individual)PersonalArms.equip(b);
       b.onGear=onCabin;
     }
     let range;
@@ -1187,15 +1384,36 @@ const GasDefense=(()=>{
       range=BankPractice.mount(b,keys);
     }else if(b.swarm)board();
     function equipPrimary(value){
+      if(b.swarm.personal)return;
       if(!b.cabin?.atLocker||b.mode!=='ready')return;
       if(b.kit.ranged!==value){onCabin?.('locker');b.cabin.drawAge=0}
       b.kit.echo=false;FieldKit.selectRanged(b.kit,value);b.cabin.primary=b.kit.ranged;
     }
     function deploy(resuming=false){
-      b.onGear=onCabin;b.onImpact=onImpact;b.onPulse=onPulse;b.onMelee=onMelee;
+      b.onCue=onCue;b.onGear=onCabin;b.onImpact=onImpact;b.onPulse=onPulse;b.onMelee=onMelee;
       b.onPickup=()=>onCabin?.('collect');
       b.onTargetHit=(type,armor,impact)=>onCabin?.(armor?'plateHit':type==='quartz'?'crystalHit':'brineHit',impact);
       if(!resuming)begin(b);
+      if(!resuming&&compare){
+        Object.assign(b.p,{x:25,y:13});
+        const s=b.swarm;
+        s.wave=3;s.next=.1;s.cases=[];
+        if(!s.meleeMain)BankEvents.toggle(b);
+        s.notice=null;
+      }
+      if(!resuming&&hammerTrial&&!b.swarm.personal){
+        const s=b.swarm;
+        BankEvents.equip(b,'gravity');
+        if(hammerMode==='full'){
+          s.notice={text:'중력 망치 · 1웨이브 · 궁극기 0%',until:b.time+2};
+          return;
+        }
+        s.wave=3;s.cases=[];
+        if(!s.meleeMain)BankEvents.toggle(b);
+        const arts=CrewArts.data(b);
+        if(arts)arts.meter=100;
+        s.notice={text:'중력 망치 비교 · 4웨이브 · 궁극기 충전',until:b.time+2};
+      }
     }
     function use(){
       if(b.swarm&&(b.mode==='combat'||b.mode==='intermission'||b.mode==='won'&&BankEvents.near(b))){
@@ -1221,6 +1439,20 @@ const GasDefense=(()=>{
       refresh();$('view').focus();
     }
     function refresh(){
+      showBattle();
+      if(!range&&globalThis.PilotInput?.pad){
+        for(const id of ['gasHint','gasControls','gasAction']){
+          const node=$(id),value=PilotInput.waveHint(node.textContent);
+          if(value!==node.textContent)node.textContent=value;
+        }
+      }
+    }
+    function showBattle(){
+      SurfaceHud.wave(b);
+      CrewHud.refresh(b);
+      const rate=$('fieldDps');
+      rate.hidden=b.mode!=='combat'||!!b.practice;
+      if(!rate.hidden)rate.textContent='DPS  '+CombatRate.read(b).toFixed(1);
       if(range){range.refresh();return}
       GearHud.update(b.kit,b);
       const chief=b.swarm?.chief;
@@ -1230,7 +1462,8 @@ const GasDefense=(()=>{
         const def=chief.chief;
         $('leaderTitle').textContent=def.name;
         $('leaderHealth').style.width=(100*chief.hp/def.hp)+'%';
-        $('leaderPhase').textContent=chief.slam?'왕관 강타 · 범위 이탈':chief.splitAt!=null&&b.time-chief.splitAt<1.42&&!chief.attack&&!chief.dash?
+        $('leaderPhase').textContent=chief.lastStand===1?'최종 연계 · 분출과 협공':chief.lastStand===2?'최종 연계 · 대각선 이탈':chief.floor?BankSignals.patterns[chief.floor.id].label:chief.flanks?.undertow?'회수 쇄파 · 안쪽 접근':chief.flanks?'협공 쇄파 · 양옆 주의':
+          chief.slam?'왕관 강타 · 범위 이탈':chief.splitAt!=null&&b.time-chief.splitAt<1.42&&!chief.attack&&!chief.dash?
           (chief.recover?'외피 파열 · 핵 노출':'외피 파열 · 격류 단계'):chief.recover?'핵 노출 · 추가 피해':chief.dash?'돌진 중':chief.attack?
           (chief.rush?'돌진 경고':chief.returnWave?'후속 쇄파 · 옆으로':chief.lanes.length+'갈래 쇄파'):def.final&&chief.hp<=def.hp/2?'격류 단계':'접근 중';
       }
@@ -1248,10 +1481,10 @@ const GasDefense=(()=>{
       if(b.cabin&&b.mode==='ready'){
         const c=b.cabin,at=BankCabin.station(b);
         $('gasWave').textContent='착륙 완료 · 후방 장비실'+(b.swarm.buffer?' · 긴급 보호막 준비됨':'');
-        $('gasCount').textContent='휴대 장비 · '+BankEvents.names[BankEvents.primary(b.kit)]+' / '+FieldKit.equipped(b.kit,0).name;
+        $('gasCount').textContent='휴대 장비 · '+(b.swarm.personal?PersonalArms.specs[b.swarm.crew.major].slice(0,2).join(' / '):BankEvents.names[BankEvents.primary(b.kit)]+' / '+FieldKit.equipped(b.kit,0).name);
         $('gasHint').hidden=false;
         $('gasHint').textContent=c.atLocker?(b.magnetLevel?'개량형 회수 자석 장착 · 반경 6 m':'회수 자석 개량 · 3.35 → 6 m · 석영 결정 '+hold.quartz+' / '+magnetCost):at==='locker'?'E · 장비함 열기':at==='door'?(c.opening?'E · 출입문 닫기':'E · 출입문 열기'):c.opening?'경사로로 하선 · '+(PlanetSurface.arena?.name||'취수장'):'장비함에서 준비한 뒤 후방 출입문으로';
-        $('gasControls').textContent=c.atLocker?'1 관통 · 2 산탄'+(b.swarm.reserve.length?' · Q / T 장비 선택':'')+' · E 닫기':b.swarm.trial?'장비 체험 · 저장 안 됨 · W 후방 문으로':'WASD / 방향키 이동';
+        $('gasControls').textContent=b.swarm.personal?'V 대원 선택 · W 후방 문으로 · E 사용':c.atLocker?'1 관통 · 2 산탄'+(b.swarm.reserve.length?' · Q / T 장비 선택':'')+' · E 닫기':b.swarm.trial?'장비 체험 · 저장 안 됨 · W 후방 문으로':'WASD / 방향키 이동';
         action.hidden=!c.atLocker||!!b.magnetLevel;
         if(!action.hidden){action.disabled=hold.quartz<magnetCost;action.textContent='회수 자석 개량 · U'}
         return;
@@ -1264,26 +1497,29 @@ const GasDefense=(()=>{
         const waiting=s.leg!==undefined&&b.mode==='won'&&!Voyage.reportReady(b);
         const tip=b.mode==='won'&&!chest?(waiting?Voyage.surveyText(b):mission?'조사 완료 · E로 정보를 보관하고 마을로 이동':s.trial?'장비 체험 완료 · 전리품 저장 안 됨':'방어 완료 · 복귀하면 획득 장비와 시료 보관'):
           b.mode==='lost'?'우주복 가동 중단 · 착륙전 재시도':
-          chief?.slam?'왕관 강타 · 방어 불가 · 붉은 원 밖으로 이동':
-          chief?.dash||chief?.rush&&chief.attack?'돌진 · 방어 불가 · 붉은 구역에서 벗어나기':
+          chief?.slam?'왕관 강타 · 방어 불가 · 원 밖으로 이동':
+          chief?.dash||chief?.rush&&chief.attack?'돌진 · 방어 불가 · 경로 옆으로 이동':
           chief?.attack?'쇄파 · 도달 직전 G 또는 경로 이탈':
+          chest&&s.personal?'E 개조 · '+PersonalArms.slot(b,BankEvents.isMelee(chest.item)?0:1):
           chest?'E 교체  ·  '+(BankEvents.isMelee(chest.item)?FieldKit.equipped(b.kit,0).name:BankEvents.names[BankEvents.primary(b.kit)])+' → '+BankEvents.names[chest.item]:
           s.notice?.until>b.time?s.notice.text:
           b.mode==='intermission'?(s.leg===undefined?'우주복 응급 수리':'우주복 수리 · 저전력 보호막 충전')+' · 다음 무리 '+Math.ceil(b.wait)+'초':
           chief?.repeatWave?'핵 노출 · 곧 후속 쇄파가 옵니다':
-          chief?.recover?'핵 노출 · 관통 펄스 3배 / 그 외 2배':
+          chief?.recover?'핵 노출 · 집중 공격':
           s.age>=BankEvents.duration(s)?'마지막 무리를 정리하자.':
+          s.clock<15?BankSignals.legend:
           s.trial?'F 근접 한 번 · C 조준 고정 · Shift 달리기':
           s.cases.some(c=>c.found&&c.opened===null)?'발견한 장비함은 지도에 표시 · 가까이서 E':'C 조준 고정 · Shift 달리기';
         $('gasHint').textContent=tip;$('gasHint').hidden=hideGuide&&!chest&&b.mode==='combat';
-        $('gasControls').textContent=chest?BankEvents.perks[chest.item]+' · 전지 +'+supply.cacheCells+' (초과분 예비 보관)':'Space 공격 · R '+(s.meleeMain?'원거리':'근접')+' · Q 원거리 교체 · T 근접 교체 · '+BankSignals.status(b);
+        $('gasControls').textContent=s.personal?(chest?'전용 부품 · 전지 보충':'F 근접 · Space 공격 · R 전환 · '+BankSignals.status(b)):chest?BankEvents.perks[chest.item]+' · 전지 +'+Math.round(supply.cacheCells*(b.rules?.supply??1))+' (초과분 예비 보관)':'Space 공격 · R '+(s.meleeMain?'원거리':'근접')+' · Q 원거리 교체 · T 근접 교체 · '+BankSignals.status(b);
         action.hidden=waiting||!!chest||!['won','lost'].includes(b.mode);
         action.textContent=b.mode==='won'?(mission?'정보 보관 후 마을로 · E':s.trial?'다시 체험 · E':'회수품 싣고 복귀 · E'):'선내 장비함으로 · E';
         return;
       }
       $('gasWave').textContent=(b.stage%3+1)+' / 3　'+(hideGuide?'강둑 방어':names[b.stage]);
       $('gasCount').textContent=b.mode==='won'?'취수장 방어 완료':'해산 '+b.kills+' / '+waves[b.stage].length;
-      if(b.stage>=3)$('gasControls').textContent='WASD 이동 · Space 발사 · '+BankSignals.status(b)+' · Shift 달리기';
+      $('gasControls').textContent=b.stage>=3?'WASD 이동 · Space 발사 · '+BankSignals.status(b)+' · Shift 달리기':
+        'WASD 이동 · Space 펄스 발사 · Shift 달리기 · H 설명';
       let tip=tips[b.stage];
       if(b.mode==='combat'&&b.focus?.drop>0)tip='응결 포착 · 지금 펄스로 분산시킬 수 있다.';
       if(b.mode==='combat'&&b.hurt>.15)tip='피격 · '+b.lastHit;
@@ -1300,6 +1536,11 @@ const GasDefense=(()=>{
       hold.quartz-=magnetCost;b.magnetLevel=1;saveEquipment();onCabin?.('locker');refresh();$('view').focus();
     }
     action.onclick=()=>b.cabin?.atLocker&&b.mode==='ready'?installMagnet():use();
+    function choose(i){
+      if(!FieldRun.select(b,i))return;
+      keys.clear();onCabin?.('locker');
+      SurfaceHud.close();refresh();mission?.save();$('view').focus();
+    }
     function advance(dt){
       if(range?.fitting.active){range.fitting.tick(dt);return}
       const on=(a,k)=>keys.has(a)||keys.has(k);
@@ -1310,6 +1551,11 @@ const GasDefense=(()=>{
           if(BankCabin.step(b,input,dt/n))deploy();
           if(b.cabin.stepDistance>=.80){b.cabin.stepDistance-=.80;onCabin?.('deckStep')}
         }else tick(b,input,dt/n);
+        if(b.mode==='intermission'&&FieldRun.offer(b)){
+          keys.clear();SurfaceHud.open(b,choose);
+          if(dt)mission?.save();
+          break;
+        }
       }
       const {p,g}=b;g.gasBattle=b;
       // A stable oblique view keeps both approaches and the cooling station in sight.
@@ -1341,6 +1587,42 @@ const GasDefense=(()=>{
         g.surveyEye[1]+=f*(boss.y-p.y)*.39;
         g.lensScale=(cue?g.lensScale:1)*(1-.26*f);
       }else if(!cue)g.lensScale=1;
+      const art=b.swarm?.crew?.arts,flash=art?.impact;
+      if(art?.ult){
+        const u=art.ult;
+        const pressure=Math.min(1,(b.time-u.start)*3.7,Math.max(0,(u.until-b.time)*3.7));
+        g.lensScale*=1+(u.id==='time'?.115:u.id==='well'?-.045:.037)*pressure;
+      }
+      if(art&&(b.swarm.crew.major==='well'||b.swarm.crew.major==='wall')){
+        const active=art.ult,burst=art.fx.find(m=>m.type==='binary'||m.type==='fan');
+        const field=burst||active;
+        if(field){
+          const binary=field.id==='well'||field.type==='binary';
+          const scale=burst?clamp(1-(b.time-burst.start-.55)/.86,0,1):clamp((b.time-active.start)*2.6,0,1);
+          const yaw=burst?burst.yaw:g.facing;
+          const aim=binary&&field.z?[(field.p.x+field.z.x)*.5-p.x,(field.p.y+field.z.y)*.5-p.y]:
+            binary?[0,0]:[3.1*Math.cos(yaw),3.1*Math.sin(yaw)];
+          const follow=scale*(binary?(burst?1:clamp((b.time-active.until+4)*2,0,1))*.66:.92);
+          g.surveyEye[0]+=follow*clamp(aim[0],-5,5);
+          g.surveyEye[1]+=follow*clamp(aim[1],-4,4);
+          g.lensScale*=1-scale*(binary?.038:.133);
+        }
+      }
+      if(art?.chain){
+        const chain=art.chain,origin=chain.lines[0][0];
+        const ease=v=>{v=clamp(v,0,1);return v*v*(3-2*v)};
+        const pull=ease((b.time-chain.start)/.36)*ease((chain.end+1.18-b.time)/1.06);
+        g.lensScale*=1-.135*pull;
+        g.surveyEye[0]+=clamp(origin.x-p.x,-7,7)*.28*pull;
+        g.surveyEye[1]+=clamp(origin.y-p.y,-4,4)*.28*pull;
+      }
+      if(flash&&b.time-flash.t<.28){
+        const f=(b.time-flash.t)/.28,kick=flash.force*Math.sin(Math.PI*Math.sqrt(f))*Math.exp(-2.9*f);
+        g.lensScale*=1+.037*kick;
+        g.surveyEye[2]+=.155*kick;
+        g.surveyEye[0]-=.088*Math.cos(flash.dir)*kick;
+        g.surveyEye[1]-=.088*Math.sin(flash.dir)*kick;
+      }
       if(b.swarm?.slamHit){
         const age=b.time-b.swarm.slamHit.time;
         if(age<.42)g.surveyEye[2]+=.31*Math.sin(27*age)*Math.exp(-age*7);
@@ -1354,22 +1636,45 @@ const GasDefense=(()=>{
       refresh();
     }
     if(mission?.saved){
+      const defaultCrew=b.swarm.crew;
       Voyage.resumeBattle(b,mission.saved);
+      b.swarm.crew??=defaultCrew;
       BankEvents.restoreCaches(b);
       if(b.mode!=='ready')deploy(true);
     }
     advance(0);
     return {get battle(){return b},timed:!!b.swarm,advance,draw(ctx,w,h){ctx.setTransform(1,0,0,1,0,0);if(range?.fitting.active){range.fitting.draw(ctx,w,h);return}PlanetSurface.render(ctx,b.p,b.g,false,[],empty,home,b.time,w,h,b.kit)},
+      get choosing(){return !!b.swarm?.run?.options},
       key(k,e){
+        if(this.choosing){e.preventDefault();if(!e.repeat)SurfaceHud.key(k);return}
         if(range){range.key(k,e);return}
+        if(b.swarm?.crew&&(k==='v'||b.mode==='ready'&&k==='f'||b.mode==='combat'&&k==='1')){
+          e.preventDefault();
+          if(e.repeat)return;
+          if(b.mode==='ready')openCrew();
+          else FieldCrew.cast(b,escapeStep);
+          return;
+        }
+        if(b.swarm?.crew&&b.mode==='combat'&&(k==='2'||k==='3'||k==='u')){
+          e.preventDefault();
+          if(!e.repeat){
+            if(k==='2')CrewArts.castSecond(b,escapeStep);
+            else CrewArts.castUlt(b,escapeStep);
+          }
+          return;
+        }
         if(b.stage>=3&&k==='g'){
-          if(!e.repeat)BankSignals.guard(b);
+          if(!e.repeat&&BankSignals.guard(b)&&b.swarm?.personal)PersonalArms.cancel(b);
           e.preventDefault();return;
         }
         if(b.swarm&&k==='r'&&!e.repeat){
           BankEvents.toggle(b);refresh();e.preventDefault();return;
         }
-        if(b.swarm&&(k==='q'||k==='t')&&!e.repeat){
+        if(b.swarm?.personal&&b.mode==='combat'&&k==='q'){
+          if(!e.repeat)PersonalArms.castFinish(b);
+          e.preventDefault();return;
+        }
+        if(b.swarm&&!b.swarm.personal&&(k==='q'||k==='t')&&!e.repeat){
           BankEvents.cycle(b,k==='t');refresh();e.preventDefault();return;
         }
         if(b.swarm&&b.mode==='ready'){
@@ -1383,5 +1688,5 @@ const GasDefense=(()=>{
         if(k==='h'&&!e.repeat){hideGuide=!hideGuide;refresh()}
         if(k==='e'&&!e.repeat)use()},clear(){keys.clear()}};
   }
-  return {init,start,begin,tick,spawn,pick,drawTerrain,drawIntake,coverEnd,overlay,dropResource};
+  return {init,start,begin,tick,spawn,pick,drawTerrain,drawIntake,coverEnd,overlay,shieldImpact,dropResource,escapeStep};
 })();
