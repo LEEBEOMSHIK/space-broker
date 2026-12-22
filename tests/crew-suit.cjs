@@ -63,6 +63,32 @@ test('crew pattern coordinates stay with the cut under flexion',()=>{
     assert.equal(JSON.stringify(cloth(rest))===JSON.stringify(cloth(moving)),true,id);
   }
 });
+test('Lumi wears two tapered trains pinned to one hip, both trailing during a sprint',()=>{
+  function cuts(g){
+    const satin=mesh(g,kit).filter(f=>f.mat===8.25);
+    assert.ok(satin.length>0);
+    // A UV restart is the seam between independent pieces of fabric.
+    const panels=[];
+    for(const face of satin){
+      if(face.uv[0].every(v=>v===0))panels.push([]);
+      panels.at(-1).push(face);
+    }
+    assert.equal(panels.length,2);
+    return panels.map(faces=>{
+      const points=faces.flatMap(f=>f.p.map((p,i)=>({p,u:f.uv[i][0],v:f.uv[i][1]})));
+      const at=(u,v)=>points.find(p=>p.u===u&&p.v===v).p;
+      const width=v=>Math.hypot(...at(0,v).map((x,i)=>x-at(1,v)[i]));
+      assert.ok(width(1)<.3*width(.5));
+      return {root:at(.5,0),tip:at(.5,1)};
+    });
+  }
+  const rest=cuts(actor('time')),run=cuts(actor('time',true));
+  for(const pair of [rest,run]){
+    assert.ok(Math.hypot(...pair[0].root.map((x,i)=>x-pair[1].root[i]))<.055);
+    for(const panel of pair)assert.ok(panel.tip[2]>.01);
+  }
+  for(let i=0;i<2;i++)assert.ok(run[i].tip[0]<rest[i].tip[0]-.24);
+});
 test('each crew member wears both imported gloves and switches to an open hand for gestures',()=>{
   const hands=[];
   const context={SloEVA:{ready:true,hand(list,world,frame,open,curl){
@@ -136,6 +162,12 @@ test('Blender field pieces follow the moving pelvis, both knees and boot sockets
       rig.model(faces,[0,0,0],g,kit,false,0);
       const layers=faces.eva;
       assert.equal(layers.filter(f=>f.name===id+'.body').length,1);
+      const helms=layers.filter(f=>f.name===id+'.helmet');
+      assert.equal(helms.length,1,id+' fitted helmet');
+      const helm=helms[0];
+      assert.ok(helm.batches.some(batch=>batch.mat>=8.85||batch.mat===6),id+' faceplate');
+      const crown=Math.max(...helm.p.map(p=>p[2]));
+      assert.ok(crown>1.2&&crown<2.45,id+' helmet position');
       assert.equal(layers.filter(f=>f.name===id+'.coat').length,['gun','life','well','time','matter'].includes(id)?1:0);
       for(const key of ['leg','boot','sleeve']){
         assert.equal(layers.filter(f=>f.name===id+'.'+key).length,2);
@@ -183,6 +215,26 @@ test('field cloth pins follow the waist, hems carry momentum and stop on a pause
   assert.equal(sample(4/30,19),start);
 });
 
+test('Vega sleeve lining follows the same folds, with a pinned arm and a trailing hem',()=>{
+  const cloth=runInNewContext(readFileSync(require.resolve('../assets/eva/field-cloth.js'),'utf8')+';FieldCloth');
+  const g={gasBattle:{},fabricMotion:{origin:[0,0,0],yaw:0}};
+  function tick(t,x){
+    const rows=Array.from({length:21},(_,j)=>Array.from({length:37},(_,i)=>[x+i*.007,.14,1-j*.022]));
+    const lining=rows.map(row=>row.map(([x,y,z])=>[x,y-.04,z]));
+    cloth.begin(g,{id:'well',t}).bell(rows,lining,1);
+    assert.equal(rows[0][0][0],x);
+    for(const j of [0,10,20]){
+      assert.ok(Math.abs(rows[j][0][1]-lining[j][0][1]-.04)<1e-6);
+      assert.equal(rows[j][0][0],lining[j][0][0]);
+    }
+    return rows.at(-1)[0][0];
+  }
+  tick(0,0);
+  const drag=tick(1/30,.11);
+  assert.ok(drag<.10);
+  assert.equal(tick(1/30,.11),drag);
+  assert.ok(tick(2/30,.11)>drag);
+});
 test('ribbon particles respect the floor and a moving leg capsule',()=>{
   const cloth=runInNewContext(readFileSync(require.resolve('../assets/eva/field-cloth.js'),'utf8')+';FieldCloth');
   const g={gasBattle:{},fabricMotion:{origin:[12,4,.2],yaw:.83}};

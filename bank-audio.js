@@ -439,6 +439,31 @@ const BankAudio=(()=>{
       }
       duck(.55);
     }
+    let motor;
+    function engine(v,t){
+      if(!v?.riding){
+        if(motor){
+          motor.out.gain.setTargetAtTime(0,t,.065);
+          for(const src of motor.sources)src.stop(t+.4);
+          motor=null;
+        }
+        return;
+      }
+      if(!motor){
+        const out=bus(0,effects),low=ctx.createOscillator(),high=ctx.createOscillator();
+        const road=ctx.createBufferSource(),filter=ctx.createBiquadFilter();
+        low.type='triangle';low.connect(out);high.connect(bus(.24,out));
+        road.buffer=texture;road.loop=true;filter.type='bandpass';
+        road.connect(filter);filter.connect(bus(.44,out));
+        motor={out,filter,sources:[low,high,road]};
+        for(const src of motor.sources)src.start(t);
+      }
+      const fraction=Math.abs(v.speed)/14;
+      motor.out.gain.setTargetAtTime(.065+fraction*.13,t,.06);
+      motor.filter.frequency.setTargetAtTime(200+fraction*1350,t,.055);
+      motor.sources[0].frequency.setTargetAtTime(40+fraction*55,t,.055);
+      motor.sources[1].frequency.setTargetAtTime(91+fraction*185,t,.07);
+    }
     function update(b,enabled){
       const t=ctx.currentTime,play=!!(enabled&&(b?.swarm||b?.enemies));
       if(running!==play){
@@ -446,6 +471,7 @@ const BankAudio=(()=>{
         if(play)next=t+.025;
       }
       const recorded=track.update(b,play);
+      engine(play&&b.g?.trike,t);
       if(!play)return;
       if(oldMode!==b.mode){
         if(b.mode==='combat'||b.mode==='ready'){index=0;next=t+.025}

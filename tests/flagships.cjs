@@ -125,8 +125,72 @@ test('flagships never borrow each other’s attacks in either phase',()=>{
       const {e,step}=duel(id);if(rage)e.hp=e.maxHp/2;
       const seen=new Set();
       for(let n=0;n<860;n++){step();if(e.cast)seen.add(e.cast.pattern)}
-      assert.deepEqual([...seen],list);
+      assert.deepEqual([...seen],id==='A'&&rage?['wings','sweep']:list);
     }
+  }
+});
+test('Eclipse opens both wings together and Citadel locks a side salvo before losing the last plate',()=>{
+  for(const hz of [30,60,120])for(const id of 'AB'){
+    const {e,p,s,b,step}=duel(id,hz);
+    s.overhead=true;e.angle=0;e.plate={capacity:30,last:e.age};
+    b.damageRock(e,100000,1,0,silent);
+    assert.ok(e.hp>0&&e.hp<10);
+    const face=Math.PI*.84;
+    p.x=e.x+390*Math.cos(face);p.y=e.y+390*Math.sin(face);
+    let lock,held=0;
+    for(let j=0;j<2*hz&&!e.openerFired;j++){
+      step();
+      if(e.cast?.lock){
+        const middle=e.cast.salvo[2],heading=Math.atan2(middle.vy,middle.vx);
+        if(lock==null){lock=heading;p.y-=200;Object.assign(e,JSON.parse(JSON.stringify(e)))}
+        assert.equal(heading,lock);held++;
+      }
+      if(!e.openerFired)assert.ok(H.flagshipDamage(e,5000)<1e-10);
+    }
+    assert.ok(e.openerFired);
+    if(id==='A'){
+      const wings=s.bolts.filter(o=>o.wing);
+      assert.equal(wings.length,14);
+      assert.ok(Math.hypot(wings[0].x-wings[7].x,wings[0].y-wings[7].y)>e.r);
+    }else{
+      assert.ok(held>=.48*hz);
+      const bank=s.bolts.filter(o=>o.battery);
+      assert.equal(bank.length,5);
+      assert.equal(Math.atan2(bank[2].vy,bank[2].vx),lock);
+      assert.ok(Math.cos(lock-e.angle)<Math.cos(.45));
+    }
+    b.damageRock(e,100000,1,0,silent);
+    assert.equal(s.encounter,'clear');
+  }
+});
+test('Citadel softens only the third and later hits of one salvo across frames and saves',()=>{
+  const {s,b,p,step}=duel('B');
+  b.craft=null;
+  const bolt=(volley,d)=>({x:p.x-d,y:p.y,z:p.z,vx:600,vy:0,vz:0,life:1,
+    heavy:true,battery:true,source:0,volley});
+  s.bolts=[bolt(1,24),bolt(1,25),bolt(1,39),bolt(2,39)];
+  step();
+  assert.equal(p.hull,82);
+  s.bolts=JSON.parse(JSON.stringify(s.bolts));
+  step();
+  assert.equal(p.hull,67);
+});
+test('the final gravity aperture counters sideways drift but cannot chase a reversal',()=>{
+  for(const sign of [-1,1]){
+    const {e,p,step}=duel('C');
+    e.hp=39;e.shieldBroken=true;
+    for(let i=0;i<420&&e.cast?.collapse?.index!==2;i++){
+      p.x=e.x+320;p.y=e.y;p.vx=0;p.vy=sign*180;
+      step();
+    }
+    const f=e.cast.collapse;
+    assert.equal(f.index,2);
+    assert.equal(Math.sign(f.bearing),-sign);
+    const bearing=f.bearing;
+    p.vy=-sign*180;
+    for(let i=0;i<30;i++)step();
+    assert.equal(f.bearing,bearing);
+    assert.ok(p.vx<0);
   }
 });
 function hitFrom(id,rad,yaw,rage){
@@ -315,7 +379,8 @@ test('C shows the safe indicator only while the ship centre is inside the actual
     fillText(label){labels.push(label)},
     measureText(){return {width:64}}
   },{get:(obj,key)=>obj[key]||silent});
-  for(const [radius,offset,inside] of [[230,0,false],[330,0,true],[330,.53,false],[330,.35,true],[480,0,false]]){
+  const middle=(f.inner+f.outer)/2;
+  for(const [radius,offset,inside] of [[f.inner-1,0,false],[middle,0,true],[middle,.53,false],[middle,.35,true],[f.outer+1,0,false]]){
     p.x=e.x+radius*Math.cos(f.bearing+offset);
     p.y=e.y+radius*Math.sin(f.bearing+offset);
     step();labels.length=0;arcs.length=0;
@@ -512,4 +577,26 @@ test('gravity pulls the pilot, clips the rays and releases on disengagement',()=
   assert.ok(e.cast.rays[0].x>180&&p.vx>0);assert.equal(p.hull,100);
   const v=p.vx;H.switchMode(s,'route');step();
   assert.equal(e.cast,null);assert.equal(p.vx,v);
+});
+
+test('a route loads only its selected armor sheet and the hangar reuses it',async()=>{
+  const requested=[];
+  class Image {
+    set src(path){requested.push(path);this.onload()}
+  }
+  const document={createElement:()=>({getContext:()=>({
+    drawImage(){},getImageData:()=>({data:new Uint8ClampedArray(4)})
+  })})};
+  const source=fs.readFileSync(path.join(__dirname,'..','flagships.js'),'utf8');
+  const sheets=['A-crescent','B-citadel','C-occultation'].map(name=>'assets/flagships/'+name+'.png');
+  for(const sheet of sheets){
+    requested.length=0;
+    const models=vm.runInNewContext(source+'\n;FlagshipModels',{Image,document});
+    const id=path.basename(sheet)[0];
+    await models.preload(id);
+    await models.preload(id);
+    assert.deepEqual(requested,[sheet]);
+    await models.preload();
+    assert.deepEqual(requested.sort(),sheets);
+  }
 });

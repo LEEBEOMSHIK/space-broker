@@ -7,7 +7,7 @@ const FieldTailoring=(()=>{
   function decode(data){
     const meshes=SloCarrierModel.decode(data,true);
     for(const id of ids){
-      for(const part of ['body','leg','boot','sleeve',...(coats.has(id)?['coat']:[])]){
+      for(const part of ['body','helmet','leg','boot','sleeve',...(coats.has(id)?['coat']:[])]){
         const key=id+'.'+part,m=meshes[key],size=m?.points.length;
         if(!size||m.normals.length!==size||m.uv.length!==size||m.ao.length!==size*3||
           m.wear.length!==size||!m.batches.length)throw Error('Incomplete pattern '+key);
@@ -15,7 +15,7 @@ const FieldTailoring=(()=>{
     }
     return meshes;
   }
-  const loading=fetch('assets/eva/field-crew.glb?v=4').then(r=>{
+  const loading=fetch('assets/eva/field-crew.glb?v=6').then(r=>{
     if(!r.ok)throw Error('Field wardrobe '+r.status);
     return r.arrayBuffer();
   }).then(buffer=>{library=decode(buffer)}).catch(e=>console.warn('Using standard field patterns',e));
@@ -143,9 +143,17 @@ const FieldTailoring=(()=>{
       // Fade the clavicle edge into the chest. Keep the outer deltoid and
       // all hard inserts on the raised arm side of the transition.
       const dual=r.id==='rush'&&g.gasBattle?.swarm?.personal&&g.gasBattle.kit.tool===1&&typeof FieldArms!=='undefined'&&FieldArms.ready;
+      // Fan the raglan pleats towards the inside of the bend. Use the
+      // authored sleeve coordinates so its seams move with the fabric.
+      const flex=r.id==='well'?smooth((.645-Math.hypot(...diff(a,c)))/.25):0;
       const underlay=dual?([x,y,z])=>{
         const trim=.325+.125*smooth((-z-.334)/.067)+.036*smooth((z+.182)/.097);
         return [-trim*x,-trim*y,0];
+      }:flex?([x,y,z])=>{
+        const gather=flex*smooth((z+.5)/.124)*smooth((-.076-z)/.151);
+        const phase=(z+.318+.027*Math.sin(24*x+8*y)+.012*flex)*117;
+        const fold=(.113*Math.sin(phase)-.041*Math.sin(phase*2+.52))*gather;
+        return [x*fold,y*fold,.007*gather*Math.cos(phase)];
       }:null;
       const mesh=emit(list,name+'sleeve',sign,top,fore,z=>smooth((-z-.258)/.136),underlay);
       const points=library[mesh.name].points;
@@ -194,7 +202,10 @@ const FieldTailoring=(()=>{
         return delta;
       });
     }
-    return {leg,body,sleeve,cloth,cover:shoulders?.cover};
+    function helmet(head){
+      emit(list,name+'helmet',0,frame(p=>world(head(p))));
+    }
+    return {leg,body,helmet,sleeve,cloth,cover:shoulders?.cover};
   }
   return {fit,loading,decode,get ready(){return !!library}};
 })();

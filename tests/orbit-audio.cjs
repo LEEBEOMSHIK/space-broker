@@ -81,6 +81,16 @@ test('F through L have independent flight and impact timbres with a shared coold
   }
   assert.equal(signatures.size,14);
 });
+test('A cutter ignition layers two staggered engines over a kick and shares the rush cooldown',async()=>{
+  const {ctx,mix,sources}=await setup();
+  mix.effect('rush',{cutter:true},'A');
+  mix.effect('rush',{cutter:true},'A');
+  assert.deepEqual(sources.map(s=>s.t),[0,.009,.032,.059]);
+  assert.ok(sources[1].playbackRate.value>sources[2].playbackRate.value);
+  ctx.currentTime=.2;
+  mix.effect('rush',undefined,'A');
+  assert.equal(sources.length,6);
+});
 test('a frigate vents on both sides before the core, even after simultaneous interceptor kills',async()=>{
   const {ctx,mix,sources}=await setup();
   mix.effect('rupture');mix.effect('rupture');

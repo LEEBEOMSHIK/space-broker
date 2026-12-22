@@ -78,10 +78,11 @@ const SurfaceDials=(()=>{
         gear.style.setProperty('--pad-melee',guide('근접'));
       }
     }
-    const fraction=(s.wave+Math.min(1,s.age/BankEvents.duration(s)))/4;
+    const progress=Math.min(1,s.age/BankEvents.duration(s));
+    const fraction=b.slo?(b.slo.active?(b.slo.round+progress)/b.slo.rounds:0):(s.wave+progress)/4;
     $('cycleDial').style.setProperty('--phase',(fraction*360).toFixed(1)+'deg');
     const needle=$('courseNeedle');
-    needle.style.transform='rotate('+(b.g.facing+Math.PI/2).toFixed(3)+'rad)';
+    needle.style.transform='rotate('+(b.g.facing+Math.PI/2+(b.patrol?Math.PI:0)).toFixed(3)+'rad)';
     if(b.mode!=='combat')return;
     // Three seconds of actual DPS history, sampled independently of render FPS.
     const tick=Math.floor(s.clock*10);

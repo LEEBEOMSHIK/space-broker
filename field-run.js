@@ -29,7 +29,7 @@ const FieldRun=(()=>{
   }
   function offer(b,rng=Math.random){
     const s=b.swarm;
-    if(!s||b.practice||b.mode!=='intermission'||s.wave>=3)return false;
+    if(!s||b.practice||b.mode!==(b.slo?'reward':'intermission')||s.wave>=3)return false;
     const run=s.run??={picks:[]};
     if(run.cleared===s.wave)return false;
     if(!run.options){
@@ -46,7 +46,10 @@ const FieldRun=(()=>{
         if(s.wave===2)options[1]='specialize';
         const part=receivers[receiver(b)]?.part;
         const next=run.picks.includes('sync')?part:'sync';
-        if(next&&!run.picks.includes(next)&&!options.includes(next))options.push(next);
+        if(next&&!run.picks.includes(next)&&!options.includes(next)){
+          if(b.slo)options[s.wave===2?2:1]=next;
+          else options.push(next);
+        }
       }
       run.options=options;
       run.index=0;
@@ -55,7 +58,7 @@ const FieldRun=(()=>{
   }
   function select(b,i){
     const run=b.swarm?.run;
-    if(b.mode!=='intermission'||!run?.options?.[i])return false;
+    if(b.mode!==(b.slo?'reward':'intermission')||!Number.isInteger(i)||!run?.options?.[i])return false;
     run.picks.push(run.options[i]);
     run.cleared=b.swarm.wave;
     delete run.options;

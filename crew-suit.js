@@ -83,6 +83,20 @@ const CrewSuit=(()=>{
     const give=carries[s.id].give;
     spring('drop','dropRate',a.load,32-15*w*give,.57);
     spring('rock','rockRate',a.roll,26-10*w*give,.68);
+    // Load passes through the planted leg before the shoulder and the grip.
+    // Resolve braking in body space so a sideways stop loads the outside hip.
+    const torque=w*(.35+.65*s.lever);
+    const support=Math.min(1,s.move+s.brake);
+    const direction=(s.stop?.dir??s.travel)-s.bearing;
+    const brace=s.brake*(.44+.56*torque);
+    const weight=torque*support;
+    load.sink??=0;load.sinkRate??=0;
+    load.bias??=0;load.biasRate??=0;
+    load.check??=0;load.checkRate??=0;
+    spring('sink','sinkRate',weight*(.36+.64*a.load)+brace,35-9*w,.79);
+    spring('bias','biasRate',weight*(s.hand+.55*a.roll)+brace*sin(direction),27-8*w,.84);
+    spring('check','checkRate',brace*cos(direction)+.56*load.reach,24-10*torque,.76);
+    load.torque=torque;
     load.mass=w;
   }
   // A damped response in stride space. The two gloves share one transform
@@ -465,7 +479,17 @@ const CrewSuit=(()=>{
     s.stance=g.facing+max(-.53,min(.53,mix(lag,open,follow(15))));
     s.bank=mix(s.bank,max(-1,min(1,turn/(dt*6)))*min(1,speed/4),follow(13));
     const deltaSpeed=speed-s.speed,accel=deltaSpeed/dt;
-    const mass=equipmentLoad(b.kit);
+    const personal=b.swarm.personal&&typeof PersonalArms!=='undefined'?
+      PersonalArms.handling[id]?.[b.kit.tool]:null;
+    const mass=personal?.mass??equipmentLoad(b.kit);
+    const lever=personal?.lever??mass,offset=personal?.side??0;
+    s.lever=mix(s.lever??lever,lever,follow(16));
+    s.hand=mix(s.hand??offset,offset,follow(16));
+    s.travel=dir;
+    // Never rewrite gameplay equipment to select animation clips.
+    const gaitKit=personal?personal.clip?
+      {tool:b.kit.tool,meleeId:personal.clip,ranged:personal.clip,fx:b.kit.fx}:null:b.kit;
+    s.gaitKit=personal?gaitKit:null;
     s.mass=mix(s.mass??mass,mass,follow(16));
     s.pitch=mix(s.pitch,max(-1,min(1,accel/24)),follow(10));
     s.brake=mix(s.brake,min(1,max(0,-accel/31)),follow(accel<-12?23:7));
@@ -483,8 +507,8 @@ const CrewSuit=(()=>{
     const rate=(1.68+.39*s.run)*(1+.095*(2.7-length));
     const step=dt*rate*min(1,speed/3);
     s.phase=(s.phase+step)%1;
-    s.track=b.swarm.crew.active?null:b.kit?.tool===0?meleeRun(s,b.kit):
-      typeof SloRanged!=='undefined'?SloRanged.carried(s,b.kit):null;
+    s.track=b.swarm.crew.active||!gaitKit?null:gaitKit.tool===0?meleeRun(s,gaitKit):
+      typeof SloRanged!=='undefined'?SloRanged.carried(s,gaitKit):null;
     followArms(s,dt);
     const c=cos(s.stance),sn=sin(s.stance),move=s.move;
     const forward=cos(dir-s.stance),across=sin(dir-s.stance);
@@ -646,7 +670,7 @@ const CrewSuit=(()=>{
     }
     impactResponse(s,dt,g.jump>.01);
     followLoad(s,dt,deltaSpeed);
-    if(typeof SloRanged!=='undefined')SloRanged.tick(s,b.kit,input,dt);
+    if(typeof SloRanged!=='undefined')SloRanged.tick(s,gaitKit,input,dt);
   }
   function locomotion(s,facing){
     const m=s.move,run=s.run,body=SloSprint.cycle((s.phase+.047)%1);
@@ -673,9 +697,10 @@ const CrewSuit=(()=>{
     const t=b.time||0,speed=g.speed||0;
     const state=g.crewStep?.id===id&&!g.airborne?g.crewStep:null;
     const loco=state?locomotion(state,g.facing+(k?.fx?.spin||0)):null;
-    const take=state&&!crew.active&&typeof SloRanged!=='undefined'?SloRanged.sample(state,k):null;
+    const gaitKit=b.swarm.personal?state?.gaitKit:k;
+    const take=state&&!crew.active&&k?.tool===1&&typeof SloRanged!=='undefined'?SloRanged.sample(state,gaitKit):null;
     const track=state?.track;
-    if(track?.melee&&track.id===(k?.meleeId||(k?.coil?'coil':'baton'))&&k?.tool===0){
+    if(track?.melee&&track.id===(gaitKit?.meleeId||(k?.coil?'coil':'baton'))&&k?.tool===0){
       loco.melee=track;
       const w=track.amount*state.carry;
       loco.twist=mix(loco.twist,track.yaw-.11*state.bank,w);
@@ -732,7 +757,7 @@ const CrewSuit=(()=>{
     const settle=cast*(id==='wall'?cos(PI*min(1,age/.42)):1);
     // Transfer height from the trunk to the legs without lifting the helmet,
     // grips or planted soles. The same dimensions apply to both loadouts.
-    const pelvisLift=id==='rush'?.132:0;
+    const pelvisLift=id==='rush'?.132:id==='time'||id==='well'?.072:id==='gun'?.047:0;
     return {id,t,phase,loco,take,rise,pelvisLift,runTilt:tilt,carryPitch,gait,wave,walk,cast,sustained,recoil,hips,chest,arm,boot,dye,accent,lift,
       z:rise+(loco?loco.bob+state.floor:bounce)-sink*settle+.006*sin(t*2.6),
       lean:tilt+(loco?loco.lean-(tilt+.076)*gait:(id==='rush'?.18:id==='well'?.015:.08)*gait)+bend*settle-.17*recoil,
@@ -766,7 +791,7 @@ const CrewSuit=(()=>{
       skin([a,b].map(p=>[v,w,v.map(x=>-x),w.map(x=>-x)].map(d=>p.map((x,i)=>x+radius*d[i]))),color,metal);
     }
     const upper=([x,y,z])=>pose.upper([x,y,z+bob]),hip=([x,y,z])=>pose.hip([x,y,z+bob]);
-    const head=([x,y,z])=>pose.head([x+.037,y,z+1.72+bob-(wall?.014:0)]);
+    const head=([x,y,z])=>pose.head([x+(rush?.019:.037),y,z+1.72+bob-(wall?.077:rush?.052:bot?.032:life?.028:0)]);
     const ball=(p,size,color,mat=ceramic,n=14)=>body(p,size,color,mat,-1.566,1.566,PI,n);
     const line=(a,b,w,c=brass,m=metal)=>tube(a,b,w,w,c,m,7);
     const bead=(p,w,c=brass,m=metal)=>ball(p,[w,w,w],c,m,8);
@@ -803,6 +828,7 @@ const CrewSuit=(()=>{
       }
     }
     function loft(place,rows,color,mat=ceramic,n=14,q=1,warp=null,faceted=false){
+      if(g.inspection&&!faceted)n*=2;
       const fabricCut=mat===fabric&&rows.length>=4;
       const depth=abs(rows.at(-1)[0]-rows[0][0]);
       const shade=[],rings=[];
@@ -864,7 +890,10 @@ const CrewSuit=(()=>{
       const facets=loft(at,[[0,.014],[.36,w,w*.71],[.7,w*.73,w*.58],[1,.001]],shade,8.94,6,1,null,true);
       const colors=[[106,168,176],[207,237,225],[143,198,209],[244,205,179],[169,182,210],[230,255,250]];
       for(let j=0;j<18;j++)list[list.length-18+j].color=colors[(j+Math.floor(j/6))%6];
-      for(let j=1;j<4;j++)list.push({p:[facets[j-1][2],facets[j-1][3],facets[j][2]],color:rim,mat:metal});
+      for(let j=1;j<4;j++){
+        list.push({p:[facets[j-1][2],facets[j-1][3],facets[j][2]],color:rim,mat:metal});
+        for(const k of [0,2,4])lineWorld(facets[j-1][k],facets[j][k],.0021,cream);
+      }
     }
     const imported=typeof FieldTailoring!=='undefined'&&FieldTailoring.fit(list,world,hip,upper,r,g);
     function leg(sign,thigh,knee,heel,bootPoint){
@@ -1009,28 +1038,30 @@ const CrewSuit=(()=>{
     }
     function tails(){
       const physics=imported?.cloth;
-      const pace=physics?0:gait;
-      // Two curved pleated film tails trail the hip with staggered response.
+      // Both streamers come from one clasp. The shorter inner layer winds
+      // around the long train. Bending the centreline lifts the hem at speed.
+      const pace=min(1,gait),clasp=(x,h,d)=>hip([-.122-d,x+.165,1.018+h]);
+      plate(clasp,pad(.041,.046),brass,.016);
+      bead(clasp(0,0,.022),.019,accent);
       for(const sign of [-1,1]){
         const rows=[];
-        for(let i=0;i<=20;i++){
-          const u=i/20,row=[],bend=(physics?0:t*4.4)-5*u+sign*.63;
-          for(let j=0;j<=12;j++){
-            const v=j/12-.5,s=sin(PI*u)**.61;
-            const flutter=(.074+.14*pace+(physics?0:.18*sustained))*sin(bend);
-            row.push(world(hip([-.162-u*(.52+.46*pace)-.078*sin(PI*min(1,u*2))+s*(flutter+v*.14),
-              sign*(.115+.23*s+.19*u)+.22*s*sin(bend*.82)+.32*s*v,
-              1.037-u*(.81+.105*sign-.31*pace)+s*(.099*sin(bend)+v*.26*cos(7*u)+.018*cos(j*1.36+u*5))])));
+        for(let i=0;i<=30;i++){
+          const u=i/30,row=[],s=sin(PI*u),drift=3.6*t-7*u+sign*.72;
+          const width=(.086*(1-u)+.207*s**.68+.017)*(sign<0?.84:1);
+          const twist=.56+3.49*u+.6*sign+.32*sin(drift)*u;
+          const sweep=(.55+.51*pace+.067*sign)*u+.084*sin(PI*1.8*u);
+          const fall=(.857+.066*sign-.442*pace)*u;
+          for(let j=0;j<=10;j++){
+            const v=j/10-.5,pleat=.018*Math.sin(v*22+.74*u)*width;
+            const side=width*v*cos(twist)-pleat*sin(twist),lift=width*v*sin(twist)+pleat*cos(twist);
+            row.push(world(hip([-.125-sweep+.048*sign*s+lift*(.78-.59*pace),
+              .174+.317*u+.088*s+sign*(.017+.108*s*cos(5*u))+.063*u*sin(drift)+side,
+              1.035-fall+.044*s*sin(drift)+lift+.039*u*u*sin(drift+.6)])));
           }
           rows.push(row);
         }
         if(physics)physics.ribbon(rows,sign);
-        const buckle=(x,h,d)=>hip([-.18-d,x+sign*.115,1.019+h]);
-        plate(buckle,pad(.047,.054),brass,.019);
-        bead(buckle(0,0,.023),.021,accent);
-        surface(rows,[216,103,153],draped,false,false,.4,1.5);
-        for(const j of [0,2,10,12])for(let k=1;k<rows.length;k++)
-          lineWorld(rows[k-1][j],rows[k][j],j%12?.002:.005,cream);
+        surface(rows,sign>0?[227,111,151]:[174,72,124],8.25,false,false,1,1);
       }
     }
     const knees=[];
@@ -1039,7 +1070,7 @@ const CrewSuit=(()=>{
         imported.body();
         if(echo)tails();
         if(!imported.cover)collar();
-        helmet();
+        imported.helmet(head);
         return;
       }
       standardBody();
@@ -1158,17 +1189,19 @@ const CrewSuit=(()=>{
     function collar(){
       if(rush&&typeof FieldArms!=='undefined'&&FieldArms.ready)return FieldArms.yoke(list,world,upper);
       if(matter||echo||gun){
-        loft(upper,[[1.432,.121,.141],[1.51,.176,.183],[1.628,.213,.211],[1.64,.196,.193]],gun?dye:accent,fabric,20,.81,
-          ([x,y,z])=>[x,y,z+.29*y-.39*x]);
+        const neckline=([x,y,z])=>[x,y,z+(matter?.12:.29)*y-.39*x-(matter?.096:echo?.033:0)];
+        loft(upper,[[1.432,.121,.141],[1.51,.176,.183],[1.628,.213,.211],[1.64,.196,.193]],gun?dye:accent,fabric,20,.81,neckline);
+        loft(upper,[[1.62,.215,.213],[1.629,.215,.213],[1.641,.197,.194]],echo?[238,164,178]:brass,metal,20,.81,neckline);
         // One shoulder mantle, with asymmetric front closure.
         const rows=[],sectors=48;
         for(let j=0;j<=14;j++){
           const u=j/14;
           rows.push(Array.from({length:sectors+1},(_,i)=>{
-            const a=T*i/sectors,s=sin(a),c=cos(a),d=(1-u)*(.835-.165*s);
-            const fall=gun?.438:echo?.218:.187,fold=.019*d*sin(a*8+u*2);
-            const point=[(.174+.127*d+fold)*c-.057*d*gait,
-              (.176+.269*d+fold)*s,1.532-d*(fall-.113*s+.068*cos(a*3)+.028*wave)];
+            const a=T*i/sectors,s=sin(a),c=cos(a);
+            const d=(1-u)*(gun?.851+.305*s:echo?.79+.17*s:.63+.13*s);
+            const fall=gun?.401-.182*c:echo?.237:.184,fold=.021*d*sin(a*8+u*2);
+            const point=[(.163+.138*d+fold)*c-.057*d*gait,
+              (.157+(gun?.308:.244)*d+fold)*s,1.526-d*(fall-.068*s+.052*cos(a*3)+.028*wave)];
             const p=upper(imported?.cover?imported.cover(point):point);
             if(matter&&j===9&&i>=8&&i<=16&&i%2===0)crystalSeats[(16-i)/2]=p;
             return world(p);
@@ -1176,9 +1209,9 @@ const CrewSuit=(()=>{
         }
         surface(rows,gun?accent:matter?[162,193,178]:[160,64,112],fabric,false,false,3,.79);
         // Use the local tangent of the moving cape for its brooch.
-        const pin=rows[5][22],side=unit(sub(rows[5][21],rows[5][23])),up=unit(sub(rows[6][22],rows[4][22]));
+        const pin=rows[5][4],side=unit(sub(rows[5][3],rows[5][5])),up=unit(sub(rows[6][4],rows[4][4]));
         const out=unit(cross(side,up));
-        const claspPoint=a=>pin.map((x,i)=>x+.032*(side[i]*cos(a)+up[i]*sin(a))-.012*out[i]);
+        const claspPoint=a=>pin.map((x,i)=>x+.032*(side[i]*cos(a)+up[i]*sin(a))+.012*out[i]);
         for(let i=0;i<14;i++)lineWorld(claspPoint(i*T/14),claspPoint((i+1)*T/14),.004,brass);
         lineWorld(claspPoint(.8),claspPoint(.8+PI),.005,cream);
         for(let i=0;i<sectors;i++){
@@ -1188,26 +1221,50 @@ const CrewSuit=(()=>{
       }
 
       if(well){
-        for(let j=0;j<5;j++){
-          const w=.255+.077*j+.04*sustained,z=1.485+.019*j+.022*sustained*sin(t*5+j);
-          const ring=([x,y,h])=>upper([x,y,h+x*.18+.083*y*cos(t*2)+.018*y*j]);
-          loft(ring,[[z,w-.06],[z+.004,w],[z+.02,w],[z+.017,w-.06],[z,w-.06]],j%2?dye:[119,66,150],metal,40);
-          loft(ring,[[z+.011,w],[z+.013,w+.006],[z+.024,w+.006],[z+.026,w-.013]],j===4&&sustained?accent:brass,metal,40);
-          if(j===4)for(let i=0;i<10;i++){
-            const a=i*T/10+t*.43;
-            bead(ring([w*cos(a),w*sin(a),z+.022]),.014,accent,6);
-          }
-        }
+        const funnel=([x,y,h])=>upper([x,y,h-.27*x]);
+        loft(funnel,[[1.235,.144,.169],[1.351,.17,.197],[1.449,.173,.218],[1.48,.15,.156],[1.551,.095,.098],[1.65,.087,.092]],dye,draped,32);
+        for(let i=0;i<3;i++)cuff(funnel,1.527+.028*i,.01,.116-.01*i,.118-.01*i,brass,metal,1);
+        // A continuous raised gorget. The front folds down to the breastbone
+        // while the wide sides bridge over the shoulder joints.
+        const rim=(u,i)=>{
+          const a=T*i/64,c=cos(a),s=sin(a),notch=max(0,1-abs(s))**4*max(0,c);
+          const h=1.432+.095*Math.sqrt(u)+.014*s*s-.184*notch*(1-.46*u)-.043*c-.042*s;
+          return world(upper([(.175+.171*u)*c-.052*u,(.172+.392*u)*s,
+            h+.006*cos(8*PI*u)+.023*sustained*u*sin(2*a+t*4)]));
+        };
+        const rows=Array.from({length:25},(_,j)=>Array.from({length:64},(_,i)=>rim(j/24,i)));
+        surface(rows,[95,51,104],draped,true,false,3,.63);
+        for(const j of [0,6,12,18,23,24])for(let i=0;i<64;i++)
+          lineWorld(rows[j][i],rows[j][(i+1)%64],j%24?.003:.007,j===23?cream:brass);
       }
       if(life){
-        for(let i=0;i<4;i++){
-          const z=1.383+.062*i;
-          loft(upper,[[z-.04,.18,.188],[z,.266,.271],[z+.064,.252,.264],[z+.095,.172,.179]],i===3?accent:[138,154,85],fabric,22,1,
-            ([x,y,h])=>[x-.052,y,h-.46*x+.16*y*sin(i*2)]);
+        for(let i=0;i<3;i++){
+          const z=1.433+.065*i;
+          loft(upper,[[z-.04,.166,.166],[z,.227,.237],[z+.064,.229,.233],[z+.095,.172,.179]],i===2?accent:[122,130,68],quilt,22,1,
+            ([x,y,h])=>[x-.037,y,h-.29*x+.299*y*sin(i*2)]);
         }
       }
-      if(wall)loft(upper,[[1.416,.273,.345],[1.581,.286,.337],[1.618,.29,.342],[1.629,.23,.255],[1.56,.217,.24]],dye,ceramic,18,.64,([x,y,h])=>[x,y,h-.33*x]);
-      cuff(upper,1.47,.135,.125,.129,ink,rubber);
+      if(wall){
+        const guard=([x,y,h])=>[x,y,h-.205*x-.055*max(0,x/.28)**3];
+        loft(upper,[[1.409,.278,.331],[1.58,.287,.322],[1.621,.271,.319],[1.627,.221,.254],[1.54,.207,.231]],dye,ceramic,18,.55,guard);
+        loft(upper,[[1.595,.284,.323],[1.611,.28,.323],[1.618,.271,.319]],rim,metal,18,.55,guard);
+        for(const s of [-1,1]){
+          const at=(x,v,d)=>upper([.283+d-.24*x,s*(.161+x),1.456+v+.27*x]);
+          plate(at,pad(.043,.066),graphite,.019);
+          for(const h of [-.033,.033])bead(at(0,h,.019),.009,brass);
+        }
+      }
+      if(bot){
+        cuff(upper,1.474,.068,.156,.164,cream,ceramic,.7);
+        cuff(upper,1.526,.025,.158,.165,graphite,metal,.7);
+        for(const s of [-1,1]){
+          const at=(x,h,d)=>upper([.222+d-.37*x,s*(.155+x),1.36+h]);
+          plate(at,pad(.041,.052),ink,.012);
+          plate(at,pad(.029,.042),[230,157,52],.021);
+          line(at(-.031,0,.024),at(.031,0,.024),.005,graphite);
+        }
+      }
+      if(!well)cuff(upper,1.47,life?.068:.135,.115,.116,ink,rubber);
     }
 
     function helmet(){
@@ -1219,6 +1276,25 @@ const CrewSuit=(()=>{
         loft(visor,[[-.028,w*.99,.163],[.005,w*1.03,.172],[.05,w*.979,.164],[.091,w*.79,.131],[.124,w*.48,.081],[.138,w*.23,.035],[.14,.001,.001]],ink,glass,32);
         loft(visor,[[-.04,w*.98,.163],[-.016,w*1.07,.181],[.01,w*1.061,.18],[.023,w*1.03,.173]],ink,rubber,32);
         cuff(visor,.003,.015,w*1.081,.183,echo?accent:brass,metal,1);
+        if(g.inspection){
+          // Pressure seal, rolled inner trim and the recessed lock lugs.
+          loft(visor,[[.014,w*1.05,.176],[.023,w*1.07,.175],[.031,w*1.034,.17],[.033,w,.165]],graphite,rubber,32);
+          cuff(visor,.026,.004,w*1.044,.173,echo?accent:brass,metal,1);
+          for(let j=0;j<20;j++){
+            const a=j*T/20;
+            const lock=k=>visor([w*k*cos(a),.17*k*sin(a),.02]);
+            tube(lock(.999),lock(1.04),.004,.004,brass,metal,10);
+          }
+          if(life||echo){
+            for(const side of [-1,1]){
+              const pin=u=>head([-.027,side*(w+u),-.023]);
+              tube(pin(-.019),pin(.007),.031,.033,ink,rubber,28);
+              tube(pin(.007),pin(.012),.029,.026,brass,metal,28);
+              tube(pin(.012),pin(.014),.021,.021,graphite,ceramic,24);
+              tube(pin(.014),pin(.016),.012,.011,accent,metal,16);
+            }
+          }
+        }
         const bands=echo?[[-.155,.061],[-.071,.152],[.06,.15],[.148,.113],[.22,.062],[.29,.001]]:
           [[-.155,.078],[-.106,w*.9],[-.038,w*1.045],[.056,w*1.033],[.134,w*.73],[.185,.013]];
         loft(head,bands.map(([z,x])=>[z,x,x*1.03,echo?-.054-.13*max(0,z/.29)**2:-.056]),life?brass:echo?accent:dye,metal,20);
@@ -1226,15 +1302,45 @@ const CrewSuit=(()=>{
           const arc=n=>head([.144*cos(n*.213),0,.177*sin(n*.213)]);
           line(arc(i),arc(i+1),.007,accent,6);
         }
-        if(gun)line(head([.145,-.088,.013]),head([.145,.088,.013]),.005,brass,6);
+        if(gun&&g.inspection){
+          // Follow the double curvature of the faceplate instead of spanning
+          // its free space with a rigid, straight aiming strip.
+          const sight=(a,d=0)=>visor([w*1.033*sin(a),.013,.144*cos(a)+d]);
+          for(let i=-9;i<9;i++){
+            const a=sight(i*.068),b=sight((i+1)*.068);
+            line(a,b,.006,graphite,metal);
+            if(i!==0&&i!==-1)line(sight(i*.068,.005),sight((i+1)*.068,.005),.0027,brass,6);
+          }
+          bead(sight(0),.007,cream,6);
+        }else if(gun)line(head([.145,-.088,.013]),head([.145,.088,.013]),.005,brass,6);
       }else if(matter){
         loft(head,[[-.162,.054,.064,.078],[-.052,.162,.121],[.087,.155,.154],[.169,.108,.098,-.046],[.204,.006,.006,-.056]],accent,metal,8,.84,null,true);
         loft(head,[[-.132,.008,.006,.135],[.019,.057,.119,.119],[.125,.014,.062,.105]],ink,glass,6,.68,null,true);
+        if(g.inspection){
+          for(const s of [-1,1]){
+            const edge=[[-.132,.008,.006,.135],[.019,.057,.119,.119],[.125,.014,.062,.105]]
+              .map(([z,x,y,f])=>head([f+x*.626,s*y*.922,z]));
+            line(edge[0],edge[1],.003,brass);line(edge[1],edge[2],.003,brass);
+            bead(edge[1],.007,graphite);
+            for(let i=0;i<3;i++){
+              const z=-.01-.018*i;
+              line(head([.052,s*.139,z]),head([.014,s*.154,z+.009]),.004,ink);
+            }
+          }
+        }
       }else{
         const q=bot||wall?.55:.81;
         const shape=([x,y,z])=>[x-(rush?.16:0)*max(0,z/.17)**2,y,z+(rush?-.26*x:0)];
         loft(head,[[-.154,.064,.08],[-.111,.136,w*.9],[-.053,.163,w],[.048,.17,w*1.04],[.12,.142,w*.91],[.16,.094,w*.64],[.177,.003,.003]],bot?cream:dye,ceramic,20,q,shape);
         const h=wall?.048:bot?.108:.073;
+        if(g.inspection){
+          const seal=h+.013;
+          loft(head,[[-seal,.05,w*.64,.104],[-seal*.72,.082,w*.955,.102],[seal*.61,.081,w*.955,.102],[seal,.054,w*.78,.096]],graphite,rubber,28,q,shape);
+          for(const s of [-1,1]){
+            const rail=u=>head(shape([.104+.052*sp(cos(u),q),w*.70*sp(sin(u),q),s*(h+.004)]));
+            for(let i=-16;i<16;i++)line(rail(i*.089),rail((i+1)*.089),.0028,brass);
+          }
+        }
         loft(head,[[-h,.05,w*.63,.105],[-h*.72,.083,w*.9,.103],[h*.61,.085,w*.94,.104],[h,.054,w*.74,.097]],ink,glass,20,q,shape);
         if(wall)line(head([.194,-.086,0]),head([.194,.086,0]),.009,brass,6);
         if(rush)for(const s of [-1,1])for(let j=0;j<2;j++){
@@ -1258,14 +1364,63 @@ const CrewSuit=(()=>{
           tube(ear(w*.91),ear(w+.019),scale,scale,ink,rubber,16);
           tube(ear(w+.018),ear(w+.026),scale*.85,scale*.82,brass,metal,16);
           tube(ear(w+.027),ear(w+.03),scale*.62,scale*.62,graphite,ceramic,12);
+          if(g.inspection){
+            const lug=(u,v,d)=>head([-.013+scale*u,s*(w+d),.004+scale*v]);
+            tube(ear(w+.03),ear(w+.032),scale*.48,scale*.46,ink,rubber,36);
+            tube(ear(w+.032),ear(w+.034),scale*.26,scale*.22,brass,metal,8);
+            tube(ear(w+.034),ear(w+.035),scale*.13,scale*.13,ink,metal,6);
+            for(let i=0;i<10;i++){
+              const a=T*i/10,x=.71*cos(a),y=.71*sin(a);
+              tube(lug(x,y,.026),lug(x,y,.028),scale*.068,scale*.068,ink,metal,8);
+            }
+            for(let i=-2;i<=2;i++){
+              const x=i*.11;
+              line(lug(x,.34,.033),lug(x,.45,.033),.0017,cream);
+            }
+          }
         }
         if(bot)bead(head([.19,s*.064,.002]),.014,[99,233,255],6);
       }
+    }
+    function bellSleeve(sign,root,elbow,hand){
+      const flex=smooth((.642-hypot(...sub(hand,root)))/.25);
+      const rows=[],lining=[],shade=[],cols=36,levels=20;
+      for(let j=0;j<=levels;j++){
+        const v=j/levels,row=[],inside=[],ao=[];
+        const flare=smooth(v),mouth=sin(PI*v);
+        for(let i=0;i<=cols;i++){
+          const u=i/cols,w=sin(PI*u),p=lerp(elbow,hand,.76*u);
+          // Creases fan out from the bracelets. Tight, diagonal compression
+          // ridges at the crook relax into broad valleys at the hem.
+          const fan=u+.105*w*(1-v)+.038*w*sin(PI*v);
+          const phase=T*(4.1*fan+.16*v+.047*wave);
+          const pleat=sin(phase)+.32*sin(2*phase+.54);
+          const pinch=sin(19*v+8*u+3*u*u+flex)*Math.exp(-6*v)*(.48+flex);
+          const fold=.024*pleat*(.55+.46*v)+.024*pinch;
+          const drop=.317-.181*u+.247*w+.046*flex*w+.019*cos(phase);
+          const gather=smooth(v/.26);
+          const x=p[0]-(.03+.061*gather)*(1-u)-v*(.12+.071*gait+.032*wave)+.049*mouth*w;
+          const y=p[1]+sign*(.044+.04*gather+(.58+.42*gather)*fold+.048*w+.058*flare+.012*wave*mouth);
+          const z=p[2]-.018-v*drop+.011*pinch;
+          row.push(world([x,y,z]));
+          inside.push(world([x+.014*mouth,y-sign*mouth*(.061+.135*u),z+.019*mouth]));
+          ao.push(min(1,.92+.16*pleat+.097*pinch-.12*(1-v)));
+        }
+        rows.push(row);lining.push(inside);shade.push(ao);
+      }
+      imported.cloth?.bell?.(rows,lining,sign);
+      surface(rows,[114,61,109],draped,false,false,.88,1.25,shade);
+      surface(lining,[68,35,75],draped,false,false,.88,1.25);
+      for(const edge of [rows,lining])for(let j=0;j<levels;j++)
+        lineWorld(edge[j][cols],edge[j+1][cols],.0035,brass);
+      for(const j of [levels-1,levels])for(let i=0;i<cols;i++)
+        lineWorld(rows[j][i],rows[j][i+1],j===levels?.0036:.0016,brass);
     }
     function sleeve(sign,root,elbow,hand){
       const a=seg(root,elbow),b=seg(elbow,hand),w=arm;
       if(imported){
         const lens=imported.sleeve(sign,root,elbow,hand);
+        if(well)bellSleeve(sign,root,elbow,hand);
         // The mantle needs both posed sleeves, in the same frame as the torso.
         if(sign===1&&imported.cover)collar();
         if(lens){
@@ -1347,11 +1502,11 @@ const CrewSuit=(()=>{
     function crystals(b){
       for(let j=0;j<5;j++){
         // Mount the crystal fan on the moving outer seam, above the sleeve.
-        const p=crystalSeats[j],axis=unit(sub(upper([-.43+j*.16,.71,1.82-.043*j+.05*cast]),p));
+        const p=crystalSeats[j],axis=unit(sub(upper([-.31+j*.11,.43+.085*j,1.918-.144*j+.05*cast]),p));
         const at=d=>p.map((x,k)=>x+axis[k]*d);
         if(j)tube(crystalSeats[j-1],p,.021,.021,graphite,metal,10);
         tube(at(-.009),at(.026),.035,.029,brass,metal,12);
-        gem(at(.022),at(.51-.071*j+.034*cast),.086-.009*j);
+        gem(at(.022),at(.364-.013*j+.034*cast),.091-.006*j,[174,207,194]);
       }
       for(let j=0;j<3;j++)gem(b([0,.059,.77]),b([.119*(j-1),.157,.01-j*.11]),.072);
     }

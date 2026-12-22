@@ -11,9 +11,10 @@ const SloTrike=(()=>{
     return slab.h*crown(Math.hypot(dx,dy)/outline(Math.atan2(dy,dx)));
   }
   const approach=(a,b,s)=>a+clamp(b-a,-s,s);
-  function start(){
+  function start(parking){
     const v={x:-18,y:10,yaw:0,speed:0,steer:0,z:0,pitch:0,roll:0,vz:0,vp:0,vr:0,time:0,view:0,eye:null,lookYaw:0,absorb:0,absorbRate:0,oneSide:0,
       wheels:layout.map(()=>({spin:0})),lastTarget:{},peak:0};
+    if(parking)Object.assign(v,parking,{patrol:true,riding:false});
     settle(v,0,true);
     return v;
   }
@@ -28,7 +29,7 @@ const SloTrike=(()=>{
       w.z=-Infinity;
       for(let k=-5;k<=5;k++){
         const d=r*k/6,px=w.x+d*Math.cos(a),py=w.y+d*Math.sin(a);
-        w.z=Math.max(w.z,terrain(px,py)+relief(px,py)+Math.sqrt(r*r-d*d));
+        w.z=Math.max(w.z,terrain(px,py)+(v.patrol?0:relief(px,py))+Math.sqrt(r*r-d*d));
       }
     });
   }
@@ -59,14 +60,19 @@ const SloTrike=(()=>{
     v.oneSide+=(clamp((l.compression-r.compression)*6,-1,1)-v.oneSide)*(1-Math.exp(-dt*12));
     v.peak=Math.max(v.peak,v.wheels[0].compression);
   }
-  function step(v,drive,turn,brake,dt){
+  function step(v,drive,turn,brake,dt,canDrive){
     v.time+=dt;
-    v.steer=approach(v.steer,turn*.56,dt*1.7);
+    const cruise=v.patrol&&Math.abs(v.speed)>7;
+    v.steer=approach(v.steer,turn*(cruise?2.6/Math.abs(v.speed):.56),dt*(v.patrol?2.6:1.7));
     const old=v.speed,opposing=drive&&drive*old<0;
-    v.speed=approach(old,brake?0:drive>0?6.2:drive<0?-2.3:0,dt*(brake?5.8:opposing?4.4:drive?2.45:1.05));
+    if(v.patrol){
+      const crossing=Math.abs(v.y-PlanetSurface.creek(v.x))<2.8;
+      v.speed=approach(old,brake?0:drive>0?(crossing?6:14):drive<0?-4:0,
+        dt*(brake?18:opposing?12:drive?7:3.8));
+    }else v.speed=approach(old,brake?0:drive>0?6.2:drive<0?-2.3:0,dt*(brake?5.8:opposing?4.4:drive?2.45:1.05));
     const ds=(old+v.speed)*.5*dt,dyaw=ds*Math.tan(v.steer)/1.74,mid=v.yaw+dyaw/2;
     const nx=v.x+ds*Math.cos(mid),ny=v.y+ds*Math.sin(mid);
-    if(PlanetSurface.solidRock(nx,ny,.61)||Math.hypot(nx,ny)>128||terrain(nx,ny)<-1.9&&terrain(nx,ny)<terrain(v.x,v.y))v.speed=0;
+    if(canDrive?!canDrive(nx,ny):PlanetSurface.solidRock(nx,ny,.61)||Math.hypot(nx,ny)>128||terrain(nx,ny)<-1.9&&terrain(nx,ny)<terrain(v.x,v.y))v.speed=0;
     else {
       v.x=nx;v.y=ny;v.yaw+=dyaw;
       layout.forEach(([,y,r],i)=>{v.wheels[i].spin-=(ds-y*dyaw)/(r*Math.cos(v.wheels[i].steer))});
@@ -372,14 +378,26 @@ const SloTrike=(()=>{
     return {seat,pitch,roll,upper,bars,arms};
   }
 
+  // Keep the crew's suit colours on the seated rig. Do not recolour the chassis.
+  const cloth={rush:[167,63,40],gun:[52,65,88],bot:[205,151,54],matter:[105,157,176],
+    well:[104,57,145],life:[68,136,102],wall:[70,100,135],time:[159,176,203]};
   function render(v,submit){
+    let pilot;
     function put(key,pos,size=unit,pitch=0,bank=0,yaw=0,spin=0){
-      const faces=model(key);
+      const id=pilot?key+'-'+pilot:key;
+      if(pilot&&!models.has(id)){
+        const dye=cloth[pilot];
+        models.set(id,model(key).map(f=>{
+          const [r,g,b]=f.color;
+          return r>135&&g>110&&r>b&&r-g<75?{...f,color:dye.map(n=>Math.min(255,Math.round(n*r/175)))}:f;
+        }));
+      }
+      const faces=pilot?models.get(id):model(key);
       if(submit){
         for(const f of faces)submit({...f,p:f.p.map(p=>plus(pos,Lander.rotate(Lander.rotate(p.map((n,i)=>n*size[i]),spin,0),pitch,bank,yaw)))});
       }else{
-        if(!buffers.has(key))buffers.set(key,SceneGraphics.build(faces));
-        SceneGraphics.draw(buffers.get(key),pos,size,pitch,bank,yaw,undefined,spin);
+        if(!buffers.has(id))buffers.set(id,SceneGraphics.build(faces));
+        SceneGraphics.draw(buffers.get(id),pos,size,pitch,bank,yaw,undefined,spin);
       }
     }
     function span(key,a,b){
@@ -388,7 +406,7 @@ const SloTrike=(()=>{
     }
     const body=[v.x,v.y,v.z],mount=p=>plus(body,Lander.rotate(p,v.pitch,v.roll,v.yaw));
     const fixed=(key,p)=>put(key,mount(p),unit,v.pitch,v.roll,v.yaw);
-    put('stone',[slab.x,slab.y,terrain(slab.x,slab.y)]);
+    if(!v.patrol)put('stone',[slab.x,slab.y,terrain(slab.x,slab.y)]);
     fixed('frame',[0,0,0]);
     for(let i=0;i<3;i++){
       const w=v.wheels[i],[x,y,r]=layout[i],s=Math.sign(y),hub=[w.x,w.y,w.z],heading=v.yaw+w.steer;
@@ -407,6 +425,8 @@ const SloTrike=(()=>{
     }
     const pose=riderPose(v),world=p=>plus(body,Lander.rotate(p,0,0,v.yaw));
     put('bars',world(pose.bars),unit,v.pitch,v.roll,v.yaw+v.steer);
+    if(v.patrol&&!v.riding)return;
+    if(cloth[v.pilot])pilot=v.pilot;
     put('rider',world(pose.seat),unit,pose.pitch,pose.roll,v.yaw+v.steer*.85);
     put('helmet',world(pose.upper([.022,0,.610])),unit,.62*pose.pitch,.65*pose.roll,v.yaw+v.steer*.24);
     for(let i=0;i<2;i++){

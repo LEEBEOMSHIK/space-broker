@@ -504,7 +504,10 @@ const HybridFlight=(()=>{
       const direct=Math.min(budget,damage);
       plate.capacity=budget-direct;
       plate.last=e.age;
-      return direct+(damage-direct)*.08;
+      const dealt=direct+(damage-direct)*.08;
+      // Reserve the last plate through the opening volley, even if several
+      // upgraded weapons hit on the same simulation tick.
+      return e.openerFired?dealt:Math.min(dealt,Math.max(0,e.hp-e.maxHp*.06));
     }
     if(e.design!=='C')return damage;
     if(e.coreOpen&&e.fractures&&damage>0){
@@ -631,9 +634,11 @@ const HybridFlight=(()=>{
   // Each aperture locks to the pilot's bearing once, before the warning.
   // The next inversion waits for the previous flash to dissipate.
   const collapseBeats=[
-    {time:2.12,turn:1.04,half:.49,inner:285,outer:450,power:42},
-    {time:1.88,turn:-1.03,half:.47,inner:145,outer:242,power:54},
-    {time:1.73,turn:1.02,half:.44,inner:282,outer:440,power:70}
+    // Keep even the inner pocket clear of the extended vanes plus a full
+    // refit hull. Allow additional travel time for the longer arcs.
+    {time:2.24,turn:1.18,half:.47,inner:356,outer:490,power:42},
+    {time:2.12,turn:-1.32,half:.42,inner:270,outer:355,power:54},
+    {time:2.17,turn:1.55,half:.38,inner:377,outer:510,power:70}
   ];
   function collapseStep(e,a,yaw,len,dt,s,p,field,sound){
     let f=a.collapse;
@@ -641,13 +646,24 @@ const HybridFlight=(()=>{
       const index=f?f.index+1:0;
       if(index===collapseBeats.length)return true;
       const beat=collapseBeats[index];
-      f=a.collapse={...beat,index,bearing:yaw+a.sign*beat.turn,left:beat.time};
-      sound('tune',{voice:'orbit',rate:2.24/beat.time,pan:Math.sign(a.sign*beat.turn)*.6});
+      // The last aperture opens against the incoming orbit. Its position
+      // is fixed when shown, including when the pilot immediately reverses.
+      const drift=(p.vy-e.vy)*Math.cos(yaw)-(p.vx-e.vx)*Math.sin(yaw);
+      const turn=index===2&&Math.abs(drift)>45?-Math.sign(drift)*beat.turn:a.sign*beat.turn;
+      f=a.collapse={...beat,index,bearing:yaw+turn,left:beat.time};
+      sound('tune',{voice:'orbit',rate:2.24/beat.time,pan:Math.sign(turn)*.6});
     }
     a.rotation=a.sign*a.age*(1.4+.35*f.index);
     if(f.fired){
       f.flash=Math.max(0,f.flash-dt/.21);
       return false;
+    }
+    // A reversing tide fights the return to the inner ring, then pulls
+    // inward on the last crossing. The aperture itself never drifts.
+    if(f.index&&len>1&&len<fieldReach){
+      const tide=(f.index===1?-112:164)*Math.sin(Math.PI*f.left/f.time);
+      p.vx-=Math.cos(yaw)*tide*dt;
+      p.vy-=Math.sin(yaw)*tide*dt;
     }
     f.left=Math.max(0,f.left-dt);
     f.safe=len>=f.inner&&len<=f.outer&&Math.abs(angle(yaw-f.bearing))<=f.half;
@@ -661,6 +677,96 @@ const HybridFlight=(()=>{
       if(d<f.inner||d>f.outer||Math.abs(offset)>f.half)tryPilotDefense(s,p,field,e,sound,true);
     }
     return false;
+  }
+  // Counterfields lock to the chart at the warning, even if the flagship moves.
+  // Point-blank ships must cross a boundary too. A dodge does not cancel a field.
+  function inCounter(a,p){
+    const dx=p.x-a.x,dy=p.y-a.y,r=Math.hypot(dx,dy);
+    if(r<a.inner||r>a.outer)return false;
+    if(a.kind!=='pincer'||r<1)return true;
+    const off=Math.abs(angle(Math.atan2(dy,dx)-a.heading));
+    return off<=a.half||(a.rage&&Math.PI-off<=a.half);
+  }
+  function counterStep(e,s,p,field,dt,sound){
+    if(!s.overhead||!e.defense){delete e.counter;e.exposure=0;return}
+    if(field?.craft==='B'&&field.systemTime>0)return;
+    const flank=e.design==='A',rage=e.stage===2;
+    const tell=s.rules?.tell??1;
+    const warn=(kind,origin,seconds,inner,outer,power)=>{
+      const duration=Math.max(1,seconds*tell);
+      e.counter={kind,x:origin.x,y:origin.y,inner,outer,power,rage,duration,left:duration};
+      sound('primed');
+    };
+    const a=e.counter;
+    if(a){
+      a.left-=dt;
+      if(!a.fired&&a.left<=0){
+        a.fired=true;sound('shock');
+        if(inCounter(a,p))fieldHit(s,p,field,Math.round(a.power*(s.rules?.damage??1)),sound);
+      }
+      if(a.left<-.24){
+        // The second pulse leaves the core clear. Go back in or keep retreating.
+        if(a.kind==='purge'&&a.rage)warn('rim',a,1.32,186,460,21);
+        else {delete e.counter;e.counterWait=flank?2.65:4.1}
+      }
+      return;
+    }
+    e.counterWait=Math.max(0,(e.counterWait||0)-dt);
+    const range=distance(e,p);
+    const exposed=flank?range<145||e.defense.open&&range<495:e.defense.open;
+    e.exposure=exposed?(e.exposure||0)+dt:Math.max(0,(e.exposure||0)-dt*1.6);
+    if(e.counterWait||e.exposure<(flank?.28:1.05))return;
+    e.exposure=0;
+    if(flank){
+      warn('pincer',e,1.2,0,492,rage?33:28);
+      // Lead a circling ship once. Reversing the orbit after the tell beats the prediction.
+      const lead=e.counter.duration*.82;
+      e.counter.heading=Math.atan2(p.y-e.y+p.vy*lead,p.x-e.x+p.vx*lead);
+      e.counter.half=rage?.94:1.17;
+    }else warn('purge',e,1.64,0,e.defense.radius+24,rage?30:25);
+  }
+  // Predict a curved orbit instead of extrapolating a straight tangent.
+  function leadPoint(e,p,time){
+    const x=p.x-e.x,y=p.y-e.y,d=Math.max(1,Math.hypot(x,y));
+    const vx=p.vx-e.vx,vy=p.vy-e.vy;
+    const turn=clamp((x*vy-y*vx)/(d*d),-2.6,2.6)*time;
+    const scale=clamp(1+(x*vx+y*vy)*time/(d*d),.62,1.4);
+    return {x:e.x+e.vx*time+(x*Math.cos(turn)-y*Math.sin(turn))*scale,
+      y:e.y+e.vy*time+(y*Math.cos(turn)+x*Math.sin(turn))*scale};
+  }
+  function mount(e,side){
+    const span=e.r*(.36+.14*e.open)*side;
+    return {x:e.x-Math.sin(e.angle)*span,y:e.y+Math.cos(e.angle)*span};
+  }
+  function batteryStep(e,s,p,a,t,dt,sound){
+    const left=a.step*a.interval-t,side=a.sign*(a.step%2?-1:1);
+    const gun=mount(e,side),speed=570;
+    if(!a.lock){
+      let flight=Math.hypot(p.x-gun.x,p.y-gun.y)/speed,point;
+      for(let i=0;i<3;i++){
+        point=leadPoint(e,p,Math.max(0,left)+flight);
+        flight=Math.hypot(point.x-gun.x,point.y-gun.y)/speed;
+      }
+      const aim=Math.atan2(point.y-gun.y,point.x-gun.x);
+      const turret=e.turrets[side];
+      turret.angle+=clamp(angle(aim-turret.angle),-dt*16,dt*16);
+      if(left<=.52)a.lock=true;
+    }
+    const bearing=e.turrets[side].angle;
+    a.salvo=[];
+    if(!a.lock)return;
+    for(let i=a.rage?-2:-1;i<=(a.rage?2:1);i++){
+      const yaw=bearing+i*.115;
+      a.salvo.push({x:gun.x+e.r*.23*Math.cos(bearing),y:gun.y+e.r*.23*Math.sin(bearing),
+        z:e.z,vx:speed*Math.cos(yaw),vy:speed*Math.sin(yaw),vz:0});
+    }
+    if(left>0)return;
+    for(const v of a.salvo)s.bolts.push({...v,source:e.id,life:1.65,heavy:true,battery:true,volley:e.age});
+    e.pulse={at:e.age,side,pattern:'barrage',heading:bearing,battery:true};
+    if(a.rage)e.openerFired=true;
+    sound('crush',{voice:'salvo',pan:-side*.78});
+    a.salvo=null;a.lock=null;
+    return ++a.step>=(a.rage?4:3);
   }
   function flagshipStep(e,s,p,field,rocks,dt,sound,hull){
     const vx=e.vx,vy=e.vy,heading=e.angle;
@@ -677,7 +783,10 @@ const HybridFlight=(()=>{
     e.vx+=((dx*drive-dy*cross)/d-e.vx)*follow;
     e.vy+=((dy*drive+dx*cross)/d-e.vy)*follow;
     e.vz+=(clamp((p.z-e.z)*1.9,-140,140)-e.vz)*follow;
-    const target=e.cast?.heading??(e.design==='A'&&e.release?e.release.facing:yaw);
+    const battery=fort&&s.overhead;
+    if(battery)e.turrets??={1:{angle:e.angle},'-1':{angle:e.angle}};
+    const target=battery?(e.cast?.lock?e.angle:yaw):
+      e.cast?.heading??(e.design==='A'&&e.release?e.release.facing:yaw);
     e.angle+=clamp(angle(target-e.angle)*3,-1.7,1.7)*dt;
     const elapsed=Math.max(dt,.001),mix=1-Math.exp(-7*dt);
     const accel=((e.vx-vx)*Math.cos(e.angle)+(e.vy-vy)*Math.sin(e.angle))/elapsed;
@@ -691,6 +800,7 @@ const HybridFlight=(()=>{
     if(field?.craft==='B'&&field.systemTime>0)return;
     if(e.stage===1&&e.hp<=e.maxHp/2){
       e.stage=2;e.timer=Math.min(.55,e.timer);sound('primed');
+      if(!anchor)e.openerPending=true;
     }
     const rage=e.stage===2;
     const deployed=(e.deployment??=0);
@@ -708,8 +818,13 @@ const HybridFlight=(()=>{
         age:0,warn:.6,step:0,final:true};
       e.cycle++;sound('surge');
     }
-    if(!e.cast&&e.timer<=0&&d<620&&(anchor||Math.abs(angle(yaw-e.angle))<.45)){
+    // Respect an existing warning, then give the deployed banks priority.
+    // Their independent traverse also covers a ship circling behind us.
+    const opening=e.openerPending;
+    if(!e.cast&&(opening||e.timer<=0&&d<620&&
+        (anchor||battery||Math.abs(angle(yaw-e.angle))<.45))){
       const series=fort?['barrage','strike']:anchor?['gravity']:['sweep','wings'];
+      if(opening){e.cycle=fort?0:1;e.openerPending=false}
       const pattern=series[e.cycle++%series.length];
       const lead=anchor?0:fort?.68:.25;
       // The observatory alternates gravity direction only after deployment.
@@ -718,6 +833,12 @@ const HybridFlight=(()=>{
       e.cast={pattern,age:0,heading:Math.atan2(dy+p.vy*lead,dx+p.vx*lead),
         slope:(p.z+p.vz*lead-e.z)/Math.max(155,d),sign,
         warn:rage?.81:1.12,step:0,rage};
+      if(pattern==='barrage'&&battery){
+        Object.assign(e.cast,{battery:true,interval:rage?.76:.88,warn:rage?.95:1.12});
+      }else if(pattern==='wings'&&opening){
+        const lead=leadPoint(e,p,1.06);
+        Object.assign(e.cast,{cross:true,heading:Math.atan2(lead.y-e.y,lead.x-e.x),warn:.98});
+      }
       const voice=pattern==='gravity'?'orbit':pattern==='barrage'?'latch':
         pattern==='sweep'?'windup':e.design==='B'?'latch':e.design==='C'?'orbit':'windup';
       sound(pattern==='gravity'?'resonate':pattern==='barrage'?'ratchet':'tune',
@@ -765,6 +886,8 @@ const HybridFlight=(()=>{
         }
       }
       if(t<life)return;
+    }else if(a.battery){
+      if(!batteryStep(e,s,p,a,t,dt,sound))return;
     }else if(a.pattern==='barrage'){
       // Alternate port and starboard. Show each salvo's final bearing before release.
       const side=a.sign*(a.step%2?-1:1),yaw=a.heading;
@@ -777,6 +900,7 @@ const HybridFlight=(()=>{
       }
       if(t<a.step*(a.rage?.29:.42))return;
       for(const v of a.salvo)s.bolts.push({...v,source:e.id,life:1.75,heavy:true});
+      if(a.rage)e.openerFired=true;
       e.pulse={at:e.age,side,pattern:a.pattern,heading:yaw};
       sound('crush',{voice:'salvo',pan:-side*.78});a.salvo=null;
       if(++a.step<(a.rage?6:4))return;
@@ -803,15 +927,13 @@ const HybridFlight=(()=>{
     }else if(a.pattern==='wings'){
       if(t<a.step*.31)return;
       const side=a.sign*(a.step%2?-1:1),ang=a.heading;
-      const x=e.x-Math.sin(ang)*side*e.r*.79,y=e.y+Math.cos(ang)*side*e.r*.79;
-      const count=a.rage?7:5;
-      for(let i=0;i<count;i++){
-        const aim=ang+(i-(count-1)/2)*.22-side*.27;
-        s.bolts.push({x,y,z:e.z,vx:365*Math.cos(aim),vy:365*Math.sin(aim),vz:a.slope*365,
-          source:e.id,life:2.4,fan:true,wing:true});
-      }
-      e.pulse={at:e.age,side,pattern:a.pattern,heading:ang};
+      const paired=a.cross&&a.step===0;
+      wingPaths(e,a,(x,y,aim)=>s.bolts.push({x,y,z:e.z,vx:365*Math.cos(aim),vy:365*Math.sin(aim),
+        vz:a.slope*365,source:e.id,life:2.4,fan:true,wing:true}));
+      e.pulse={at:e.age,side,pattern:a.pattern,heading:ang,paired};
+      if(a.rage)e.openerFired=true;
       sound('nova',{voice:e.design==='C'?'rift':'dart',pan:-side*.68});
+      if(paired)a.step++;
       if(++a.step<(a.rage?4:2))return;
     }else{
       // Paint successive positions, never move a marked zone after lock.
@@ -826,14 +948,71 @@ const HybridFlight=(()=>{
     }
     // Keep the last facing and beat through the mechanical recovery only.
     e.release={at:e.age,facing:e.angle,pattern:a.pattern,heading:a.heading,age:a.age,warn:a.warn,
-      sign:a.sign,rage:a.rage,step:a.step,rotation:a.rotation};
+      sign:a.sign,rage:a.rage,step:a.step,rotation:a.rotation,interval:a.interval};
     e.cast=null;e.timer=a.final?2.5:rage?.68:1.12;
   }
-  function update(s,p,ready,dt,sound,field){
+  function wingPaths(e,a,emit){
+    const side=a.sign*(a.step%2?-1:1),axis=a.cross?e.angle:a.heading;
+    for(const bank of a.cross&&a.step===0?[side,-side]:[side]){
+      const x=e.x-Math.sin(axis)*bank*e.r*.79,y=e.y+Math.cos(axis)*bank*e.r*.79;
+      for(let i=a.rage?-3:-2;i<=(a.rage?3:2);i++)emit(x,y,a.heading+i*.22-bank*.27);
+    }
+  }
+  // Both ships move during the tick. Sweep the deck joints relative to the
+  // player's hull so even a boost across a thin wing has a point of impact.
+  function collideFlagship(s,e,p,field,dt,sound,hull,start,before,boosting){
+    const after=FlagshipModels.collisionParts(e);
+    let first=null;
+    for(let i=0;i<after.length;i++){
+      const a=before.parts[i],b=after[i],x=a.x-start.x,y=a.y-start.y;
+      const z=s.overhead?0:before.z-start.z;
+      const vx=b.x-p.x-x,vy=b.y-p.y-y,vz=s.overhead?0:e.z-p.z-z;
+      let hit;
+      if(hull)hit=hull.sweep(x,y,z,vx,vy,vz,1,b.r);
+      else{
+        const radius=22+b.r;
+        const t=interceptTime({x:0,y:0,z:0},{x,y,z,vx,vy,vz},radius,1);
+        if(!Number.isFinite(t))continue;
+        const u=x+vx*t,v=y+vy*t,w=z+vz*t,d=Math.hypot(u,v,w);
+        hit={time:t,nx:d?u/d:1,ny:d?v/d:0,nz:d?w/d:0,gap:d-radius};
+      }
+      if(!hit||first&&(hit.time>first.time||hit.time===first.time&&hit.gap>=first.gap))continue;
+      first={...hit,a,b,vx,vy,vz};
+    }
+    if(!first)return;
+    const {time,gap,nx,ny,nz,vx,vy,vz,a,b}=first;
+    // n points from pilot to plate, and v is plate motion relative to pilot.
+    const travel=-(nx*vx+ny*vy+nz*vz);
+    const approachSpeed=Math.hypot(p.vx,p.vy,p.vz);
+    // Keep tangential motion. Backing away from a previous overlap must
+    // neither add another hit nor pull the player back into the plate.
+    const push=Math.max(0,.65-gap+(1-time)*travel);
+    p.x-=nx*push;p.y-=ny*push;p.z-=nz*push;
+    if(travel<=0)return;
+    const speed=travel/dt;
+    const rebound=Math.min(165,speed*.34);
+    const inward=Math.max(0,(p.vx-e.vx)*nx+(p.vy-e.vy)*ny+(p.vz-e.vz)*nz);
+    p.vx-=nx*(inward+rebound);p.vy-=ny*(inward+rebound);p.vz-=nz*(inward+rebound);
+    if(speed<14||e.age<(e.nextImpactAt||0)||p.hull<=0)return;
+    e.nextImpactAt=e.age+.65;
+    const raw=clamp(2+speed/23,3,24)*(s.rules?.damage??1);
+    const loss=field?.craft?FlightCraft.rockDamage(field,raw,sound,boosting,approachSpeed):Math.round(raw);
+    const x=a.x+(b.x-a.x)*time-nx*b.r,y=a.y+(b.y-a.y)*time-ny*b.r;
+    p.hull=Math.max(0,p.hull-loss);
+    s.contact={x,y,life:.16};s.ram={x,y,nx,ny,loss,life:.65};s.hit=.45;
+    delete s.perfect;delete s.pendingDodge;s.reply=null;
+    if(field){
+      field.impact=Math.max(field.impact||0,.21);
+      field.burst(x,y,Math.min(32,10+loss),'#ffb561',p.z);
+    }
+    sound('impact');
+  }
+  function update(s,p,ready,dt,sound,field,previous,boosting=false){
     globalThis.CombatRate?.tick(s,dt);
     const rocks=field?.rocks||[];
     const hull=typeof BrokerArt!=='undefined'&&BrokerArt.contact(field,p);
     const initialHull=p.hull;
+    if(s.ram&&(s.ram.life-=dt)<=0)delete s.ram;
     if(s.contact&&(s.contact.life-=dt)<=0)delete s.contact;
     if(s.encounter!=='live'||!s.overhead||field?.laserInstalled){
       delete s.perfect;delete s.overcharge;s.pilotThrust=0;
@@ -860,9 +1039,14 @@ const HybridFlight=(()=>{
     for(const e of s.enemies){
       e.age+=dt;e.flash=Math.max(0,e.flash-dt);
       if(role(e)===4){
+        const near=dt>0&&previous&&s.encounter==='live'&&
+          Math.hypot(e.x-p.x,e.y-p.y)<e.r*2.5+130+Math.hypot(p.x-previous.x,p.y-previous.y);
+        const before=near&&{z:e.z,parts:FlagshipModels.collisionParts(e)};
         if(e.design==='C')retaliationStep(e,s,p,field,dt,sound);
         flagshipStep(e,s,p,field,rocks,dt,sound,hull);
+        if(before)collideFlagship(s,e,p,field,dt,sound,hull,previous,before,boosting);
         e.defense=s.encounter==='live'?flagshipDefense(e,p,dt):null;
+        if(e.design==='A'||e.design==='B')counterStep(e,s,p,field,dt,sound);
         continue;
       }
       if(e.resonance){
@@ -973,7 +1157,14 @@ const HybridFlight=(()=>{
           s.guard=0;s.block=.38;sound('parry');
         }else{
           if(hull)s.contact={x:rel.x+t*rel.vx,y:rel.y+t*rel.vy,life:.16};
-          p.hull=Math.max(0,p.hull-damage(b.heavy?9:b.fan?4:7));s.hit=.45;sound('impact');
+          // Wide hulls can catch all five shells at point-blank range.
+          // Only hits from this same burst soften subsequent shells.
+          if(b.battery)for(const shell of s.bolts){
+            if(shell.battery&&shell.source===b.source&&shell.volley===b.volley&&shell!==b)
+              shell.priorHits=(shell.priorHits||0)+1;
+          }
+          const power=b.battery&&b.priorHits>=2?6:b.heavy?9:b.fan?4:7;
+          p.hull=Math.max(0,p.hull-damage(power));s.hit=.45;sound('impact');
         }
       }else if(!wall&&field?.craft==='A'&&!field.laserInstalled&&s.mode==='combat'&&graze(b,p,rel,step,hull,radius)){
         avoided=b;
@@ -1393,7 +1584,7 @@ const HybridFlight=(()=>{
       }
     }else{
       for(const s of [-1,1]){
-        const charge=p.pattern==='sweep'?p.charge:s===side?p.ready:0;
+        const charge=p.pattern==='sweep'?p.charge:p.paired||s===side?p.ready:0;
         if(!charge)continue;
         c.save();c.rotate(p.aim*.39);
         const tip=.86+.09*e.open;
@@ -1408,7 +1599,7 @@ const HybridFlight=(()=>{
       }
       if(p.pattern==='sweep')light(0,0,.14+.52*p.charge,.045+.07*p.kick,p.charge,p.aim);
     }
-    if(p.flash&&p.elapsed<.24){
+    if(p.flash&&!p.flash.battery&&p.elapsed<.24){
       const f=p.flash,s=f.side,u=p.elapsed/.24;
       c.rotate(f.heading-e.angle);
       const y=s*(f.pattern==='barrage'?.53+.26*e.open:f.pattern==='wings'?.79:fort?.51:obs?0:.88);
@@ -1672,6 +1863,87 @@ const HybridFlight=(()=>{
       c.restore();
     }
   }
+  function paintCounter(c,a,project){
+    const q=project(a.x,a.y,0);
+    if(!q)return;
+    const progress=clamp(1-a.left/a.duration,0,1),tau=Math.PI*2;
+    const slice=a.kind==='pincer',arc=slice?a.half:Math.PI;
+    const col=a.fired?'#ff6542':'#ffca60';
+    c.save();c.translate(q.x,q.y);c.scale(q.k,q.k);
+    if(a.fired)c.globalAlpha=clamp(1+a.left/.24,0,1);
+    c.rotate(a.heading||0);
+    for(let i=0;i<(slice&&a.rage?2:1);i++){
+      c.beginPath();
+      c.arc(0,0,a.outer,-arc,arc);
+      if(a.inner)c.arc(0,0,a.inner,arc,-arc,true);
+      else if(slice)c.lineTo(0,0);
+      c.closePath();
+      c.fillStyle=col+(a.fired?'64':progress>.75?'34':'20');c.fill();
+      c.save();c.clip();
+      // A travelling band meets the edge at detonation. Reverse for the outer lock.
+      const r=a.inner+(a.outer-a.inner)*(a.inner?1-progress:progress);
+      for(const [width,tint] of [[32,col+'1c'],[12,col+'42'],[2,'#fff5c2']]){
+        c.beginPath();c.arc(0,0,r,0,tau);c.lineWidth=width;c.strokeStyle=tint;c.stroke();
+      }
+      c.restore();
+      c.beginPath();c.arc(0,0,a.outer,-arc,arc);
+      if(a.inner){c.moveTo(-a.inner,0);c.arc(0,0,a.inner,arc,-arc,true)}
+      else if(slice)c.lineTo(0,0);
+      c.closePath();
+      c.lineWidth=a.fired?9:5;c.strokeStyle='#46202bb0';c.stroke();
+      if(!a.fired)c.setLineDash([11,6]);
+      c.lineWidth=a.fired?5:2.5;c.strokeStyle=col;c.stroke();c.setLineDash([]);
+      c.rotate(Math.PI);
+    }
+    c.restore();
+  }
+  // A timing hint only. It never fires the drive, grants immunity or redirects the pilot.
+  function passSignal(b,p,recharge,burst){
+    const s=b.sortie;
+    if(!s?.overhead||s.encounter!=='live'||s.mode!=='combat'||!FlightCraft.swift(b)||burst||!p.hull)return;
+    const e=s.enemies.find(o=>role(o)===4);
+    if(!e)return;
+    // Aim the cutter corridor past the nearest flank. A centreline pass
+    // would now ram the flagship before the second part of the cut.
+    const d=distance(e,p),offset=e.r+(b.maxFit?126:112);
+    if(d>610||d<offset+12)return;
+    const centre=angle(Math.atan2(e.y-p.y,e.x-p.x)-p.a);
+    const off=centre-(centre<0?-1:1)*Math.asin(offset/d);
+    if(Math.abs(off)>1.4)return;
+    const hold=e.design==='C'?!!e.cast:!!(e.counter&&!e.counter.fired);
+    const aligned=Math.abs(off)<.075&&d<480;
+    const go=aligned&&!hold&&recharge<=0;
+    return {go,hold,off,d,aligned};
+  }
+  function paintPass(c,b,p,recharge,burst,clock){
+    const signal=passSignal(b,p,recharge,burst);
+    if(!signal)return;
+    const {go,hold,off,d}=signal;
+    const col=go?'#63ffdf':hold?'#ffc564':'#b5d6ff';
+    const pulse=(clock*2)%1;
+    c.save();c.translate(p.x,p.y);c.rotate(p.a);
+    c.lineJoin='round';c.lineCap='round';
+    const bracket=(x,gap,alpha)=>{
+      c.save();c.globalAlpha=alpha;
+      c.beginPath();
+      for(const sign of [-1,1]){
+        c.moveTo(x-14,(gap+12)*sign);c.lineTo(x,gap*sign);
+        if(hold)c.lineTo(x+7,gap*sign);
+      }
+      c.lineWidth=hold?8:6;c.strokeStyle='#031324ef';c.stroke();
+      c.shadowColor=col;c.shadowBlur=go?9:3;
+      c.lineWidth=go||hold?3.5:2.5;c.strokeStyle=col;c.stroke();
+      c.restore();
+    };
+    if(go){
+      bracket(93,0,1);bracket(112,0,1);
+      bracket(124+36*pulse,0,1-pulse);
+    }else{
+      c.rotate(off);
+      bracket(Math.min(108,Math.max(83,d-155)),hold?16:8+Math.abs(off)*19,hold?.98:.62);
+    }
+    c.restore();
+  }
   function paintDefense(c,e,q,frame){
     const d=e.defense;if(!d)return;
     const ice='#5effda',amber='#ff995b',tau=Math.PI*2;
@@ -1781,6 +2053,36 @@ const HybridFlight=(()=>{
     }
     c.restore();
   }
+  function paintBattery(c,e,q,r){
+    const a=e.cast;
+    for(const side of [-1,1]){
+      const t=e.turrets[side],u=mount(e,side);
+      const live=a?.battery&&a.sign*(a.step%2?-1:1)===side;
+      const age=e.pulse?.battery&&e.pulse.side===side?e.age-e.pulse.at:1;
+      const heat=live?clamp(1-(a.warn+a.step*a.interval-a.age)/.8,0,1):0;
+      c.save();c.translate(q.x+(u.x-e.x)*q.k,q.y+(u.y-e.y)*q.k);
+      c.rotate(t.angle);c.scale(r,r);c.globalCompositeOperation='source-over';
+      const metal=c.createLinearGradient(0,-.103,0,.103);
+      ['#8796a4','#26202a','#af8072','#441d1f','#171623'].forEach((v,i)=>metal.addColorStop(i/4,v));
+      c.beginPath();c.arc(0,0,.112,0,Math.PI*2);c.fillStyle=metal;c.fill();
+      c.strokeStyle='#160e15';c.lineWidth=.019;c.stroke();
+      c.beginPath();c.arc(0,0,.086,.67,5.61);c.lineWidth=.012;
+      c.strokeStyle=live?'#ffb265':'#863c34';c.stroke();
+      c.translate(-.056*Math.max(0,1-age/.19),0);
+      for(const y of [-.032,.032]){
+        c.fillStyle='#0d1119';c.fillRect(-.04,y-.03,.269,.06);
+        c.fillStyle='#a98675';c.fillRect(.03,y-.018,.19,.025);
+        c.fillStyle=metal;c.fillRect(-.048,y-.025,.159,.047);
+        c.fillStyle=live?'#ffad6f':'#762a20';c.fillRect(.166,y-.02,.026,.04);
+      }
+      c.globalCompositeOperation='lighter';
+      const flash=Math.max(0,1-age/.22);
+      c.translate(.23,0);c.scale(.06+.09*heat+.46*flash,.04+.06*heat+.11*flash);
+      const glow=c.createRadialGradient(0,0,0,0,0,1);
+      glow.addColorStop(0,'#fffddd');glow.addColorStop(.28,'#ff732a');glow.addColorStop(1,'#ff240000');
+      c.globalAlpha=Math.max(heat,flash);c.fillStyle=glow;c.fillRect(-1,-1,2,2);c.restore();
+    }
+  }
   function paintFlagship(c,e,q,project,draw,eye,pose){
     const a=e.cast,red=e.stage===2,ink=red?'#ff4232':'#ff942e';
     const at=(x,y,z=0)=>project(e.x+x*Math.cos(e.angle)-y*Math.sin(e.angle),
@@ -1835,6 +2137,7 @@ const HybridFlight=(()=>{
     }
     c.restore();
     if(pose)windup(c,e,q,r,pose);
+    if(fort&&e.turrets&&!eye)paintBattery(c,e,q,r);
     if(eye&&a?.collapse)projectCollapse(e,a.collapse,project,draw);
     if(a?.rays){
       if(eye)projectPressure(e,a,project,draw);
@@ -1855,7 +2158,12 @@ const HybridFlight=(()=>{
     }
     if(a?.salvo){
       c.setLineDash([9,7]);c.lineDashOffset=-e.age*60;
-      for(const v of a.salvo)draw(project(v.x,v.y,v.z),project(v.x+v.vx,v.y+v.vy,v.z+v.vz),'#ff9554d9',2);
+      for(const v of a.salvo){
+        const centre=a.battery&&v===a.salvo[a.salvo.length>>1];
+        const length=a.battery?1.32:1;
+        draw(project(v.x,v.y,v.z),project(v.x+v.vx*length,v.y+v.vy*length,v.z+v.vz*length),
+          centre?'#ffdb8fe6':a.battery?'#ff803b9c':'#ff9554d9',centre||!a.battery?2:1.3);
+      }
       c.setLineDash([]);
     }
     if(a?.ray){
@@ -1870,15 +2178,9 @@ const HybridFlight=(()=>{
       draw(q,tip,'#ff6626',fire?16:1.7);
       if(fire)draw(q,tip,'#fffbdc',6+2*Math.sin(e.age*71));
     }else if(a?.pattern==='wings'){
-      const side=a.sign*(a.step%2?-1:1);
-      const origin=(x,y,z)=>project(e.x+x*Math.cos(a.heading)-y*Math.sin(a.heading),
-        e.y+x*Math.sin(a.heading)+y*Math.cos(a.heading),e.z+z);
-      const start=origin(0,side*e.r*.79,0);
       c.setLineDash([8,8]);c.lineDashOffset=-e.age*62;
-      for(let i=a.rage?-3:-2;i<=(a.rage?3:2);i++){
-        const theta=i*.22-side*.27;
-        draw(start,origin(440*Math.cos(theta),side*e.r*.79+440*Math.sin(theta),440*a.slope),'#ffad58ba',1.5);
-      }
+      wingPaths(e,a,(x,y,theta)=>draw(project(x,y,e.z),
+        project(x+440*Math.cos(theta),y+440*Math.sin(theta),e.z+440*a.slope),'#ffad58ba',1.5));
     }
     c.restore();
   }
@@ -1923,6 +2225,21 @@ const HybridFlight=(()=>{
   }
   // Draw incoming rounds over the player, so a shot in a gap stays readable.
   function paintIncoming(c,s){
+    if(s.ram?.life>.34){
+      const {x,y,nx,ny,life}=s.ram,u=(.65-life)/.31;
+      c.save();c.translate(x,y);c.rotate(Math.atan2(ny,nx));
+      c.globalCompositeOperation='lighter';c.globalAlpha=(1-u)**2;
+      const glow=c.createRadialGradient(0,0,0,0,0,47);
+      glow.addColorStop(0,'#ffffee');glow.addColorStop(.26,'#ff932b');glow.addColorStop(1,'#ff320000');
+      c.fillStyle=glow;c.fillRect(-47,-47,94,94);
+      for(let i=0;i<18;i++){
+        const side=i%2?1:-1,dist=(72+Math.sin(i*23)*40)*u;
+        c.save();c.rotate(side*(1.15+(i*1.87)%1.18));
+        c.lineWidth=1.5+i%3;c.strokeStyle=i%3?'#ff9024':'#fffad7';
+        c.beginPath();c.moveTo(dist,0);c.lineTo(dist+26*(1-u),0);c.stroke();c.restore();
+      }
+      c.restore();
+    }
     for(const b of s.bolts){
       const x=b.x-b.vx*.092,y=b.y-b.vy*.092;
       const color=b.heavy?'#ff4922':b.fan?'#ffb439':'#ff6350',w=b.heavy?7:4;
@@ -2041,6 +2358,7 @@ const HybridFlight=(()=>{
         c.restore();
       }
       const pose=top&&role(e)===4?FlagshipModels.attackPose(e):null;
+      if(top&&e.counter)paintCounter(c,e.counter,project);
       if(top&&role(e)===4)paintDefense(c,e,q,frame);
       if(top&&(e.snare||e.echo))paintRetaliation(c,e,project);
       if(role(e)===4)FlagshipModels.exhaust(c,e,project,top,pose);
@@ -2143,5 +2461,5 @@ const HybridFlight=(()=>{
     }
     c.restore();
   }
-  return {start,channel,switchMode,guide,update,destroy,distance,paint,paintIncoming,paintDefense,paintSanctuary,impact,followCamera,flagshipDamage,readCounter,patrol};
+  return {start,channel,switchMode,guide,update,destroy,distance,paint,paintIncoming,paintDefense,paintSanctuary,passSignal,paintPass,impact,followCamera,flagshipDamage,readCounter,patrol};
 })();

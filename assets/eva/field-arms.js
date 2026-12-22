@@ -66,14 +66,17 @@ const FieldArms=(()=>{
   }
   function yoke(list,world,upper){
     place(list,world,(x,y,z)=>upper([x*.83+.027,y,z*.91+1.512]),'rush.yoke');
-    place(list,world,(x,y,z)=>upper([x,y,z*.932+1.358]),'rush.torso');
+    place(list,world,(x,y,z)=>upper([x,y,z*.88+1.37]),'rush.torso','',0,null,(x,y,z)=>{
+      const rib=Math.min(1,Math.max(0,(-z+.045)/.218));
+      return [x*(1-.13*rib),y*(1.026-.23*rib),z];
+    });
   }
   function vambrace(list,world,chain,sign){
     const {elbow,wrist,palmHeel}=chain;
     const sub=(a,b)=>a.map((v,i)=>v-b[i]);
     const unit=v=>v.map(x=>x/Math.hypot(...v));
     const cross=([a,b,c],[x,y,z])=>[b*z-c*y,c*x-a*z,a*y-b*x];
-    place(list,world,(x,y,z)=>chain.shoulder.map((v,i)=>v+[x-.009,sign*y*.90,z*.91-.018+.09*x][i]),'rush.pauldron',sign);
+    place(list,world,(x,y,z)=>chain.shoulder.map((v,i)=>v+[x*.92-.009,sign*(y*.80-.009),z*.92-.019-.13*x][i]),'rush.pauldron',sign);
     place(list,world,chain.frame,'rush.knuckles',sign);
     const fore=sub(wrist,elbow),palm=sub(palmHeel,wrist);
     const X=unit(fore),Y=unit(cross([0,0,1],X)),Z=cross(X,Y);

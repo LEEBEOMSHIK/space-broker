@@ -2,8 +2,8 @@ const test=require('node:test'),assert=require('node:assert/strict'),vm=require(
 const {readFileSync}=require('node:fs'),{join}=require('node:path');
 function fixture(){
   const store=new Map();
-  const src=['contracts','voyage','hybrid'].map(name=>readFileSync(join(__dirname,'..',name+'.js'),'utf8')).join('\n');
-  return vm.runInNewContext(src+'\n;({C:Contracts,V:Voyage,H:HybridFlight})',{
+  const src=['contracts','voyage','hybrid','slo-patrol'].map(name=>readFileSync(join(__dirname,'..',name+'.js'),'utf8')).join('\n');
+  return vm.runInNewContext(src+'\n;({C:Contracts,V:Voyage,H:HybridFlight,P:SloPatrol})',{
     localStorage:{getItem:k=>store.get(k),setItem:(k,v)=>store.set(k,v)}
   });
 }
@@ -21,6 +21,21 @@ test('one level per voyage and one risk contract per destination, including afte
   assert.ok(C.sign(saved,'normal',1,['shortage'],2));
   assert.equal(C.rules(saved,1).supply,.7);
   assert.equal(C.rules(saved,0).supply,1);
+});
+test('Slo applies only the signed risk modifiers on top of patrol stats, never flight tells',()=>{
+  const {C,P}=fixture();
+  for(const tier of ['easy','normal','hard']){
+    const plain=P.rules(tier),boost=P.rules(tier,C.ids);
+    assert.equal(plain.tell,1);
+    assert.equal(boost.tell,1);
+    assert.equal(boost.damage,plain.damage*1.2);
+    assert.equal(boost.rate,1.2);
+    assert.equal(boost.armor,1.25);
+    assert.equal(boost.supply,plain.supply*.7);
+    for(const flag of ['drain','elite','flank','crown'])assert.ok(boost[flag]);
+    assert.equal(boost.tier,tier);
+    assert.equal(C.flightRules({difficulty:tier,leg:0}).tell,C.tiers[tier].tell);
+  }
 });
 test('completion unlocks one rank at most; the simulator never advances it',()=>{
   const {C}=fixture();

@@ -17,23 +17,24 @@ const BankSwarm=(()=>{
       stats:phases.map(()=>({kills:0,peak:0,damage:0,seconds:0,multi:0,best:0,beam:0,sweep:0,chain:0,ram:0}))};
   }
   function populate(b,spawn){
-    const s=b.swarm,w=phases[s.wave],free=w.cap-b.enemies.filter(e=>!e.chief).length;
+    const s=b.swarm,w=(b.slo?SloPatrol.packs:phases)[s.wave],free=w.cap-b.enemies.filter(e=>!e.chief).length;
+    if(b.slo&&s.pack&&free===w.cap)s.next=Math.min(s.next,s.age+.55);
     if(s.age>=BankEvents.duration(s)||s.age<s.next||free<1)return;
     const pack=s.pack++,side=pack%2===0?1:-1;
-    const elite=pack%4===3&&s.age<BankEvents.duration(s)-12&&b.enemies.filter(e=>!e.small&&!e.chief).length<(s.wave>=2?2:1);
+    const elite=b.slo?pack===0&&(s.wave>0||b.slo.round>0):pack%4===3&&s.age<BankEvents.duration(s)-12&&b.enemies.filter(e=>!e.small&&!e.chief).length<(s.wave>=2?2:1);
     if(elite){
-      const local=s.leg===1&&pack%8===3?'brine':
+      const local=b.slo?(b.slo.round%2?(s.form==='quartz'?'brine':'quartz'):s.form):s.leg===1&&pack%8===3?'brine':
         (s.leg===2||s.leg===0&&s.wave>0)&&pack%8===7?'quartz':s.form;
       spawn(b,local||(s.wave>0&&(Math.floor(pack/4)+s.wave)%2?'quartz':'brine'),pack);
       b.enemies.at(-1).wait=1.2;
     }
     const count=Math.min(pack%3===2?w.cap:w.group,free-Number(elite));
     for(let j=0;j<count;j++){
-      const split=b.rules?.flank ? .5 : ([.8,.72,.62,.52][s.leg]??.70);
+      const split=b.rules?.flank ? .5 : b.slo ? .70 : ([.8,.72,.62,.52][s.leg]??.70);
       const flank=j>=Math.ceil(count*split)?-side:side;
       const rank=Math.floor(j/3),lane=j%3-1;
       const range=14.2+rank*1.60+(j%3)*.42,offset=lane*1.68+.36*(rank%2);
-      const {x,y}=PlanetSurface.arena?.entrance(b.p,pack,flank,range,offset)||
+      const {x,y}=b.slo?SloPatrol.entrance(b,pack,flank,offset):PlanetSurface.arena?.entrance(b.p,pack,flank,range,offset)||
         {x:b.p.x+flank*range,y:Math.max(9.6,Math.min(18.5,b.p.y+2.5*Math.sin(pack*2.4)))+offset};
       b.enemies.push({x,y,type:s.form&&(j+pack)%4?s.form:(j+pack)%3?'brine':'quartz',small:true,hp:1,seed:pack*3.31+j*.98,
         lane,side:flank,yaw:flank===1?Math.PI:0,age:0,stride:0,hit:0,wait:.6,attack:0,recover:0,dash:0,wet:0});
@@ -228,12 +229,23 @@ const BankSwarm=(()=>{
       if(kind==='beam'||kind==='sweep')CrewArts.direct(b,e);
       else CrewArts.credit(b);
     }
+    if(b.slo?.difficulty==='hard'&&e.chief&&!extra&&(kind==='beam'||kind==='sweep'))BankEvents.weaponHit(b,e,kind);
     power=damage(e,power,style);
+    // The paired pistols and blades share one weak-point bonus per burst.
+    // Keep every normal hit and let finishers and skills deal full damage.
+    if(b.slo&&e.chief?.final&&e.recover>0&&b.swarm.crew?.major==='rush'&&
+       (style==='pulse'||style==='personal')){
+      if(e.coreBonusUntil>b.time)power=1;
+      else {power=2;e.coreBonusUntil=b.time+.72}
+    }
     // Reward manually hitting the exposed core. Secondary effects cannot
     // repeatedly cash in a single opening.
     if(e.chief?.final&&e.recover>0&&!extra&&b.swarm.personal&&!(e.coreBonusUntil>b.time)){
       const id=b.swarm.crew.major;
-      if(id==='gun'&&(kind==='beam'||kind==='sweep')||id==='wall'&&kind==='sweep'){
+      if(b.slo&&id==='well'&&(kind==='beam'||kind==='sweep')){
+        power+=2;
+        e.coreBonusUntil=b.time+1.2;
+      }else if(id==='gun'&&(kind==='beam'||kind==='sweep')||id==='wall'&&kind==='sweep'){
         power+=id==='gun'?3:1;
         e.coreBonusUntil=b.time+.9;
       }
@@ -758,6 +770,7 @@ const BankSwarm=(()=>{
     b.surges=[];b.focus=null;s.sweep=null;b.kit.tool=s.meleeMain?0:1;
     if(s.crew){s.crew.active=null;s.crew.marks=[];if(typeof CrewArts!=='undefined')CrewArts.finish(s.crew)}
     if(s.personal)PersonalArms.clear(b);
+    if(b.slo){SloPatrol.cleared(b);return}
     if(s.wave===3){b.mode='won';return}
     b.mode='intermission';b.wait=3;
     b.kit.durability=Math.min(100,b.kit.durability+14);

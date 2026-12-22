@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>원점 궤도 · 2D HUD 비교</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#070b12;color:#f3efe2;font:15px system-ui,sans-serif;display:flex;flex-direction:column;height:100dvh}
+header,nav,footer{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+header,footer{padding:12px 2vw;justify-content:space-between}
+strong{letter-spacing:.05em} small{color:#b6c4d4}
+button{font:inherit;border:1px solid #39414c;background:transparent;color:inherit;padding:7px 13px;cursor:pointer;border-radius:4px}
+button[aria-pressed=true]{background:#ffd0a4;color:#15151c;border-color:transparent;font-weight:700}
+main{flex:1;position:relative;min-height:200px;background:#010408}
+img{position:absolute;width:100%;height:100%;object-fit:contain}
+@media(max-width:680px){body{font-size:12px}button{padding:6px}nav{gap:4px}}
+</style>
+<header><strong>원점 궤도　/　2D 전투 HUD</strong>
+<nav aria-label="시안 비교"><button>0 기존</button><button>A 항해 계기판</button><button>B 관측 기록</button><button>C 전투 집중</button></nav></header>
+<main><img alt="기존 화면" src="original.jpg"><img hidden alt="항해 계기판" src="a-navigation.png"><img hidden alt="관측 기록" src="b-recorder.png"><img hidden alt="전투 집중" src="c-focus.png"></main>
+<footer><span aria-live="polite"></span><small>← → 전환　·　0 기존 화면　·　A B C 시안</small></footer>
+<script>
+const buttons=[...document.querySelectorAll('button')],images=[...document.images];
+const notes=['기존 게임 화면 · 밤제비와 고대 관측기','항로와 목적지를 원형 항법계에 표시합니다.','관측한 파형을 기록지에 담아 거래할 정보의 모습을 보여줍니다.','기체 가까이 게이지를 두고 화면 아래에서 파형을 확인합니다.'];
+let current=2;
+function show(i){
+  current=(i+4)%4;
+  images.forEach((img,j)=>{img.hidden=j!==current;buttons[j].setAttribute('aria-pressed',String(j===current))});
+  document.querySelector('footer span').textContent=notes[current];
+}
+buttons.forEach((button,i)=>button.onclick=()=>show(i));
+document.addEventListener('keydown',e=>{
+  if(e.ctrlKey||e.altKey||e.metaKey)return;
+  if(e.key==='ArrowLeft'||e.key==='ArrowRight')show(current+(e.key==='ArrowLeft'?-1:1));
+  else if(/^[0abc]$/i.test(e.key))show('0abc'.indexOf(e.key.toLowerCase()));
+});
+show(current);
+</script>
+</html>

@@ -7,6 +7,29 @@ const code=['voyage','lander','world-assets','field-environment','surveyor','fie
 const {fields,world,game,events,cabin,voyage,forms}=new Function('Image','SceneGraphics',code+
   '\nreturn {fields:Battlefields,world:PlanetSurface,game:GasDefense,events:BankEvents,cabin:BankCabin,voyage:Voyage,forms:GasForms}')(class{},null);
 
+test('occluded guardians keep the moving edge of each attack and release it after landing',()=>{
+  const boss={chief:{final:true},dash:.2,rush:true};
+  const weight=(name,t=0,yaw=0)=>forms.attackEmphasis(boss,name,t,yaw);
+  assert.equal(weight('regent-husk'),0);
+  assert.equal(weight('regent-arm-hot'),1);
+  assert.ok(weight('regent-shell')>.7);
+  assert.equal(weight('regent-shell',0,Math.PI),0);
+  Object.assign(boss,{dash:0,rush:false,slam:.7});
+  assert.equal(forms.guardianLift(boss),1);
+  const ring=weight('regent-halo-hot');
+  assert.ok(weight('regent-arm')>ring);
+  boss.slam=.04;
+  assert.ok(forms.guardianLift(boss)<.5);
+  assert.ok(weight('regent-halo-hot')>ring);
+  Object.assign(boss,{slam:0,landedAt:2});
+  assert.equal(forms.guardianLift(boss),0);
+  assert.ok(weight('regent-arm',2)>weight('regent-arm',2.4));
+  assert.equal(weight('regent-halo',2.4),0);
+  boss.attack=.1;
+  assert.ok(weight('regent-core-hot',3)>.9);
+  assert.equal(weight('regent-shell',3),0);
+});
+
 test('survey readings require recovery and the local guardian, travel through saves and only leave on victory',()=>{
   const b=game.start(6),s=b.swarm;
   s.leg=1;events.prepare(b);game.begin(b);
@@ -31,6 +54,30 @@ test('survey readings require recovery and the local guardian, travel through sa
   assert.deepEqual(reports.map(r=>r.key),['neve/liquid','neve/vent']);
   assert.ok(reports.every(r=>Number.isFinite(r.x)&&Number.isFinite(r.y)));
   assert.equal(reports[0].y,world.creek(12));
+});
+
+test('Slo patrol scans after the first reward and 12 samples, even while still roaming',()=>{
+  const b=game.start(6),s=b.swarm;
+  s.leg=0;
+  b.slo={completed:0};
+  b.mode='reward';
+  b.bag.quartz=9;b.bag.brine=3;
+  voyage.survey(b,12);
+  assert.equal(s.intel.elapsed,0);
+  assert.match(voyage.surveyText(b),/첫 필수 구역.*보상/);
+  b.slo.completed=1;b.mode='roam';
+  b.bag.brine=2;
+  voyage.survey(b,10);
+  assert.match(voyage.surveyText(b),/11\/12/);
+  b.bag.brine++;
+  assert.match(voyage.surveyText(b),/성분 분석 0%/);
+  voyage.survey(b,4);
+  assert.match(voyage.surveyText(b),/성분 분석 40%/);
+  const resumed=game.start(6);
+  voyage.resumeBattle(resumed,voyage.battleSnapshot(b));
+  voyage.survey(resumed,6);
+  assert.deepEqual(resumed.swarm.intel.keys,['slo/liquid']);
+  assert.equal(voyage.reportReady(resumed),false);
 });
 
 test('landing sites lengthen the survey without changing the standalone reinforcement windows',()=>{

@@ -1,7 +1,8 @@
-(() => {
+(function startFlight(titleContext) {
   'use strict';
   Origin.translate();
-  if (Origin.title) { Origin.show(); PilotInput.start(()=> 'menu');return }
+  if (Origin.title) { Origin.show(startFlight); PilotInput.start(()=> 'menu');return }
+  BrokerDesk??=createBrokerDesk();
   const {t:tr,time:elapsed,settings:preferences}=Origin;
   const $=id=>document.getElementById(id);
   const view=$('view'),ctx=view.getContext('2d'),wave=$('wave').getContext('2d');
@@ -28,7 +29,7 @@
     {id:'water',x:151,y:20+5*Math.sin(151*.065)+2*Math.cos(151*.14),label:'동쪽 하천',action:'E · 현재 물길 측량'}
   ];
   const home={x:0,y:0},dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y,(a.z||0)-(b.z||0));
-  let player,phase,clock,timer,items,paused,sound=false,audio,last,near,burn;
+  let player,phase,clock,timer,items,paused,sound=false,audio=titleContext,last,near,burn;
   let nextApproachReadout=0;
   let detected,tracking,surveyed,fieldRoute;
   const evidenceReady=()=>items.has('wreck')&&items.has('water');
@@ -100,13 +101,20 @@
   function syncWaveAudio(){
     const enabled=sound&&!paused&&!groundTrial?.choosing&&!document.hidden;
     const sortie=mixed();
+    const briefing=campaign&&!passage&&sortie&&!trip.seconds&&paused;
+    if(DepartureAudio.flying&&(!sortie||sortie.encounter==='live'||(passage&&!onPassage())))DepartureAudio.scene('');
+    if(sound&&!DepartureAudio.connected&&(briefing||RiskMenu.open||passageChart?.open||DepartureAudio.flying)){
+      DepartureAudio.connect(audio);
+      if(DepartureAudio.connected)mixLevels();
+    }
+    DepartureAudio.update(sound,!document.hidden&&(!paused||briefing||RiskMenu.open||passageChart?.open));
     if(sound&&sortie&&!orbitMix){orbitMix=OrbitAudio.create(audio);mixLevels()}
     orbitMix?.update(sortie,enabled);
     waveMix?.update(groundTrial?.battle,enabled&&!sortie);
   }
   function mixLevels(){
     const fx=Number($('waveFx').value)/100,bgm=Number($('waveBgm').value)/100;
-    waveMix?.levels(fx,bgm);orbitMix?.levels(fx,bgm);
+    waveMix?.levels(fx,bgm);orbitMix?.levels(fx,bgm);DepartureAudio.levels(fx,bgm);
   }
   $('waveFx').value=preferences.fx;$('waveBgm').value=preferences.bgm;
   $('waveFx').oninput=$('waveBgm').oninput=()=>{
@@ -418,6 +426,14 @@
     const {stage,scans,sales,fight,earned,water}=Voyage.cycleProgress(BrokerDesk.state);
     const finished=trip.completed,first=!trip.seconds&&!scans&&!trip.dock;
     const steps=$('cycleSteps').children;
+    if(trip.sloPatrol){
+      cycleNames[2]=RiskMenu.t('roam');
+      steps[2].querySelector('b').textContent=cycleNames[2];
+      steps[2].querySelector('span').textContent=RiskMenu.t('sites');
+    }
+    const summary=VoyageLoadout.summary(trip);
+    $('cycleBrief').querySelector('.cycle-sky small').textContent=summary||tr('game')+'　/　SLO — 01';
+    if(first&&campaign)$('waveMix').hidden=true;
     for(let i=0;i<steps.length;i++)steps[i].dataset.status=i<stage?'past':i===stage?'now':'next';
     $('cycleBrief').hidden=false;
     $('game').classList.toggle('cycle-end',!!finished);
@@ -497,7 +513,7 @@
     if(!cycle||trip.seconds)setText('resume',tr(groundTrial?'battle':'flight'));
   }
   function saveVoyage(){
-    if(!trip)return;
+    if(!trip||(campaign&&!trip.difficulty))return;
     if(kit){
       trip.mods={...kit.mods};trip.stores={...kit.stores};
       trip.pending=[...kit.samples.values()].filter(r=>!r.identified&&r.pending>0);
@@ -550,7 +566,7 @@
     $('helm').classList.add('probe-ground');
     $('gasHUD').hidden=$('waveMix').hidden=false;
     $('gasHUD').setAttribute('aria-label',mission.region.name+' 방어전');
-    document.querySelector('.gas-mission small').textContent=mission.region.name+'　/　'+Battlefields.sites[trip.leg].name+' 방어';
+    if(!groundTrial.battle.patrol)document.querySelector('.gas-mission small').textContent=RiskMenu.t(mission.rules?.tier||'normal')+'　/　'+Battlefields.sites[trip.leg].name+' 방어';
     SloSoundtrack.preload();
     if(sound&&!waveMix){waveMix=BankAudio.create(audio);mixLevels()}
     syncMap();hud();view.focus();
@@ -585,8 +601,9 @@
     setText('runTitle',title);
     let hint=$('hint').textContent;
     if(b){
-      hint=b.mode==='ready'?Battlefields.sites[trip.leg].name+' · 왼쪽 장비함 E / W로 출입문까지 이동 → E로 열고 경사로로 나가기':
+      hint=b.mode==='ready'?(b.patrol?'슬로 자유 탐사':Battlefields.sites[trip.leg].name)+' · 왼쪽 장비함 E / W로 출입문까지 이동 → E로 열고 경사로로 나가기':
         b.mode==='lost'?'우주복 파손 · E로 이번 방어전 재도전 · 장비함과 G 순간 방어를 활용하세요':b.mode==='won'?(Voyage.reportReady(b)?'조사 성공 · E로 정보를 보관하고 마을로 이동':Voyage.surveyText(b)):
+        b.slo?SloPatrol.hint(b):
         b.swarm.clock<20?'전장 외곽의 장비함에서 E로 보급 · '+BankSignals.legend:
         b.rules?.drain?'방전 지대 · 시료 회수 시 전지만 충전':
         b.swarm.clock%24<12?['보호막 45% 미만 · 시료 10개당 +'+Voyage.recoveryRate(b.kit)+'% 복구 · 중보스 격파 후 자동 분석','빙결 지대 · 얼음 위에서 군집이 느려집니다. 빙판 너머로 유인하세요.','고압 분출구 · 주황빛이 모이면 가스가 분출하며 적을 밀어냅니다.','양쪽에서 군집이 접근합니다. 측면을 확인하세요.'][trip.leg]:
@@ -701,7 +718,7 @@
   if(trip||riverRun||surveyRun){
     $('runOrders').hidden=false;$('game').classList.add('river-run');
   }
-  if(riverRun||(cycle&&!hybridDemo)||entryScene==='landing'||entryScene==='takeoff')flightView=3;
+  if(riverRun||entryScene==='landing'||entryScene==='takeoff')flightView=3;
   if(entryScene==='ship-modules')flightView=2;
   if(surveyRun)flightView=2;
   if(new URLSearchParams(location.search).get('view')==='2d')flightView=1;
@@ -820,6 +837,10 @@
     const scale=overview?Math.min(w/(bounds.right-bounds.left+18),h/(bounds.bottom-bounds.top+18)):w/(combat?49:85);
     const sx=x=>w/2+(x-cx)*scale,sy=y=>h/2+(y-cy)*scale;
     const ctx=mapCtx;
+    // The bank camera faces +Y. Rotate the entire chart, fog and bearing
+    // together so a site on the right also appears on the right of the map.
+    ctx.save();
+    if(groundTrial?.battle?.patrol){ctx.translate(w,h);ctx.rotate(Math.PI)}
     // Clip the entire geographical layer, including marker outlines, to explored ground.
     ctx.fillStyle=circular?'#071526':'#0b131a';ctx.fillRect(0,0,w,h);
     ctx.save();ctx.beginPath();
@@ -852,6 +873,7 @@
       ctx.stroke();
     }
     if(combat){
+      if(groundTrial.battle.slo)SloPatrol.map(ctx,groundTrial.battle,sx,sy,scale);
       for(const e of groundTrial.battle.enemies){
         if(e.hp<=0||!exploredGround.contains(e))continue;
         const x=sx(e.x),y=sy(e.y);
@@ -878,6 +900,7 @@
     ctx.save();ctx.translate(sx(position.x),sy(position.y));ctx.rotate(heading);
     ctx.beginPath();ctx.moveTo(11,0);ctx.lineTo(-7,-7);ctx.lineTo(-4,0);ctx.lineTo(-7,7);ctx.closePath();
     ctx.fillStyle='#91ffdc';ctx.fill();ctx.strokeStyle='#163833';ctx.lineWidth=2;ctx.stroke();ctx.restore();
+    ctx.restore();
     if(!circular){ctx.font='bold 19px monospace';ctx.fillStyle='#d4e7e4';ctx.fillText('N ↑',9,21)}
   }
   let stick=null;
@@ -1031,11 +1054,11 @@
     const kick=Math.min(limit*(dash?1.66:1.2),Math.max(0,limit*(dash?OrbitNav.dashLimit:3.6)-forward));
     player.vx+=nx*kick;player.vy+=ny*kick;player.vz+=nz*kick;
     if(FlightCraft.swift(belt)){
-      FlightCraft.ignite(belt);
+      FlightCraft.ignite(belt,player);
       burstTime=dash&&belt.sortie.assisted&&flightView===1?.28:FlightCraft.specs.A.burn;recharge=FlightCraft.specs.A.recharge;
     }else{burstTime=1.45;recharge=5.45}
     effect('boost');
-    if(dash)effect('rush');
+    if(dash)effect('rush',{cutter:true});
   }
   function upgradeDrive(){
     if(paused||phase!=='flight'||driveIndex!==0||belt.cargo.합금+belt.cargo.철니켈<driveCost)return;
@@ -1709,7 +1732,7 @@
       // another playable leg after Slo.
       if(campaign&&!cycle&&!trip.contracts?.[trip.leg+1]){
         keys.clear();releaseStick();
-        RiskMenu.show(trip,trip.leg+1,false,depart,()=>$('labDepart').focus());
+        RiskMenu.show(trip,trip.leg+1,false,depart,()=>$('labDepart').focus());syncWaveAudio();
       }else depart();
       return;
     }
@@ -1912,7 +1935,7 @@
   }
   function bankInstruments(b){
     if(b.practice)return;
-    surfaceInstruments(b.kit,b.p,b.g.facing,b.cabin?.location,PlanetSurface.arena?null:b.intakeSite);
+    surfaceInstruments(b.kit,b.p,b.g.facing,b.cabin?.location,b.slo?SloPatrol.goal(b):PlanetSurface.arena?null:b.intakeSite);
   }
   function hud(){
     const ground=onGround(),field=phase==='field',all=evidenceReady();
@@ -2224,6 +2247,10 @@
     if(zoneGuide.active)return;
     if(!value&&hybridDemo&&belt?.sortie?.duel&&belt.sortie.result){returnToBay();return}
     if(cycle&&trip.completed&&!value)return;
+    if(campaign&&!passage&&mixed()&&!trip.seconds&&trip.difficulty){
+      DepartureAudio.scene(value?'chart':'launch',Contracts.rules(trip,0).risk);
+      if(paused&&!value)DepartureAudio.cue('launch');
+    }
     if(value&&belt){belt.wind=0;belt.winding=false}
     if(trip){setText('resume',tr('resume'));resetArmed=false;setText('restart',tr('retry'));saveVoyage()}
     clearMissileAim();
@@ -2248,7 +2275,7 @@
       }
       $('restart').hidden=false;$('resumeDock').hidden=true;
     }
-    $('hangar').hidden=!!passage||!(value&&trip&&mixed()&&!trip.seconds&&!trip.dock&&!BrokerDesk.state.samples.length);
+    $('hangar').hidden=campaign||!(value&&trip&&mixed()&&!trip.seconds&&!trip.dock&&!BrokerDesk.state.samples.length);
     if(!$('hangar').hidden)syncHangar();
     else if(value)syncFireModes();
   }
@@ -2310,6 +2337,7 @@
   addEventListener('keydown',e=>{
     if(passageChart?.open){
       if(e.ctrlKey||e.metaKey||e.altKey||e.key==='Tab')return;
+      if((e.key==='Enter'||e.key===' ')&&e.target?.closest?.('[data-nav-audio]'))return;
       if(e.key==='Enter'&&e.target?.closest?.('#passage a,#passage [data-stop]'))return;
       e.preventDefault();e.stopImmediatePropagation();
       if(!e.repeat)passageChart.key(e.key);
@@ -2471,26 +2499,37 @@
   pulse.onclick=e=>{if(e.detail===0&&!paused&&phase==='flight')belt.fire(player,effect);view.focus()};
   async function toggleSound(){
     if(!audio){const AC=window.AudioContext||window.webkitAudioContext;if(!AC){setText('sound','음향 미지원');return}audio=new AC()}
-    await audio.resume();
+    const resumed=audio.resume();
+    const preparing=RiskMenu.open||passageChart?.open;
     if(groundTrial?.battle?.enemies&&!waveMix){
       waveMix=BankAudio.create(audio);mixLevels();
     }
-    sound=!sound;syncWaveAudio();syncDrillSound();$('sound').setAttribute('aria-pressed',String(sound));setText('sound',tr('sound')+' '+tr(sound?'on':'off'));ping();
+    sound=!sound;syncWaveAudio();syncDrillSound();$('sound').setAttribute('aria-pressed',String(sound));setText('sound',tr('sound')+' '+tr(sound?'on':'off'));
     preferences.sound=sound;Origin.save();
+    DepartureAudio.buttonState();
+    if(!preparing)ping();
+    await resumed;
   }
   $('sound').onclick=toggleSound;
-  if(preferences.sound){
+  DepartureAudio.bind(()=>{
+    if(preferences.sound&&!sound){
+      preferences.sound=false;Origin.save();DepartureAudio.buttonState();
+    }else toggleSound();
+  });
+  if(preferences.sound&&!titleContext){
     function unlock(e){
       removeEventListener('pointerdown',unlock,true);removeEventListener('keydown',unlock,true);
-      if(!sound&&!$('sound').contains(e.target))toggleSound();
+      if(!sound&&!$('sound').contains(e.target)&&!e.target?.closest?.('[data-nav-audio]'))toggleSound();
     }
     addEventListener('pointerdown',unlock,true);addEventListener('keydown',unlock,true);
   }
   const pressed=(a,b)=>Number(keys.has(a)||keys.has(b));
   function passageMap(){
+    // Load only this route's hull while the player is looking at the chart.
+    if(passage.path.length===1)FlagshipModels.preload(passage.boss);
     paused=true;keys.clear();releaseStick();clearMissileAim();
-    $('helm').inert=true;syncWaveAudio();engineSound();
-    passageChart.show(belt,player);
+    $('helm').inert=true;engineSound();
+    passageChart.show(belt,player);syncWaveAudio();
   }
   function launchPassage(){
     // Retain the ship, momentum, debris, cooldowns and all earned modules.
@@ -2500,7 +2539,8 @@
     SloRoute.corridor(passage,belt,player);
     belt.pellets=[];belt.missile=null;belt.locks=[];belt.wind=0;belt.winding=false;
     lookX=lookY=0;burstTime=0;last=undefined;
-    pause(false);ping(625);
+    DepartureAudio.scene('launch',belt.sortie.rules?.risk||0);
+    pause(false);DepartureAudio.cue('launch');
   }
   function stepPassage(dt){
     const before=passage.mode;
@@ -2513,7 +2553,7 @@
       message(RouteChart.label('reserve')+' +'+reserve);
     }
     if(passage.mode===before)return;
-    if(passage.mode==='fight'){ping(285);message(tr(combatHint()))}
+    if(passage.mode==='fight'){DepartureAudio.scene('');message(tr(combatHint()))}
     if(passage.mode==='exit'){
       belt.sortie.clearNotice=RouteChart.label('secured')+'　+ '+RouteChart.label(passage.rewards.at(-1));
       if(passage.lastGain.healed)belt.sortie.clearNotice+=' · '+RouteChart.label('hull')+' +'+passage.lastGain.healed;
@@ -2581,7 +2621,7 @@
       // out-of-plane drift without latching manual levelling in another view.
       const autoLevel=phase==='flight'&&OrbitNav.autoLevel(flightView,guided,pitchInput);
       if(pitchInput)levelAssist=false;
-      const previous=sortie&&flightView===1?{x:player.x,y:player.y,z:player.z}:null;
+      const previous=sortie?{x:player.x,y:player.y,z:player.z}:null;
       if(sortie){
         sortie.vector=!!assisted;sortie.overhead=flightView===1;
         const target=sortie.mode==='combat'?.75:1;
@@ -2637,7 +2677,8 @@
       burn=boosting?4.6:Math.abs(engine)>.035?engine*(driveIndex?1.5:1):0;
       boostGlow+=((boosting?1:0)-boostGlow)*(1-Math.exp(-(boosting?15:4)*dt));
       burstTime=Math.max(0,burstTime-dt);recharge=Math.max(0,recharge-dt);
-      const passStart=boosting&&FlightCraft.swift(belt)?{x:player.x,y:player.y,z:player.z}:null;
+      const passStart=boosting&&FlightCraft.swift(belt)?{x:player.x,y:player.y,z:player.z,
+        speed:Math.hypot(player.vx,player.vy,player.vz)}:null;
       player.x+=player.vx*travelDt;player.y+=player.vy*travelDt;player.z+=player.vz*travelDt;
       if(sortie?.move)FlightCraft.moveJets(belt,player,travelDt);
       if(combat&&sortie.overhead&&(boosting||ud||keys.has('z')||keys.has('x')||
@@ -2674,7 +2715,7 @@
       const prior=sortie?.encounter;
       if(sortie){
         ExpeditionVessel.actuate(belt,burstTime,dt,player);
-        HybridFlight.update(sortie,player,BrokerDesk.routeReady,travelDt,effect,belt);
+        HybridFlight.update(sortie,player,BrokerDesk.routeReady,travelDt,effect,belt,previous,boosting);
       }
       if(sortie?.perfect?.age===0)recharge=0;
       if(passStart)FlightCraft.flyby(belt,passStart,player,effect);
@@ -2713,7 +2754,8 @@
         }
       }
       if(player.hull<hullBefore&&sortie?.hit>0){
-        burstTime=0;belt.damageFlash=.45;belt.impact=.2;message(tr('hyHit',{n:player.hull}));
+        burstTime=0;belt.damageFlash=.45;belt.impact=.2;
+        message(sortie.ram?.life===.65?tr('hyRam',{n:sortie.ram.loss}):tr('hyHit',{n:player.hull}));
       }else if(player.hull<hullBefore){
         burstTime=0;message('충돌 · 외부 선체 '+(hullBefore-player.hull)+'% 손상. 잔여 '+player.hull+'%.');
       }
@@ -2779,7 +2821,7 @@
       const project=(x,y)=>({x:x-camera.x,y:y-camera.y,k:1});
       OrbitFeedback.drift(ctx,player,belt,frame,project,null,boostGlow);
       if(belt.sortie)HybridFlight.paint(ctx,belt.sortie,player,project,frame,true);
-      if(belt.craft)FlightCraft.paint(ctx,belt,player,project);
+      if(belt.craft)FlightCraft.paint(ctx,belt,player,project,true);
       OrbitFeedback.boostArc(ctx,project(player.x,player.y),belt,burstTime,recharge);
       ctx.restore();
     }
@@ -2798,6 +2840,7 @@
     for(const p of patrol())ScoutProbes.marker(ctx,p,p.x,p.y);
     if(!descent)belt.drawBeam(ctx,player);
     if(flying&&belt.sortie&&!separateHull)HybridFlight.paintSanctuary(ctx,belt.sortie,player);
+    if(flying&&belt.sortie&&!separateHull)HybridFlight.paintPass(ctx,belt,player,recharge,burstTime,clock);
     const speed=Math.hypot(player.vx,player.vy);
     if(speed>25&&(!separateHull||flying)){
       ctx.save();ctx.translate(player.x,player.y);ctx.rotate(Math.atan2(player.vy,player.vx));
@@ -3058,6 +3101,7 @@
   reset();showRadio();draw();
   function readyVoyage(){
     if(campaign&&belt.sortie)belt.sortie.rules=Contracts.flightRules(trip);
+    if(campaign&&!passage)BrokerDesk.checkpoint();
     settleRisk();
     if(passage){
       $('game').classList.add('passage-flight');
@@ -3065,8 +3109,14 @@
       passageMap();
     }else if((cycle||trip&&mixed()&&!trip.seconds)&&!paused)pause(true);
   }
-  if(campaign&&!trip.difficulty)RiskMenu.show(trip,0,!!passage,readyVoyage,()=>location.assign('?'));
+  if(campaign&&!trip.difficulty)RiskMenu.show(trip,0,!!passage,()=>{
+    FlightCraft.equip(belt,trip.craft);
+    ExpeditionVessel.setCraft(belt.craft);
+    preferences.craft=belt.craft;Origin.save();
+    readyVoyage();
+  },()=>location.assign('?'));
   else readyVoyage();
+  if(titleContext&&preferences.sound)toggleSound();
   if(hybridDemo&&mixed()&&!trip.seconds&&(refitQuery.get('fit')==='max'||belt.sortie.duel)){
     const id=refitQuery.get('hull');
     if(FlightCraft.ids.includes(id))selectCraft(id);

@@ -198,7 +198,8 @@ const RouteChart=(()=>{
       }
       return text;
     }
-    function select(index){
+    function select(index,announce=true){
+      if(announce)DepartureAudio.cue('course');
       selected=(index+options.length)%options.length;
       const id=options[selected];
       for(const el of root.querySelectorAll('[data-stop]'))el.setAttribute('aria-pressed',el.dataset.stop===id);
@@ -252,13 +253,13 @@ const RouteChart=(()=>{
         return '<button class="pass-option" data-stop="'+id+'"><i>'+(id==='slo'?'↗':icon(r.pool[id]))+'</i><span><b>'+label(id)+'</b><small>'+distance(o)+(id==='slo'?'':' · '+risk(o))+'</small></span><strong>'+label(id==='slo'?'arrive':r.pool[id])+'</strong></button>';
       }).join('');
       const history=r.rewards.map(item=>'<span>'+icon(item)+label(item)+'</span>').join('');
-      root.innerHTML=`<div class="pass-head"><div><small>${b.sortie.rules?RiskMenu.describe(b.sortie.rules):'ORIGIN　 /　 SLO — 01'}</small><h1>${label('pass')}</h1></div>
+      root.innerHTML=`<div class="pass-head">${VoyageInstruments.header(5,label('slo'),label('pass'),b.sortie.rules?RiskMenu.describe(b.sortie.rules):'',true)}
         <section><span>${inner?label('inward'):label('sector')}　<b>${String(r.rewards.length).padStart(2,'0')} / ${String(r.total).padStart(2,'0')}</b></span><span>${label('hull')}　<b>${Math.round(p.hull)}%</b></span>
         <a href="?">←　${label('exit')}</a></section></div>
         <div class="pass-body"><div class="pass-field">
         <div class="pass-scroll"><div class="pass-map" style="--steps:${r.total+1}"><svg viewBox="0 0 100 100" preserveAspectRatio="none">${lanes}</svg>${points}</div></div>
         <div class="pass-key"><b>${icon('scan')}${r.range} ${label('visibility')}</b>${Object.keys(graph).some(id=>reachable.has(id)&&!revealed.has(id))?label('waiting'):''}</div></div>
-        <div class="pass-plan"><small>${b.craft}　/　${Origin.t('hull'+b.craft)}</small>
+        <div class="pass-plan">
         <h2>${label(lost?'lost':options[0]==='slo'?'arrive':'choose')}${!lost&&options.length>1?'<span>↕　'+label('keys')+'</span>':''}</h2>
         ${lost?'':cards}<p class="pass-info"></p>
         <button class="pass-go">${label(lost?'retry':options[0]==='slo'?'arrive':'depart')} <kbd>${PilotInput.label('Enter')} ↵</kbd></button></div></div>
@@ -266,6 +267,9 @@ const RouteChart=(()=>{
         <strong role="status">${gain?(r.streak>=2?label('streak')+' ×'+r.streak+'　':'')+stats(gain,b.routeArmor)+
           (!lost&&gain.healed?'<br>'+label('repaired')+' +'+gain.healed:'')+
           (r.reserve?'　'+label('reserve')+' +'+r.reserve:''):label('slo')+'　/　'+distance(graph.slo)}</strong></div>`;
+      VoyageInstruments.hull(root,b.craft,b.maxFit);
+      DepartureAudio.mount(root);
+      DepartureAudio.scene(lost?'':'chart',b.sortie.rules?.risk||0);
       root.hidden=false;
       const scroll=root.querySelector('.pass-scroll');
       scroll.scrollLeft=scroll.scrollWidth*here.u/100-scroll.clientWidth*.35;
@@ -279,14 +283,14 @@ const RouteChart=(()=>{
         select(options.indexOf(button.dataset.stop));go.focus({preventScroll:true});
       };
       go.onclick=commit;
-      if(!lost)select(0);
+      if(!lost)select(0,false);
       else root.querySelector('.pass-info').textContent=label(r.target)+'　/　'+label('kills')+' '+(r.kills+(here.id===r.target?0:b.sortie.kills));
       lastButton=null;hints();go.focus({preventScroll:true});
     }
     function hints(){
       if(lastButton===PilotInput.label('Enter'))return;
       lastButton=PilotInput.label('Enter');
-      const kbd=root.querySelector('kbd'),hint=root.querySelector('h2 span');
+      const kbd=root.querySelector('.pass-go kbd'),hint=root.querySelector('h2 span');
       if(kbd)kbd.textContent=PilotInput.label('Enter')+(PilotInput.pad?'':' ↵');
       if(hint)hint.textContent=PilotInput.pad?'LS　↔':'↕　'+label('keys');
     }

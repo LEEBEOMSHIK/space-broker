@@ -45,7 +45,7 @@
 #passage .waypoint.boss:not(.here):not(.past) i{background:#391d23;box-shadow:0 0 0 4px #110e18,0 0 0 5px #a55c4a,0 0 24px #ff6a4359}
 #passage .waypoint:not(:disabled) i{box-shadow:0 0 0 5px #12293b,0 0 0 6px #84ebea,0 0 35px #3ae6ed40}
 #passage .waypoint span{position:absolute;top:calc(100% + 11px);left:50%;transform:translateX(-50%);width:5.48em;word-break:keep-all;overflow-wrap:anywhere;white-space:normal;font-size:.88em;font-weight:650;text-shadow:0 2px 6px #000}
-#passage .waypoint em{display:block;font-style:normal;font-size:.88em;color:var(--gold)}
+#passage .waypoint em{opacity:1;display:block;font-style:normal;font-size:.88em;color:var(--gold)}
 #passage .waypoint.lower span{top:auto;bottom:calc(100% + 10px)}
 #passage .waypoint i svg{width:52%}
 #passage .waypoint.unknown{color:#a4bdd1}
@@ -100,4 +100,48 @@
   #passage .pass-head>div{flex-shrink:0}
   #passage .waypoint span{font-size:min(2.5vw,1em)}
   #passage .waypoint i{width:7vw}
+}
+
+/* Navigation table and course selector */
+#game #passage:not([hidden]){--gold:var(--gilt);--rule:var(--trim);padding:3.5vh 4.5vw;gap:1.7vh}
+#passage .pass-head{display:block;padding:0;border:0}
+#passage .pass-head section{font-size:.94em;gap:2em}
+#passage .pass-head section b{font:600 1.14em Georgia,serif}
+#passage .pass-head a{margin-left:auto;background:#030d1ed1;padding:.22em .8em;border-radius:.3em;color:var(--paper)}
+#passage .pass-head section{padding-block:.1em}
+#passage .pass-body{gap:1.4em;grid-template-columns:minmax(0,1fr) minmax(290px,29%)}
+#passage .pass-field,#passage .pass-plan{box-shadow:var(--fine);border:1px solid #b49662a1;border-radius:1.25em}
+#passage .pass-field{background:linear-gradient(120deg,#0510249e,#0c233677),url(assets/orbit/slo-nebula.png) center/cover}
+#passage .pass-field:before{background-size:3em 3em;opacity:.8}
+#passage .pass-field:after{background:repeating-radial-gradient(circle at 94% 45%,transparent 0 4.9em,#f7cc8729 4.91em 5em)}
+#passage .pass-scroll{inset:.4em .5em 3.3em}
+#passage .pass-map{min-width:calc(var(--steps)*5.35em)}
+#passage .pass-key{width:94%;left:3%;bottom:.35em;height:2.75em;border-top:1px solid var(--trim)}
+#passage .waypoint i{position:relative;border-color:currentColor}
+#passage .waypoint:not(.unknown) i:before{content:"";position:absolute;inset:-.65em;background:repeating-conic-gradient(currentColor 0 2deg,transparent 2.5deg 10deg);mask:radial-gradient(closest-side,transparent 87%,#000 89%);border-radius:50%}
+#passage .waypoint[aria-pressed=true] i:after{position:absolute;content:"";top:-1.34em;width:1.15em;height:1.6em;background:#ffda96;clip-path:var(--star)}
+#passage .waypoint span{top:calc(100% + 1.1em);text-shadow:0 1px 3px #000,0 0 7px #000}
+#passage .waypoint.lower span{top:auto;bottom:calc(100% + 1.1em)}
+#passage .pass-plan{background:var(--plate);padding:1.3em;justify-content:safe center}
+#passage .pass-plan h2{color:var(--paper);font-family:var(--display);padding-bottom:.5em;border-bottom:1px solid var(--trim)}
+#passage .pass-plan .pass-option{border-radius:.55em;padding:1em .8em}
+#passage .pass-option i{border:1px solid currentColor;border-radius:50%;width:2.5em;height:2.5em}
+#passage .pass-option svg{width:68%}
+#passage .pass-info{margin:.45em 0 1em;min-height:fit-content;line-height:1.55}
+#game #passage .pass-go{flex-shrink:0;min-width:0;clip-path:none;background:var(--coin);color:#151421;border-radius:.4em;border:1px solid #ffdfa1;box-shadow:inset 0 0 0 2px #a97433,inset 0 0 0 3px #ffe9ac}
+#passage .pass-foot{min-height:3.6em;padding-top:1.2vh}
+@media(max-height:750px),(max-width:1000px){
+ #game #passage:not([hidden]){padding:2vh 2vw;font-size:clamp(12px,1.76vh,14px)}
+}
+@media(max-height:680px),(max-width:990px){
+ #game #passage:not([hidden]){padding:2vh 2vw;font-size:12px}
+ #passage .pass-body{grid-template-columns:minmax(0,1fr) minmax(260px,32%);gap:.8em}
+ #passage .pass-plan{padding:.9em}
+ #passage .pass-plan .pass-option{padding:.48em}
+ #passage .pass-info{margin:0 0 .6em}
+}
+@media(max-aspect-ratio:1/1){
+ #passage .pass-plan{margin-top:1em}
+ #passage .pass-head section{gap:.7em}
+ #passage .pass-key{font-size:.78em}
 }

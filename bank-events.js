@@ -14,7 +14,7 @@ const BankEvents=(()=>{
     {name:'심층의 왕관',type:'brine',hp:38,at:36,scale:1.68,final:true}
   ];
   const brief=[18,15,20,28];
-  const duration=s=>s.brief?brief[s.wave]:s.leg===undefined?BankSwarm.phases[s.wave].seconds:Voyage.encounters[s.leg].seconds[s.wave];
+  const duration=s=>s.zoneSeconds??(s.brief?brief[s.wave]:s.leg===undefined?BankSwarm.phases[s.wave].seconds:Voyage.encounters[s.leg].seconds[s.wave]);
   const active=b=>b.mode==='combat'||b.mode==='intermission';
   const primary=k=>k.heavySelected?'heavy':k.echo?'echo':k.ranged;
   // Separate search areas, in local landing coordinates. Never follow the pilot.
@@ -142,8 +142,10 @@ const BankEvents=(()=>{
   }
   function update(b,dt,spawn){
     const s=b.swarm;
-    let def=chiefs[s.wave];
-    const profile=s.leg===undefined?null:Voyage.encounters[s.leg];
+    let def=b.slo?SloPatrol.leader(b.slo,chiefs):chiefs[s.wave];
+    // The first landing uses patrol rounds, even when it belongs to a voyage.
+    const profile=b.slo||s.leg===undefined?null:Voyage.encounters[s.leg];
+    if(b.slo&&def&&b.rules?.armor>1)def={...def,hp:Math.round(def.hp*b.rules.armor)};
     if(def&&profile){
       const name=def.final?['강둑의 파수꾼','빙정의 파수꾼','고압 쇄파핵','심층의 왕관'][s.leg]:def.name;
       const at=duration(s)-[16,0,49,48][s.wave];
@@ -167,7 +169,7 @@ const BankEvents=(()=>{
     if(e.chief.final)b.swarm.crownFall={x:e.x,y:e.y,yaw:e.yaw,start:b.time};
     b.swarm.chief=null;b.onCue?.('fallen');
     // The last pack keeps moving after the crown breaks. Give the pilot a shield buffer.
-    const restored=e.chief.final?Math.min(safeRecovery(b),100-b.kit.shield):0;
+    const restored=e.chief.final&&!b.slo?Math.min(safeRecovery(b),100-b.kit.shield):0;
     b.kit.shield+=restored;
     note(b,e.chief.name+' 격파'+(restored?' · 보호막 +'+restored:''));
   }
@@ -205,10 +207,50 @@ const BankEvents=(()=>{
   function pincer(b,e,yaw){
     const lines=[1,-1].map(sign=>{
       const dx=-Math.sin(yaw)*sign,dy=Math.cos(yaw)*sign;
-      return {x:b.p.x-4.8*dx,y:b.p.y-4.8*dy,dx,dy,length:9.6,bend:0,crown:true,pincer:true};
+      return {x:b.p.x-4.8*dx,y:b.p.y-4.8*dy,dx,dy,length:9.6,bend:0,crown:!!e.chief.final,pincer:!!e.chief.final,flank:!e.chief.final};
     });
     e.flanks={lines,due:b.time+BankSignals.surge.windup*(b.rules?.tell??1)};
     b.onCue?.('wave');
+  }
+  // Hunter layers existing tells. Put the crests on a cross arm so the
+  // diagonal exits stay open, or across a ring to leave both radial exits.
+  function hunterCross(b,e,yaw,label){
+    warn(b,e,'cross',b.p);
+    e.floor.dx=Math.cos(yaw);e.floor.dy=Math.sin(yaw);
+    e.floor.combo=label;
+    pincer(b,e,yaw);
+  }
+  function hunterVolley(b,e){
+    const f=e.floor;
+    if(f.id==='cross'){
+      // Orbit prediction already sent one tangent. Mirror it at the
+      // predicted intersection, never retarget the pilot mid-warning.
+      const [line]=e.flanks.lines;
+      e.flanks.lines.push({...line,x:2*f.x-line.x,y:2*f.y-line.y,dx:-line.dx,dy:-line.dy});
+      f.combo='선회 협공 · 방향 전환';
+    }else{
+      pincer(b,e,Math.atan2(b.p.y-e.y,b.p.x-e.x));
+      f.combo=f.id==='siege'?'고리 협공 · 안팎 이탈':f.id==='burst'?'폭쇄 협공 · 뒤로 이탈':'표식 협공 · 원 밖으로';
+    }
+  }
+  // Slo: a stopped rush cracks the escape lane. Reacquire only once,
+  // after the cross resolves. Both crests then travel on fixed bearings.
+  function pursuit(b,e,phase){
+    if(e.pursuit==='rush'&&!e.dash){
+      e.pursuit='crack';
+      warn(b,e,'cross',b.p);
+    }else if(e.pursuit==='crack'&&!e.floor){
+      e.pursuit='closing';
+      if(b.slo?.difficulty==='hard'&&!phase){
+        hunterCross(b,e,e.yaw+Math.PI/4,'회전 균열 · 대각선 이탈');
+      }else{
+        pincer(b,e,e.yaw+Math.PI/4);
+        if(phase)warn(b,e,'mark',b.p);
+      }
+    }else if(e.pursuit==='closing'&&!e.floor&&!e.flanks){
+      e.pursuit=null;
+      e.recover=.82;
+    }
   }
   // One last sequence. Each beat locks a fresh target and has its own full tell.
   // Never cancel a committed rush, split slam or exposed core to start it.
@@ -222,23 +264,237 @@ const BankEvents=(()=>{
       pincer(b,e,e.yaw);
     }else if(e.lastStand===1){
       e.lastStand=2;
-      warn(b,e,'cross',b.p);
+      if(b.slo?.difficulty==='hard')hunterCross(b,e,e.yaw+Math.PI/4,'최종 협공 · 대각선 이탈');
+      else warn(b,e,'cross',b.p);
     }else{
       e.lastStand=3;
       e.recover=1.35;e.wait=1.65;
     }
     return true;
   }
+  // Sample displacement of the pilot, not the change of bearing caused
+  // by the guardian rushing past a stationary target.
+  function observe(b,e){
+    const p=b.p,t=b.time,track=e.trailSample??=[];
+    const prev=track.at(-1);
+    if(prev&&t-prev.t<.099)return;
+    const x=p.x-e.x,y=p.y-e.y,d=Math.hypot(x,y);
+    let arc=0,heading=0;
+    if(prev&&!e.dash&&d>1.7&&prev.d>1.7){
+      const vx=p.x-prev.x,vy=p.y-prev.y;
+      if(Math.hypot(vx,vy)<1.4){
+        arc=(x*vy-y*vx)/(d*d);
+        heading=Math.atan2(vy,vx);
+      }
+    }
+    track.push({t,x:p.x,y:p.y,d,arc,heading});
+    while(track.length&&track[0].t<t-2.4)track.shift();
+  }
+  // Measure a sustained arc, not a single lateral dash across the line of sight.
+  function orbit(track){
+    const now=track.at(-1).t;
+    for(const span of [1.4,2.4]){
+      let turn=0,total=0;
+      for(const q of track){
+        if(now-q.t>span)continue;
+        turn+=q.arc;total+=Math.abs(q.arc);
+      }
+      if(Math.abs(turn)<(span<2?.48:.64)||Math.abs(turn)<.68*total)continue;
+      let first,count=0,bend=false;
+      const sign=Math.sign(turn);
+      for(const q of track){
+        if(now-q.t>span||q.arc*sign<.018)continue;
+        first??=q;
+        count++;
+        const heading=(q.heading-first.heading)*sign;
+        if(Math.sin(heading)>.26)bend=true;
+      }
+      if(count>=5&&bend)return sign>0?'ccw':'cw';
+    }
+  }
+  function readStyle(e){
+    const track=e.trailSample;
+    if(!track||track.length<15)return;
+    let near=0,far=0;
+    for(const q of track){
+      if(q.d<=4)near++;
+      if(q.d>=6.2)far++;
+    }
+    const d=track.at(-1).d;
+    const direction=d>2&&orbit(track);
+    if(direction)return direction;
+    if(near>=track.length*.65&&d<4.6)return 'close';
+    if(far>=track.length*.65&&d>5.5)return 'far';
+  }
+  function counterVolley(b,e){
+    const style=readStyle(e);
+    if(!style)return false;
+    const p=b.p,d=distance(e,p),yaw=Math.atan2(p.y-e.y,p.x-e.x);
+    if(style==='close'){
+      warn(b,e,'burst',e);
+    }else if(style==='far'){
+      // The observed orbit becomes a fixed annulus. Both edges are exits.
+      warn(b,e,'siege',e);
+      e.floor.inner=d-2.6;e.floor.radius=d+2.6;
+    }else{
+      // Lead the turn by a short arc. Reverse or cut inward to evade.
+      const sign=style==='ccw'?1:-1;
+      const a=yaw+sign*Math.min(.85,3.6/d),dx=Math.cos(a),dy=Math.sin(a);
+      const q={x:e.x+d*dx,y:e.y+d*dy};
+      warn(b,e,'cross',q);
+      e.floor.dx=dx;e.floor.dy=dy;
+      const line={x:q.x-sign*dy*3,y:q.y+sign*dx*3,dx:sign*dy,dy:-sign*dx,
+        length:9,bend:0,crown:true};
+      e.flanks={lines:[line],due:b.time+BankSignals.surge.windup*(b.rules?.tell??1)};
+      b.onCue?.('wave');
+    }
+    e.floor.counter=style;
+    return true;
+  }
+  // Sample one sidestep per committed rush or volley, in the frozen
+  // attack frame. A pass through the player never flips the remembered side.
+  function readDodge(b,e){
+    const start=e.dodgeStart;
+    e.dodgeStart=null;
+    if(!start)return;
+    // Spend a prediction even on a failed read. Only a fresh sidestep
+    // can renew it. A hit during the warning cannot teach a direction.
+    const prev=e.habit;
+    if(start.predicted)e.habit=null;
+    if(b.impact?.time>=start.t)return;
+    const x=b.p.x-start.x,y=b.p.y-start.y;
+    const across=y*start.dx-x*start.dy;
+    if(Math.abs(across)<1.6||Math.abs(across)<Math.hypot(x,y)*.6)return;
+    const side=Math.sign(across);
+    const repeat=prev?.side===side&&b.time-prev.t<=16;
+    // Two escapes from the same attack teach a habit specific to that
+    // attack. Mixed evidence applies to either wind-up.
+    e.habit={side,t:b.time,count:repeat?2:1,rush:e.rush,specific:repeat&&prev.rush===e.rush};
+  }
+  function anticipate(b,e){
+    const {dx,dy}=e.line,p=b.p,h=e.habit;
+    e.dodgeStart={x:p.x,y:p.y,dx,dy,t:b.time};
+    if(!h||h.count<2||b.time-h.t>16||(h.specific&&h.rush!==e.rush))return;
+    const sx=-dy*h.side,sy=dx*h.side;
+    // Don't close the only exit along an arena edge or a rock wall.
+    for(let i=1;i<=12;i++){
+      const d=i*.2;
+      if(!GasDefense.escapeStep(p.x-sx*d,p.y-sy*d,b))return;
+    }
+    e.dodgeStart.predicted=true;
+    // A rush has a longer wind-up than a volley. Offset the start so
+    // the crest crosses the escape route as the boss starts moving.
+    const reach=3.8+5.6*(e.attack-BankSignals.surge.windup*(b.rules?.tell??1));
+    const line={x:p.x+sx*reach,y:p.y+sy*reach,dx:-sx,dy:-sy,
+      length:reach-.6,bend:0,crown:!!e.chief.final,intercept:true};
+    e.flanks={lines:[line],due:b.time+BankSignals.surge.windup*(b.rules?.tell??1),intercept:true};
+    e.intercepts=(e.intercepts||0)+1;
+    b.onCue?.('wave');
+  }
+  // Evidence belongs to this boss alone. One manual guard can catch a fan.
+  function guarded(b){
+    const s=b.swarm,e=s.chief;
+    if(b.slo?.difficulty!=='hard'||!e||!(s.manualGuardUntil>b.time))return;
+    const m=e.tactics??={};
+    if(m.guardWindow===s.manualGuardUntil)return;
+    m.guardWindow=s.manualGuardUntil;
+    if(m.guardAt!=null&&b.time-m.guardAt<=16){
+      m.guardDue=b.time+6;
+      m.guardAt=null;
+    }else m.guardAt=b.time;
+  }
+  function weaponHit(b,e,kind){
+    if(b.slo?.difficulty!=='hard'||e!==b.swarm.chief)return;
+    const m=e.tactics??={},p=b.p,d=distance(p,e);
+    if(kind==='sweep'&&d<=3.6){
+      m.cut={x:p.x,y:p.y,t:b.time,d};
+    }else if(kind==='beam'&&d>=6){
+      // Don't mistake pellets or several ticks of one beam for sustained fire.
+      if(!m.fire)m.fire={since:b.time,last:b.time,hits:1};
+      else if(b.time-m.fire.last>=.45){m.fire.last=b.time;m.fire.hits++}
+    }
+  }
+  function study(b,e,d){
+    const m=e.tactics;
+    if(!m)return;
+    const t=b.time,cut=m.cut;
+    if(m.fire&&(d<5.4||t-m.fire.last>3))m.fire=null;
+    if(!cut)return;
+    if(t-cut.t>2.4||b.impact?.time>=cut.t){m.cut=null;return}
+    const x=b.p.x-cut.x,y=b.p.y-cut.y,len=Math.hypot(x,y);
+    if(len<1.9||d<4.2||d<cut.d+1.35)return;
+    m.cut=null;
+    if(m.exitAt!=null&&t-m.exitAt<=16){
+      m.retreat={dx:x/len,dy:y/len,until:t+4};
+      m.exitAt=null;
+    }else m.exitAt=t;
+  }
+  function answerStyle(b,e,d){
+    const m=e.tactics,t=b.time,p=b.p;
+    if(!m||m.ready>t)return false;
+    let style;
+    if(m.guardDue>t){
+      style='guard';
+      m.guardDue=0;
+      warn(b,e,'mark',p);
+      e.floor.secondMark=true;
+      e.floor.combo='방어 파훼 · 두 번 이동';
+    }else if(m.retreat?.until>t){
+      style='retreat';
+      const {dx,dy}=m.retreat;
+      m.retreat=null;
+      warn(b,e,'trail',{x:p.x+dx*1.4,y:p.y+dy*1.4});
+      Object.assign(e.floor,{dx,dy,combo:'퇴로 절단 · 옆으로'});
+    }else if(m.fire?.hits>=2&&t-m.fire.since>=1.6&&d>=5.4){
+      style='range';
+      m.fire=null;
+      // The outer front sweeps in behind the firing position. It ends at
+      // the inner safe rim. Keep the outer exit in reach at blocked banks.
+      const dx=(e.x-p.x)/d,dy=(e.y-p.y)/d;
+      let open=true;
+      for(let i=1;i<=15;i++)if(!GasDefense.escapeStep(p.x+dx*i*.2,p.y+dy*i*.2,b)){open=false;break}
+      warn(b,e,'siege',e);
+      e.floor.inner=d-2.4;e.floor.radius=d+(open?4.6:2.4);
+      e.floor.combo=open?'사거리 압축 · 안으로':'사거리 압축 · 고리 이탈';
+      const lines=[-2,0,2].map(side=>({
+        x:p.x-dx*4.6-dy*side,y:p.y-dy*4.6+dx*side,
+        dx,dy,bend:0,length:7,crown:!!e.chief.final,returnWave:true,undertow:true
+      }));
+      e.flanks={lines,due:t+BankSignals.surge.windup*(b.rules?.tell??1),undertow:true};
+      b.onCue?.('wave');
+    }else return false;
+    e.floor.response=style;
+    m.ready=t+5;
+    return true;
+  }
   function attack(b,e,dt,move,hurt){
+    if(b.slo&&e.chief.final)observe(b,e);
     const p=b.p,d=distance(e,p),phase=e.chief.final&&e.hp<=e.chief.hp/2;
     const pressure=(b.swarm.leg??0)*.18;
+    const hunter=b.slo?.difficulty==='hard';
+    if(hunter)study(b,e,d);
+    const repeatMark=hunter&&e.floor?.secondMark;
+    const tide=hunter&&e.floor?.id==='tide';
     resolveFloor(b,e,hurt);
     if(b.mode==='lost')return;
+    // Reacquire only after the ring has resolved. The second beat gets
+    // the entire standard warning, including when the core just hit 25%.
+    if(repeatMark&&!e.floor){
+      warn(b,e,'mark',p);
+      e.floor.combo='방어 파훼 · 다시 이탈';
+    }
+    if(tide&&!e.floor){
+      warn(b,e,'cross',p);
+      const a=Math.atan2(p.y-e.y,p.x-e.x)+Math.PI/4;
+      e.floor.dx=Math.cos(a);e.floor.dy=Math.sin(a);
+      e.floor.combo='반류 균열 · 대각선 이탈';
+    }
     if(e.flanks&&b.time>=e.flanks.due){
-      for(const line of e.flanks.lines)b.surges.push({...line,u:0,hit:false});
+      for(const line of e.flanks.lines)b.surges.push({...line,u:0,hit:false,bossWave:hunter});
       e.flanks=null;
       b.onCue?.('wave');
     }
+    if(e.pursuit&&!e.dash)pursuit(b,e,phase);
     // A ruptured crown answers once, after the plates clear. Finish any
     // committed lane first so a dodge never turns into an unannounced hit.
     if(e.slam){
@@ -280,7 +536,9 @@ const BankEvents=(()=>{
         if(!e.chief.final)e.dash=0;
       }
       if(!e.dash){
-        if(!e.chief.final)warn(b,e,'cross',p);
+        if(!e.chief.final&&hunter)hunterCross(b,e,e.yaw,'결정 협공 · 대각선 이탈');
+        else if(!e.chief.final)warn(b,e,'cross',p);
+        else if(e.pursuit)pursuit(b,e,phase);
         else if(!phase)undertow(b,e);
         e.recover=e.chief.final?1.18:2.35;
         e.wait=e.chief.final?(phase?1.18:1.45-pressure):2.9-pressure;
@@ -291,12 +549,14 @@ const BankEvents=(()=>{
     if(e.attack>0){
       e.attack=Math.max(0,e.attack-dt);
       if(!e.attack){
+        if(hunter)readDodge(b,e);
         if(e.rush){
           const speed=e.chief.final?9.6:9;
           e.rammed=false;e.dx=e.line.dx*speed;e.dy=e.line.dy*speed;e.dash=e.line.length/speed;
+          if(b.slo&&e.chief.final)e.pursuit='rush';
           if(e.chief.final)b.onCue?.('crownRush');
         }else{
-          for(const line of e.lanes)b.surges.push({...line,u:0,hit:false});
+          for(const line of e.lanes)b.surges.push({...line,u:0,hit:false,bossWave:hunter});
           if(!e.chief.final){
             // The two returning crests close across the original advance.
             const lines=[-1,1].map(sign=>{
@@ -304,7 +564,14 @@ const BankEvents=(()=>{
               return {x:p.x-5*dx,y:p.y-5*dy,dx,dy,length:10,bend:0,flank:true};
             });
             e.flanks={lines,due:b.time+BankSignals.surge.windup*(b.rules?.tell??1)};
-          }else if(!e.returnWave)warn(b,e,'mark',p);
+            if(hunter){
+              warn(b,e,'mark',p);
+              e.floor.combo='염수 협공 · 원 밖으로';
+            }
+          }else if(!e.returnWave){
+            if(!b.slo||!counterVolley(b,e))warn(b,e,'mark',p);
+            if(hunter)hunterVolley(b,e);
+          }
           else undertow(b,e);
           // The second front gets a new bearing and a full warning after
           // the first core opening. A single guard cannot cover both.
@@ -317,6 +584,7 @@ const BankEvents=(()=>{
       return;
     }
     if(e.floor||e.flanks||lastStand(b,e))return;
+    if(hunter&&answerStyle(b,e,d))return;
     if(b.rules?.crown&&e.hp<=e.chief.hp*.7&&!e.contractPincer){
       e.contractPincer=true;
       pincer(b,e,Math.atan2(p.y-e.y,p.x-e.x));
@@ -331,8 +599,9 @@ const BankEvents=(()=>{
         length:e.rush?d+(e.chief.final?2.45:2.1):Math.max(d+2.5,9),bend:0,crown:!!e.chief.final,returnWave:e.returnWave}));
       e.line=e.lanes[Math.floor(angles.length/2)];
       e.attack=BankSignals.kind(e).windup*(b.rules?.tell??1);
+      if(hunter)anticipate(b,e);
       b.onCue?.(e.rush?'rush':'wave',(b.p.x-e.x)/9);
     }else if(d>3.35)move(e,p.x,p.y,d>10?3.9:2.45,dt);
   }
-  return {prepare,discover,restoreCaches,update,near,cycle,take,duration,fallen,attack,equip,toggle,isMelee,primary,secondary,names,perks};
+  return {prepare,discover,restoreCaches,update,near,cycle,take,duration,fallen,attack,guarded,weaponHit,equip,toggle,isMelee,primary,secondary,names,perks};
 })();

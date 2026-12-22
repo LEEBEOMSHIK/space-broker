@@ -280,6 +280,11 @@ const GasForms=(()=>{
       arc([[.33,0,.19,.034,.035],[.72,0,.5,.072,.071],[1.14,0,.18,.05,.045],[1.36,0,-.49,.018,.022]],edge,6);
     }
   }
+  function guardianLift(e){
+    if(!e.slam)return 0;
+    const lift=clamp((BankSignals.slam.windup-e.slam)/.66,0,1);
+    return lift*(1-clamp(1-e.slam/.22,0,1)**2);
+  }
   function guardian(e,t,part){
     const final=e.chief.final,hot=final&&e.hp<=e.chief.hp*.5;
     const charge=e.attack?clamp(1-e.attack/BankSignals.kind(e).windup,0,1):0;
@@ -293,10 +298,9 @@ const GasForms=(()=>{
       const burst=hot?clamp((split-.19)/.36,0,1):0;
       const recoil=t-e.struckAt;
       const jolt=recoil>=0&&recoil<.31?Math.sin(Math.min(1,recoil/.04)*1.57)*(1-recoil/.31)**2:0;
-      const lift=e.slam?clamp((BankSignals.slam.windup-e.slam)/.66,0,1):0;
       const fall=e.slam?clamp(1-e.slam/.22,0,1)**2:0;
       const press=e.landedAt==null?0:clamp(1-(t-e.landedAt)/.31,0,1)**2;
-      const raised=lift*(1-fall);
+      const raised=guardianLift(e);
       const z=1.52*raised-.49*(fall+press)+1.02+.07*pulse-.26*open+.25*charge-(rush?.24:0)
         -2.3*(1-rise)+.44*Math.sin(Math.PI*rise)-.19*jolt+.22*burst;
       const tilt=rush?-.56:e.attack?.21*charge:-.09;
@@ -478,7 +482,7 @@ const GasForms=(()=>{
     const liquid=e.drop>0?1:e.wet;
     return 1.77+.24*Math.sin(t*2.7+e.seed)*(1-liquid)-1.04*liquid+.72*(e.attack?1-e.attack/.94:0)-(e.dash>0?.63:0);
   }
-  function draw(b,submit){
+  function draw(b,submit,deferActors=false){
     contact(b,submit);
     function put(name,pos,scale,pitch,roll,yaw,light){
       const faces=model(name);
@@ -552,6 +556,25 @@ const GasForms=(()=>{
         }
       }
     }
+    // Draw opaque creatures with the terrain so they remain visible through
+    // a nearer translucent one. Tint mode defers the entire enemy layer.
+    const actors=b.swarm?b.enemies.concat(b.swarm.falling,b.slo?.guards||[]):b.enemies;
+    if(deferActors){
+      const late=[],opaque=[];
+      for(const e of actors)(deferActors===true||deferActors.has(e)?late:opaque).push(e);
+      if(opaque.length)drawActors(b,put,opaque);
+      const chief=late.find(e=>e.chief);
+      return (beginActor,afterChief)=>{
+        if(chief&&afterChief){
+          drawActors(b,put,[chief],beginActor);
+          afterChief(chief);
+          drawActors(b,put,late.filter(e=>e!==chief),beginActor);
+        }else drawActors(b,put,late,beginActor);
+      };
+    }
+    drawActors(b,put,actors);
+  }
+  function drawActors(b,put,actors,beginActor){
     // Break the shell along its flight path. Each piece has its own arc and spin.
     function fragments(e,t){
       const liquid=e.type==='brine',u=e.breakup;
@@ -571,7 +594,8 @@ const GasForms=(()=>{
           [size,size,liquid?size*(1.8-u):size*1.24],spin,spin*.72,e.angle+phase);
       }
     }
-    for(const actor of b.swarm?b.enemies.concat(b.swarm.falling):b.enemies){
+    for(const actor of actors){
+      const setPart=beginActor?.(actor);
       // The gameplay warning is already cancelled. Retain its pose only
       // on the frozen mesh, including the wind-up of a defeated swimmer.
       const lock=actor.timeLock?.until>b.time?actor.timeLock:null;
@@ -592,6 +616,7 @@ const GasForms=(()=>{
         const power=pose?pose.coil*.77+pose.strike*.54:0;
         const light=lock?(actor.hp<=0?[.58,.12,.45]:[.10,.52,.62]):power?[power,power*.43,power*.11]:undefined;
         function part(name,f,l,z,sx,sy,sz,pitch=0,roll=0,turn=0){
+          if(e.chief&&setPart)setPart(attackEmphasis(e,name,t,turn));
           if(pose){
             const {coil,strike,fluid}=pose;
             f+=pose.x;z+=pose.z;
@@ -784,5 +809,24 @@ const GasForms=(()=>{
     if(core)cloud(ctx,2,...core,r*size*(.65-.17*gather),r*size*(.32+.34*gather),alpha*(release?.87:.23));
 
   }
-  return {draw,height,carbon,cloud,assault};
+  // Match the parts animated by guardian(). The leading plates telegraph a
+  // charge, the two claws rise and strike, and the halo carries the pulse.
+  function attackEmphasis(e,name,t,turn=0){
+    const arm=name.startsWith('regent-arm')||name==='regent-talon'||name==='regent-fan';
+    const halo=name.startsWith('regent-halo');
+    const impact=e.landedAt==null?0:clamp(1-(t-e.landedAt)/.35,0,1);
+    if(e.slam||impact){
+      const strike=e.slam?1-clamp(e.slam/.48,0,1):impact;
+      return arm?.78+.22*strike:halo?.35+.58*strike:0;
+    }
+    if(e.dash||e.attack){
+      const power=e.dash?1:.55+.45*clamp(1-e.attack/1.2,0,1);
+      if(e.rush||e.dash){
+        if(arm)return power;
+        if(name.startsWith('regent-shell')&&Math.cos(turn)>.6)return power*.82;
+      }else if(halo||name.startsWith('regent-core')||arm&&!e.chief.final)return power;
+    }
+    return arm?.26:0;
+  }
+  return {draw,height,carbon,cloud,assault,attackEmphasis,guardianLift};
 })();

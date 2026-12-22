@@ -2,7 +2,9 @@
 // R,G,B on detail = tangent-space normal XY, alloy scratch depth.
 // R,G,B on finish = woven albedo, micro-roughness, iron-oxide deposits.
 const fs=require('node:fs'),path=require('node:path'),zlib=require('node:zlib');
-const size=2048,N=size*size,mask=size-1,tau=Math.PI*2;
+// --inspection bakes the close-up material set at the same physical scale.
+const density=process.argv.includes('--inspection')?2:1;
+const size=2048*density,N=size*size,mask=size-1,tau=Math.PI*2;
 let seed=324901;
 const rand=()=>((seed=(Math.imul(1664525,seed)+1013904223)>>>0)/4294967296);
 const clamp=x=>Math.max(0,Math.min(1,x));
@@ -23,7 +25,7 @@ const cloudy=noise(14),soil=noise(59),abrasion=noise(191),fibres=noise(475);
 const cuts=new Float32Array(N),height=new Float32Array(N);
 for(let i=0;i<2450;i++){
   const x=rand()*size,y=rand()*size,a=rand()*Math.PI,dx=Math.cos(a),dy=Math.sin(a);
-  const len=4+rand()**5*143,w=rand()**3*2.7+.7;
+  const len=(4+rand()**5*143)*density,w=(rand()**3*2.7+.7)*density;
   for(let k=0;k<len;k+=.72){
     const power=Math.sin(Math.PI*k/len)*(.46+.54*rand());
     for(let h=-w;h<=w;h+=.6){
@@ -34,12 +36,14 @@ for(let i=0;i<2450;i++){
 }
 const detail=Buffer.alloc(N*3),finish=Buffer.alloc(N*3);
 for(let y=0;y<size;y++)for(let x=0;x<size;x++){
-  const i=at(x,y),u=x+1.8*soil[i],v=y+1.4*abrasion[i];
+  const i=at(x,y),u=x/density+1.8*soil[i],v=y/density+1.4*abrasion[i];
   const warp=Math.sin(tau*(u/8+v/16)),weft=Math.cos(tau*(v/8-u/16));
   const twill=Math.max(warp,weft)+.42*Math.cos(tau*(u-v)/16);
   const wear=.26*cloudy[i]+.32*soil[i]+.24*abrasion[i]+.18*fibres[i];
   const dirt=clamp((wear-.60)*5.6);
-  const h=.28*twill+.13*fibres[i]+.04*rand();
+  // Fine twisted filaments follow the thread crossing on top of the weave.
+  const strands=density===1?0:Math.sin(tau*(warp>weft?u/2+v/4:v/2-u/4)+fibres[i]*2);
+  const h=.28*twill+.13*fibres[i]+.04*rand()+.048*strands;
   height[i]=h;
   finish[i*3]=byte(.68+.24*h+.22*(wear-.5)-.21*dirt);
   finish[i*3+1]=byte(.35+.4*wear+.18*h-.29*cuts[i]);
@@ -48,8 +52,8 @@ for(let y=0;y<size;y++)for(let x=0;x<size;x++){
 }
 for(let y=0;y<size;y++)for(let x=0;x<size;x++){
   const i=at(x,y);
-  detail[i*3]=byte(.5+.61*(height[at(x-1,y)]-height[at(x+1,y)]));
-  detail[i*3+1]=byte(.5+.61*(height[at(x,y-1)]-height[at(x,y+1)]));
+  detail[i*3]=byte(.5+.61*density*(height[at(x-1,y)]-height[at(x+1,y)]));
+  detail[i*3+1]=byte(.5+.61*density*(height[at(x,y-1)]-height[at(x,y+1)]));
 }
 // Lossless RGB, no gamma conversion of linear shader data.
 function png(name,bytes){
@@ -69,7 +73,7 @@ function png(name,bytes){
       scan[start+1+x]=(bytes[i]&248)-(x<3?0:bytes[i-3]&248);
     }
   }
-  fs.writeFileSync(path.join(__dirname,'../assets/eva/'+name+'.png'),Buffer.concat([
+  fs.writeFileSync(path.join(__dirname,'../assets/eva/'+name+(density===2?'-4k':'')+'.png'),Buffer.concat([
     Buffer.from('89504e470d0a1a0a','hex'),
     chunk('IHDR',Buffer.concat([u32(size),u32(size),Buffer.from([8,2,0,0,0])])),
     chunk('IDAT',zlib.deflateSync(scan)),chunk('IEND',Buffer.alloc(0))]));

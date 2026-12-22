@@ -9,41 +9,13 @@ html.in-title, .in-title body { background:#02090e;overflow:hidden }
   position:fixed;inset:0;content:"";pointer-events:none;
 }
 #origin .sky-art{background:url(assets/slo-limb.png) center center/cover no-repeat;z-index:-3}
-#titleShip{
-  position:fixed;pointer-events:none;z-index:-1;left:72%;top:42%;transform:translate(-50%,-50%);
-  width:min(65vw,111vh);height:auto;aspect-ratio:1;filter:drop-shadow(0 12px 14px #050c1670);
-}
-:where([data-ship=D])#titleShip{width:min(60vw,105vh)}
-#titleFleet{
-  position:fixed;left:72%;top:71%;transform:translateX(-50%);width:min(42vw,74vh,750px);
-  text-shadow:0 1px 6px #000,0 0 15px #000;
-}
-#origin:not([data-page=home]) #titleFleet{display:none}
-.fleet-line{display:flex;justify-content:space-between;align-items:center;padding:.4em .35em .55em;gap:10px}
-.fleet-line b{font-size:clamp(14px,1.23vw,22px);font-weight:650}
-.fleet-line span{font-size:clamp(12px,1vw,18px);color:var(--signal)}
-#fleetChoices{display:flex;flex-wrap:wrap;justify-content:center;gap:4px}
-#origin #fleetChoices button{
-  display:flex;align-items:center;justify-content:center;gap:.5em;
-  background:linear-gradient(#06111ea6,#06111ed9);border-bottom:2px solid #90a4b65c;
-  flex:0 0 calc((100% - 20px)/6);padding:0;height:clamp(31px,5.65vh,72px);color:#c0d3df;font:bold clamp(13px,1vw,21px) monospace;
-}
-#fleetChoices canvas{width:54%;max-height:95%;object-fit:contain;filter:grayscale(1);opacity:.73}
-#origin #fleetChoices button:is(:hover,:focus-visible,[aria-pressed=true]){
-  color:var(--signal);border-color:currentColor;background:linear-gradient(#142535b8,#091c2af2)
-}
-#fleetChoices button:is(:hover,:focus-visible,[aria-pressed=true]) canvas{filter:none;opacity:1}
 @media (max-aspect-ratio:1/1),(max-width:660px){
-  #origin{--previewH:clamp(125px,min(26vh,44vw),294px);--logoH:clamp(123px,17vh,205px)}
-  #titleShip{position:absolute;top:calc(7vh + var(--logoH) + var(--previewH)*.5);left:57%;width:min(112vw,calc(var(--previewH)*2.55))}
-  #titleFleet{position:absolute;left:50%;top:calc(7vh + var(--logoH) + var(--previewH));width:min(86vw,410px)}
+  #origin{--logoH:clamp(123px,17vh,205px)}
   #origin .title-deck{justify-content:flex-start}
   #origin .title-deck .wordmark{margin-bottom:0;height:var(--logoH);width:min(65vw,43vh,380px)}
-  #origin .title-deck #originMenu{margin-top:calc(var(--previewH) + clamp(126px,18vh,190px))}
+  #origin .title-deck #originMenu{margin-top:5vh}
 }
 @media (max-height:610px) and (min-aspect-ratio:3/2){
-  #titleFleet{top:68%;width:min(41vw,74vh)}
-  #titleShip{top:38%;width:118vh}
   #origin .sky-id{display:none}
 }
 #origin::before {
@@ -126,6 +98,13 @@ html.in-title, .in-title body { background:#02090e;overflow:hidden }
 .language svg{width:18px;height:18px}
 .language select{font:500 clamp(13px,1vw,18px)/1.4 Arial,sans-serif;background:transparent;color:inherit;border:none;cursor:pointer}
 .language option{background:#09151e}
+#origin .language [data-nav-audio]{
+  display:grid;place-items:center;width:32px;height:26px;padding:0 0 0 8px;
+  border:0;border-left:1px solid #dbb98966;background:none;color:#f7cb8a;cursor:pointer
+}
+#origin .language [data-nav-audio] svg{width:22px;height:22px}
+#origin .language [data-nav-audio][aria-pressed=false]{color:#adbed2}
+#origin .language [data-nav-audio]:hover{color:#fff}
 #origin[data-page=cycle] .language,:lang(ko) #localizedLogo,html:not(:lang(ko)) .wordmark svg,html:lang(en) .latin{display:none}
 #localizedLogo{font-size:min(7.8vw,13vh);line-height:1.15;font-weight:800;letter-spacing:.065em}
 html:lang(en) #localizedLogo{font:900 min(6.4vw,10.6vh)/.92 Arial,sans-serif;letter-spacing:.025em;text-transform:uppercase}
@@ -152,6 +131,13 @@ html:is(:lang(ja),:lang(zh)) .cycle-start .pause-console{word-break:normal}
 .cycle-start #cycleSteps li{border-color:#96b9c042;text-shadow:0 1px 4px black;color:#d3e0e4}
 .cycle-start #overlay #resume{margin:0;background:#ffbc82;width:auto;min-width:52%;padding:14px 38px;font-size:16px}
 .cycle-start .homeLink{margin-left:0}
+@media(min-width:970px) and (max-height:900px){
+  #game.cycle-start #overlay .pause-console:has(#hangar[hidden]){padding:2vh 2vw}
+  .cycle-start #cycleBrief .cycle-sky{padding:1vh 0}
+  .cycle-start #cycleBrief #cycleName{font-size:clamp(22px,3.9vh,36px);margin:.7vh 0}
+  .cycle-start #cycleBrief #cycleSteps li{padding:.96vh 0}
+  .cycle-start #cycleBrief #cycleNote{margin:1vh 0}
+}
 @media (max-aspect-ratio: 3/2) {
   #origin .sky-art{background-position:61% 50%}
   #origin::before{background:linear-gradient(90deg,#010509bd,transparent 78%),linear-gradient(0deg,#01070ceb,transparent 45%)}

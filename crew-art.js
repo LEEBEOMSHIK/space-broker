@@ -763,12 +763,17 @@ const CrewArt=(()=>{
       if(specialist)SpecialistArt.paint(ctx,b,k,{path,ground,flare,glint,seed,sat,offset,interp,curve,spray,arcGlow,fireTiles});
       if(a2.repeller){
         const field=a2.repeller,age=t-field.start;
+        const pulse=field.deflected?sat(1-(t-field.spark)/.38):0;
         ctx.save();ctx.globalAlpha=sat((field.until-t)*4);
         for(let i=0;i<8;i++){
           const v=i*tau/8+age*.86,h=field.r;
           const phase=(age*2.35+i*.25)%1;
           ring(o,h,'#582993',v,.63,5);
-          ring(o,h,'#d6b5ff',v,.63,1.9);
+          ring(o,h,field.deflected?'#9894c1':'#d6b5ff',v,.63,1.9);
+          if(pulse>0){
+            ring(o,h*(1.2-.92*pulse),'#8afaff',v,.67,4*pulse);
+            flare(ground(offset(o,h*(1.2-.92*pulse),v),.42),32,'#88ecff',pulse);
+          }
           const arrow=(r,w)=>ground(offset(o,r,v+.3+w),.29+.33*phase);
           const d=h-.95+phase*.95;
           arcGlow([arrow(d-.28,-.12),arrow(d,0),arrow(d-.28,.12)],1.5,'#b46eff');
@@ -891,7 +896,34 @@ const CrewArt=(()=>{
     for(const m of c.marks){
       const u=Math.min(1,(t-m.t)/m.life);
       ctx.globalAlpha=1-u*u;
-      if(m.type==='waveLock'){
+      if(m.type==='sporeBurst'){
+        // Seed husks curl out from the cast position while the spores drift up.
+        ctx.save();ctx.shadowColor='#3bff94';ctx.shadowBlur=9*k;
+        for(let j=0;j<11;j++){
+          const a=j*2.39996,phase=(j%4)*.042;
+          const v=Math.max(0,(u-phase)/(1-phase)),r=(1-(1-v)**4)*(2.25+j%3*.54);
+          if(!v)continue;
+          const tip=(f,w,h)=>pt(m.x+r*f*Math.cos(a+w),m.y+r*f*Math.sin(a+w),h);
+          const head=tip(1,.13,.28+v*.64),tail=tip(.25+v*.65,0,.17);
+          path([tail,tip(.72,-.15,.6),head,tip(.79,.22,.34)],1,'#44ff9885',true);
+          path([tail,tip(.74,0,.42),head],1.8,'#caffa9');
+          light(head,2.5*(1-v)+.6);
+          light(tip(.66,.18,v*1.75),1.45);
+        }
+        ctx.restore();
+      }else if(m.type==='railStep'){
+        const dx=b.p.x-m.x,dy=b.p.y-m.y,len=Math.hypot(dx,dy);
+        if(len<.1)continue;
+        ctx.save();ctx.shadowColor='#57cfff';ctx.shadowBlur=7*k;
+        for(const side of [-1,1]){
+          const point=(f,w,h)=>pt(m.x+dx*f-side*dy*w/len,m.y+dy*f+side*dx*w/len,h);
+          const start=point(u**2,.5,.19),end=point(1,.26,.54);
+          path([start,point(.83,.49,.34),end],4,'#50c9ff98');
+          path([start,point(.83,.49,.34),end],1.3,'#d7faff');
+          for(let i=0;i<5;i++)light(point((i+u)/5,.48+i*.035,.18+.19*(i%2)),1.35);
+        }
+        ctx.restore();
+      }else if(m.type==='waveLock'){
         // A single broken clock face expands from contact, not the player.
         const r=m.r*(1-(1-u)**5),step=Math.PI/12;
         ctx.save();ctx.shadowColor='#47e9ff';ctx.shadowBlur=6*k;

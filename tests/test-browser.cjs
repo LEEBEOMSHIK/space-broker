@@ -25,6 +25,12 @@ const fake = String.raw`
   put('Default/History');
   put('Default/Network/Cookies');
   put('ko-3-0.bdic');
+  put('Breadcrumbs');
+  if (process.env.MODEL_FIXTURE) {
+    const store='optimization_guide_model_store/43/0CB888B74FE8F85E/A58FDF0FC66ECC71/';
+    for (const name of ['model-info.pb','model.tflite','sentencepiece.model','visual_model_desktop.tflite'])
+      put(store + name);
+  }
   if (process.env.PROOF_FIXTURE) put(process.env.PROOF_FIXTURE);
   if (process.env.LINK_FIXTURE) fs.symlinkSync(process.env.LINK_FIXTURE, path.join(base,'GrShaderCache'),'junction');
   console.log('ready');
@@ -79,6 +85,22 @@ test('nonzero exit disposes only its own temporary profile',async()=>{
   const c=start({FAIL_FIXTURE:'7'});
   assert.equal((await once(c,'close'))[0],7);
   cleaned(c.testProfile);
+});
+test('disposes Chrome prediction models only in their exact cache layout', async t=>{
+  const c=start({MODEL_FIXTURE:'1'});
+  t.after(()=>disposeFixture(c.testProfile));
+  assert.equal((await once(c,'close'))[0],0);
+  cleaned(c.testProfile);
+  for (const file of ['Default/Cache/model.tflite', 'Default/Cache/Breadcrumbs',
+    'optimization_guide_model_store/43/invalid/A58FDF0FC66ECC71/model-info.pb',
+    'optimization_guide_model_store/43/0CB888B74FE8F85E/A58FDF0FC66ECC71/ship.tflite']) {
+    const mixed=start({MODEL_FIXTURE:'1',PROOF_FIXTURE:file});
+    t.after(()=>disposeFixture(mixed.testProfile));
+    assert.equal((await once(mixed,'close'))[0],0);
+    assert.equal(fs.readFileSync(path.join(mixed.testProfile,file),'utf8'),'fixture');
+    assert.ok(fs.existsSync(path.join(mixed.testProfile,'Default/History')));
+    assert.ok(!fs.existsSync(mixed.testProfile+'.pending'));
+  }
 });
 test('an interrupted run is retried only after the owner and browser are gone', async t=>{
   const c=start({HOLD_FIXTURE:'1'});

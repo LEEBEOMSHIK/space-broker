@@ -91,7 +91,7 @@ const FieldCrew=(()=>{
   }
   const has=(c,id)=>c?.major===id||c?.minor===id;
   function healWait(b){
-    return b.swarm?.crew?.major==='life'&&b.impact?Math.max(0,2-(b.time-b.impact.time)):0;
+    return b.swarm?.crew?.major==='life'&&b.impact?Math.max(0,(b.slo?1.4:2)-(b.time-b.impact.time)):0;
   }
   function heal(b,n){
     // Nari has to break contact to restart biological shield transfer.
@@ -137,6 +137,111 @@ const FieldCrew=(()=>{
     const x=e.x-a.p.x,y=e.y-a.p.y,dx=Math.cos(a.yaw),dy=Math.sin(a.yaw);
     const d=x*dx+y*dy;
     return d>0&&d<=a.lane.length&&Math.abs(x*dy-y*dx)<=a.lane.width&&BankSwarm.linked(b,a.p,e);
+  }
+  // Slo movement traits share the regular warning geometry. Never retarget
+  // a committed attack or assign hurt immunity to a character.
+  function breach(b,move){
+    if(!b.slo||move.exposed)return;
+    const c=b.swarm.crew;
+    move.exposed=true;
+    // Measure separate committed advances, never frames or enemies hit.
+    // Taking the first unblocked hit consumes the penalty, not the repeat window.
+    if(b.slo.difficulty==='hard'&&c.major==='rush'){
+      c.overextended=c.driveReady>b.time;
+      c.driveReady=b.time+2;
+      if(c.overextended){
+        c.exposedUntil=b.time+1.25;
+        return;
+      }
+    }
+    c.exposedUntil=b.time+.85;
+  }
+  // Count support systems, not individual drones or volleys. A formation
+  // change during the ultimate doesn't open another power channel.
+  function droneLoad(b){
+    const c=b.swarm?.crew,t=b.time;
+    if(b.slo?.difficulty!=='hard'||c?.major!=='bot')return 0;
+    const escort=c.active?.id==='bot'&&t<c.active.start+c.active.duration;
+    const count=Number(escort)+Number(c.arts?.second?.until>t)+Number(c.arts?.ult?.until>t);
+    return count?2+4*(count-1):0;
+  }
+  function railKick(b,yaw){
+    if(b.slo?.difficulty==='hard'&&b.swarm.chief)b.swarm.crew.railStep={yaw,until:b.time+1.4};
+  }
+  function escapeCombo(b,input){
+    const s=b.swarm,c=s?.crew,e=s?.chief,t=b.time;
+    if(!c||!e||b.mode!=='combat'||(!input.forward&&!input.side)||s.personal?.finish||c.arts?.returning)return 1;
+    const f=e.floor,hunter=b.slo?.difficulty==='hard';
+    if(hunter&&c.major==='gun'){
+      const shot=c.railStep;
+      if(shot?.until>t&&!(c.slideReady>t)&&!c.arts?.step&&!(c.arts?.snapUntil>t)){
+        const yaw=b.g.yaw+Math.atan2(input.side,input.forward);
+        if(Math.cos(yaw-shot.yaw)<.5){
+          const q=xy(b.p,yaw,.55);
+          if(GasDefense.escapeStep(q.x,q.y,b)&&BankSwarm.linked(b,b.p,q)){
+            c.railStep=null;c.slideReady=t+2.6;c.slideUntil=t+.52;
+            c.marks.push({type:'railStep',x:b.p.x,y:b.p.y,yaw,t,life:.58});
+            s.notice={trait:true,text:'반동 활주 · 사선 이탈',until:t+.86};
+            b.onGear?.('recall');
+          }
+        }
+      }
+      return c.slideUntil>t?1+.65*Math.min(1,(c.slideUntil-t)/.2):1;
+    }
+    if(c.major==='life'){
+      const trapped=hunter&&b.enemies.some(o=>o.small&&o.hp>0&&o.attack>0&&dist(b.p,o)<2.1);
+      if((f||e.flanks||e.slam||hunter&&e.rush&&e.attack>0||trapped)&&!(c.sproutReady>t)){
+        const host=b.enemies.find(o=>o.hp>0&&o.infectedUntil>t&&dist(b.p,o)<=8&&BankSwarm.linked(b,b.p,o));
+        if(host||c.linkUntil>t||hunter&&c.sporeUntil>t){
+          c.sproutReady=t+4;c.bloomUntil=t+1.9;c.shell=true;
+          if(hunter){
+            c.sporeUntil=0;
+            c.marks.push({type:'sporeBurst',x:b.p.x,y:b.p.y,t,life:.72});
+            for(const o of b.enemies){
+              if(!o.small||o.hp<=0||dist(b.p,o)>3.4||!BankSwarm.linked(b,b.p,o))continue;
+              o.shove={dir:Math.atan2(o.y-b.p.y,o.x-b.p.x),length:2.1,time:t};
+            }
+          }
+          const origin=host||b.p;
+          c.marks.push({type:'siphon',x:b.p.x,y:b.p.y,tx:origin.x,ty:origin.y,t,life:.46});
+          s.notice={trait:true,text:'포자 탈피 · 가속과 쇄파 차단',until:t+1.3};
+          b.onGear?.('chime');
+        }
+      }
+      return c.bloomUntil>t?(hunter&&c.bloomUntil-t>1.38?1.6:1.32):1;
+    }
+    if(c.major!=='time'||!(c.traceUntil>t)||c.stepReady>t)return 1;
+    const left=f?f.due-t:e.slam;
+    if(!left||left<0||left>.32)return 1;
+    const clearance=q=>f?BankSignals.clearance(f,q.x,q.y):dist(e,q)-BankSignals.slam.radius;
+    if(clearance(b.p)>=0)return 1;
+    // Blink only along the requested direction, stopping at the first
+    // safe patch. A blocked path doesn't spend the stored echo.
+    const yaw=b.g.yaw+Math.atan2(input.side,input.forward);
+    for(let i=1;i<=25;i++){
+      const q=xy(b.p,yaw,i*.12);
+      if(!GasDefense.escapeStep(q.x,q.y,b)||!BankSwarm.linked(b,b.p,q))break;
+      if(clearance(q)<.36)continue;
+      c.marks.push({type:'waveLock',x:b.p.x,y:b.p.y,r:1.4,t,life:.4});
+      c.marks.push({type:'slash',x:b.p.x,y:b.p.y,tx:q.x,ty:q.y,yaw,t,life:.32});
+      b.p.x=q.x;b.p.y=q.y;
+      c.traceUntil=0;c.stepReady=t+3;
+      s.notice={trait:true,text:'잔상 도약 · 위험 구역 이탈',until:t+1};
+      b.onGear?.('recall');
+      break;
+    }
+    return 1;
+  }
+  // A returned disc and both echoes of one finisher share one shield pulse.
+  function refraction(b,amount){
+    const c=b.swarm.crew;
+    if(b.slo)c.traceUntil=b.time+4;
+    if(c.echoReady>b.time)return;
+    const gain=heal(b,amount);
+    if(!gain)return;
+    c.echoReady=b.time+2.8;
+    b.swarm.notice={echo:true,text:'잔상 회수 · 보호막 +'+gain,until:b.time+1};
+    b.onGear?.('echo');
   }
   function syncBlade(b,e){
     const a=b.swarm.crew.active,l=a?.lane;
@@ -222,6 +327,7 @@ const FieldCrew=(()=>{
       const u=Math.min(1,age/duration),q=xy(p,yaw,dist(p,end)*u*(2-u));
       if(walk(q.x,q.y)&&BankSwarm.linked(b,b.p,q)){b.p.x=q.x;b.p.y=q.y}
       if(!a.ticks++)mark('slash',p,end,0,.48);
+      if(dist(p,b.p)>.5)breach(b,a);
       for(const e of targets(b,b.p,1.64))if(e.cutAt!==a.start){e.cutAt=a.start;if(hit(b.p,e,2)&&spec)a.cuts=(a.cuts||0)+1}
       if(done&&master)burst(b.p,3,2,'ring');
       if(done&&a.cuts>=2)c.ready=Math.max(t,c.ready-2);
@@ -232,6 +338,7 @@ const FieldCrew=(()=>{
       const far=xy(p,yaw,14),point=o=>[o.x,o.y,PlanetSurface.height(o.x,o.y)+.72];
       const [x,y]=GasDefense.coverEnd(point(p),point(far),b.cabin);
       mark('ray',p,{x,y},0,.18);
+      if(a.ticks===(master?5:3)&&dist(p,{x,y})>.55)railKick(b,yaw);
       const arts=c.arts;
       if(a.ticks===1&&arts?.hammerSpot){
         const spot=arts.hammerSpot;
@@ -282,7 +389,8 @@ const FieldCrew=(()=>{
       for(const e of list.slice(0,master?6:4)){
         mark('siphon',p,e,0,.55);if(hit(p,e))hits++
       }
-      heal(b,Math.min(2,Math.floor(hits/2))+(spec&&hits>=3?1:0));
+      if(b.slo&&hits)c.linkUntil=t+4;
+      heal(b,(b.slo?2:1)*Math.min(2,Math.floor(hits/2))+(spec&&hits>=3?1:0));
       if(hits>=3)CrewArts.credit(b,true);
     }else if(id==='wall'&&!a.ticks++){
       burst(p,3+a.charge*.18,1+Math.floor(a.charge/7),'barrier');
@@ -308,6 +416,7 @@ const FieldCrew=(()=>{
           if(struck.length){
             // One pulse at first contact, even on a lethal hit. Never chain
             // off secondary victims or let a near miss interrupt a boss.
+            if(b.slo)refraction(b,8);
             const origin=struck[0],r=4.25;
             const {stopped,interrupted}=beat;
             c.marks.push({type:'waveLock',x:origin.x,y:origin.y,r,t,life:.56});
@@ -329,7 +438,7 @@ const FieldCrew=(()=>{
     }
     if(done)c.active=null;
   }
-  return {ids,roster,tempo,healWait,heal,equip,pair,has,cast,update,defeat,pickup,orbit,syncBlade};
+  return {ids,roster,tempo,healWait,heal,equip,pair,has,cast,update,defeat,pickup,orbit,syncBlade,refraction,breach,droneLoad,railKick,escapeCombo};
 })();
 
 // Secondary actions, persistent fields and delayed strikes have separate clocks.
@@ -722,8 +831,28 @@ const CrewArts=(()=>{
     const a=data(b),c=b.swarm?.crew;
     if(!a||!attack?.guardable)return false;
     if(instant){
-      if(c.major==='wall')a.counter=b.time+2;
+      if(c.major==='wall'){
+        a.counter=b.time+2;
+        // A later automatic block may extend the attack, not the refund.
+        if(b.slo?.difficulty==='hard'&&b.swarm.manualGuardUntil>b.time)a.manualCounterUntil=a.counter;
+      }
       credit(b,c.major==='wall');return false;
+    }
+    if(b.slo&&c.major==='life'&&attack===BankSignals.surge&&c.shell&&c.bloomUntil>b.time){
+      c.shell=false;
+      mark(b,'parry',b.p,b.p,2,.33,attacker?Math.atan2(-attacker.dy,-attacker.dx):b.g.facing);
+      b.swarm.notice={trait:true,text:'포자 탈피 · 쇄파 흡수',until:b.time+1};
+      b.onGear?.('deflect');
+      return true;
+    }
+    const fieldWave=a.repeller;
+    if(b.slo&&c.major==='well'&&attack===BankSignals.surge&&fieldWave&&
+       fieldWave.until>b.time&&!fieldWave.deflected){
+      fieldWave.deflected=true;fieldWave.spark=b.time;
+      recoverShield(b,8);
+      tell(b,'척력파 · 쇄파 상쇄');
+      b.onGear?.('deflect');
+      return true;
     }
     if(c.major!=='wall'||!attacker)return false;
     const field=a.ult||a.second;
@@ -950,6 +1079,7 @@ const CrewArts=(()=>{
         const {origin,barrelHit,f}=BankSwarm.gunLine(b);
         if(barrelHit!==origin){b.coverHits.push({point:barrelHit,life:.16});return}
         const muzzle={x:origin[0],y:origin[1]},z=rayEnd(b,muzzle,yaw,Math.max(0,reach-f));
+        FieldCrew.railKick(b,yaw);
         const flash=mark(b,'refract',muzzle,z,1.24,.23,yaw);
         flash.height=origin[2]-PlanetSurface.height(muzzle.x,muzzle.y);
         if(area(b,q,1.24,2,z,yaw)>=3)recoverShield(b,6);
@@ -1021,6 +1151,7 @@ const CrewArts=(()=>{
       tell(b,'포위 돌파 · 보호막 +'+gain);
     }
   }
+  const repelGain=difficulty=>difficulty==='hard'?3:5;
   function repel(b,field,walk){
     const p=b.p,t=b.time;
     for(const e of b.enemies){
@@ -1043,7 +1174,9 @@ const CrewArts=(()=>{
       e.repulse={end,until:t+.32,power,from:pos(p)};
       e.struckAt=t;e.struckYaw=yaw;
       field.count++;
-      if(field.count===2||field.count===3)recoverShield(b,3);
+      if(field.count===2||field.count===3){
+        recoverShield(b,b.slo?repelGain(b.slo.difficulty):3);
+      }
     }
   }
   function castSecond(b,walk){
@@ -1071,7 +1204,7 @@ const CrewArts=(()=>{
         const o=c.active.end;
         area(b,o,3.35,3);collapse(b,o);c.active=null;
       }
-      a.repeller={start:t,until:t+1.6,r:3.55,count:0};
+      a.repeller={start:t,until:t+(b.slo?2:1.6),r:b.slo?4.15:3.55,count:0};
       mark(b,'repel',p,p,5,.52);
       impact(b,'artCrack',p,.68);
     }else if(c.major==='wall')a.second={until:t+2,left:2};
@@ -1260,6 +1393,7 @@ const CrewArts=(()=>{
     const a=data(b),c=b.swarm.crew,t=b.time;
     if(!a)return;
     const yaw=swing.yaw;
+    let shieldReturn=0;
     if(c.major==='gun'){
       const e=b.enemies.filter(e=>e.crewHit===t&&dist(p,e)<=2.15).sort((x,y)=>dist(x,p)-dist(y,p))[0];
       if(!e)return;
@@ -1302,7 +1436,10 @@ const CrewArts=(()=>{
       if(!active)queue(b,.42,'collapse',center,center,3.65,2);
     }else if(c.major==='wall'&&a.counter>=t&&c.charge>=6){
       c.charge-=6;a.counter=0;
-      FieldCrew.heal(b,5);
+      const hunter=b.slo?.difficulty==='hard';
+      const manual=a.manualCounterUntil>=t;
+      if(hunter)delete a.manualCounterUntil;
+      shieldReturn=FieldCrew.heal(b,hunter&&!manual?2:5);
       const end=safe(b,p,yaw,4.2,PlanetSurface.walkable);
       queue(b,.21,'fault',p,end,1.9,2);
     }else if(c.major==='time'&&c.active&&!b.swarm.personal){
@@ -1314,7 +1451,10 @@ const CrewArts=(()=>{
     }else return;
     a.combos++;a.comboAt=t;
     const title={gun:'연장 관통',bot:'편대 강하',life:'외곽 연결',matter:'결정 파열',rush:'돌파 강타',well:'역방향 수축',wall:'반격 균열',time:'잔상 강타'}[c.major];
-    tell(b,(b.swarm.personal?PersonalArms.slot(b,0):'중력 망치')+' · '+(c.active?.primed?'붕괴 충전 완료':title));
+    if(c.major==='wall'&&b.slo?.difficulty==='hard'){
+      tell(b,title+(shieldReturn?' · 보호막 +'+shieldReturn:''));
+      b.swarm.notice.trait=true;
+    }else tell(b,(b.swarm.personal?PersonalArms.slot(b,0):'중력 망치')+' · '+(c.active?.primed?'붕괴 충전 완료':title));
   }
   function update(b,dt,walk){
     const a=data(b);
@@ -1339,7 +1479,10 @@ const CrewArts=(()=>{
     if(a.motion){
       const m=a.motion,x=Math.min(1,(t-m.start)/.23),q=along(m.from,m.end,x*(2-x));
       if(walk(q.x,q.y)&&BankSwarm.linked(b,p,q)){
-        if(!m.back&&u)prime(b,u,p,q);
+        if(!m.back&&u){
+          prime(b,u,p,q);
+          if(dist(m.from,q)>.5)FieldCrew.breach(b,m);
+        }
         Object.assign(p,q);
       }
       if(x>=1){
@@ -1403,5 +1546,5 @@ const CrewArts=(()=>{
     const {meter,next,casts,combos}=c.arts;
     c.arts={meter,next,casts,combos,events:[],fx:[],directAt:0,bonusAt:0};
   }
-  return {barrierArc:2*Math.acos(barrierCos),stepYaw,specs,front,data,credit,imprint,direct,extend,status,linkList,swarmCenter,wing,rayEnd,onPrimary,linkShot,block,castSecond,castUlt,hammer,record,update,collapse,shatter,finish,echoActors};
+  return {barrierArc:2*Math.acos(barrierCos),repelGain,stepYaw,specs,front,data,credit,imprint,direct,extend,status,linkList,swarmCenter,wing,rayEnd,onPrimary,linkShot,block,castSecond,castUlt,hammer,record,update,collapse,shatter,finish,echoActors};
 })();

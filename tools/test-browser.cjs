@@ -45,10 +45,15 @@ const rootFile = /^(Local State|First Run|Last Browser|Last Version|DevToolsActi
 const chromeFile = /^(?:Account Web Data|Affiliation Database|AutofillStrikeDatabase|BookmarkMergedSurfaceOrdering|Bookmarks|DIPS|Favicons|History|Login Data(?: For Account)?|Network Action Predictor|README|ServerCertificate|Shortcuts|Top Sites|Web Data|WebStorage|Cookies|Device Bound Sessions|Reporting and NEL|Trust Tokens|Network Persistent State|NetworkDataMigrated|TransportSecurity|QuotaManager|SharedStorage|PreferredApps|Preferences|Secure Preferences|PersistentOriginTrials|heavy_ad_intervention_opt_out\.db|declarative_performance_observer\.db|ukm_db|cache\.db|cache\.journal|db)(?:-journal|-shm|-wal)?$/;
 const storageFile = /^(?:LOCK|LOG(?:\.old)?|CURRENT|MANIFEST-\d+|\d+\.(?:ldb|log|dbtmp)|(?:Tabs|Session)_\d+|index|the-real-index|data_\d+|f_[\da-f]+|[\da-f]{16}_[01s]|[\da-f]{64}|snapshot\.baf|journal\.baj|metadata|settings\.dat|chrome_debug\.log|RunningChromeVersion)$/;
 
+// Chrome stores downloaded prediction models under target/cache-key/version.
+// Never treat arbitrary model files or protobufs as disposable.
+const modelFile = /^optimization_guide_model_store\/\d+\/[a-fA-F0-9]{16}\/[a-fA-F0-9]{16}\/(?:model-info\.pb|model\.tflite|visual_model_desktop\.tflite|sentencepiece\.model)$/;
+
 function browserData(file) {
   const name = path.basename(file);
-  if (name === file) return rootFile.test(name);
+  if (name === file) return name === 'Breadcrumbs' || rootFile.test(name);
   const relative = file.split(path.sep).join('/');
+  if (relative.startsWith('optimization_guide_model_store/')) return modelFile.test(relative);
   if (/^(?:component|extensions)_crx_cache\/metadata\.json$/.test(relative)) return true;
   if (/^Default\/Network\/(TransportSecurity|Network Persistent Stat[e]?)[a-f0-9-]{36}\.tmp$/i.test(relative)) return true;
   if (/^Default\/Web Applications\/(Manifest Resources\/[a-p]{32}|Temp\/scoped_dir\d+_\d+)\/(Trusted Icons\/)?Icons\/\d+\.png$/.test(relative)) return true;
@@ -57,16 +62,22 @@ function browserData(file) {
 
 function inventory(dir) {
   const entries = [];
+  function preserve(file, reason) {
+    console.warn('Preserved test profile:', dir, reason, JSON.stringify(path.relative(dir, file)));
+    return false;
+  }
   function visit(folder) {
     for (const name of fs.readdirSync(folder)) {
       const file = path.join(folder, name);
       const s = stat(file);
-      if (!s || s.isSymbolicLink() || fs.realpathSync.native(file) !== file) return false;
+      if (!s || s.isSymbolicLink() || fs.realpathSync.native(file) !== file)
+        return preserve(file, 'link or changed path');
       if (s.isDirectory()) {
-        if ((folder === dir && !top.test(name)) || !visit(file)) return false;
+        if (folder === dir && !top.test(name)) return preserve(file, 'unknown directory');
+        if (!visit(file)) return false;
       } else {
-        if (!s.isFile() || s.nlink !== 1n) return false;
-        if (!browserData(path.relative(dir,file))) return false;
+        if (!s.isFile() || s.nlink !== 1n) return preserve(file, 'special or linked file');
+        if (!browserData(path.relative(dir,file))) return preserve(file, 'unknown file');
       }
       entries.push({ file, id: identity(s), directory: s.isDirectory(), mtime: s.mtimeNs });
     }
@@ -85,7 +96,6 @@ function collect(dir, owner) {
   const entries = inventory(dir);
   if (!entries) {
     // Permanently opt out. A later retry must not erase a retained result.
-    console.warn('Preserved non-disposable test profile:', dir);
     fs.unlinkSync(dir + ticket);
     return;
   }

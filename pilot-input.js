@@ -75,6 +75,7 @@ globalThis.PilotInput=(()=>{
   }
   function updateHints(){
     document.documentElement.dataset.input=pad?'pad':'keyboard';
+    if(typeof RiskMenu!=='undefined'&&RiskMenu.open)RiskMenu.hints();
     const glyphs=[$('introKeys'),$('talkNext'),$('talkExit'),$('mapToggle'),$('leaveSignal'),$('skipSignal')];
     for(const node of glyphs)node?.querySelectorAll('kbd').forEach(el=>{
       const value=el.dataset.original??=el.textContent;
@@ -105,6 +106,8 @@ globalThis.PilotInput=(()=>{
     $('missileGuide').querySelector('span').textContent=pad?'RS · '+label('Q')+' / '+buttons[1]:'마우스·방향키로 지정　클릭·Q 발사';
   }
   function menu(k){
+    if(!Origin.title&&$('riskScreen')?.querySelector('.loadout')&&k.startsWith('Arrow'))
+      return key('keydown',k);
     if(Origin.title&&$('originFilm').hidden&&k!=='Enter'&&
        !(['ArrowLeft','ArrowRight'].includes(k)&&document.activeElement?.type==='range'))return key('keydown',k);
     if(Origin.title&&!$('originFilm').hidden)return key('keydown',k==='Enter'?' ':k);
@@ -154,8 +157,11 @@ globalThis.PilotInput=(()=>{
     if(now>=repeat)repeat=now+55;
     held=down;
   }
+  let polling=false;
   function start(source){
     context=source;
+    if(polling)return;
+    polling=true;
     addEventListener('keydown',e=>{if(!generated.has(e)&&!e.repeat&&pad)reset()},true);
     addEventListener('pointerdown',()=>{if(pad)reset()},true);
     addEventListener('blur',reset);

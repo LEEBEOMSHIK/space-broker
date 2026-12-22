@@ -1,0 +1,153 @@
+/* Full-bleed orbital vista. The deck is a single line of selectable berths. */
+#riskScreen:has(.launch-folio){
+  background:
+    linear-gradient(90deg,transparent 21%,#02081822 44%,#040b19ec 66%,#030916 99%),
+    linear-gradient(180deg,#020612f5,#050e1b66 24%,transparent 43%,#02081533 55%,#030917 81%),
+    url(assets/orbit/slo-nebula.png) center/cover;
+  padding:2.8vh 4vw
+}
+#riskScreen .launch-folio{width:100%;height:94.4vh;min-height:44em;display:flex;flex-direction:column}
+.launch-folio .nav-stage{position:relative;z-index:2}
+#riskScreen .launch-folio .nav-title{padding:0;position:absolute;top:11.3vh;left:4vw;z-index:2}
+#riskScreen .launch-folio .nav-title h1{font-size:1.48em;letter-spacing:.05em;text-shadow:0 2px 8px #020817}
+.launch-folio .nav-title h1:after{content:"";display:block;height:1px;margin-top:.4em;background:linear-gradient(90deg,var(--brass),transparent)}
+#riskScreen .launch-folio .nav-title p{display:none}
+.launch-folio .nav-hull{position:fixed;top:10vh;right:4vw;font-size:.86em}
+.launch-folio .nav-hull:before{display:none}
+.launch-folio .nav-hull canvas{height:3em;width:3em}
+#riskScreen .loadout{
+  display:grid;grid-template-columns:61% minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto;flex:1;min-height:0;
+  isolation:isolate;position:relative;--glow:color-mix(in srgb,var(--signal) 34%,transparent)
+}
+.loadout:before{
+  content:"";position:absolute;inset:1% 26% 12% -5%;z-index:-2;pointer-events:none;
+  transform:scaleX(-1);background:url(assets/slo-limb.png) center/cover;
+  mask:linear-gradient(90deg,transparent,black 36%),linear-gradient(transparent,black 24%,black 59%,transparent 100%);
+  mask-composite:intersect
+}
+.loadout:after{content:"";position:absolute;inset:-4% 26% 13% -4%;z-index:-1;pointer-events:none;
+  background:radial-gradient(ellipse closest-side,var(--glow),transparent 87%);mix-blend-mode:screen}
+.manifest-stage{
+  grid-area:1/1;position:relative;display:grid;place-items:center;min-height:0;isolation:isolate;
+}
+.manifest-stage canvas{
+  position:absolute;width:115%;height:100%;object-fit:contain;pointer-events:none;
+  filter:drop-shadow(-3px 12px 12px #020617ab)
+}
+.ship .manifest-stage canvas{mask:linear-gradient(transparent,black 6%,black 88%,transparent),linear-gradient(90deg,transparent,black 12%);mask-composite:intersect}
+.crew .manifest-stage canvas{
+  width:105%;height:105%;bottom:0;object-position:center bottom;touch-action:none;cursor:grab;pointer-events:auto;
+  mask:linear-gradient(black 80%,transparent 100%)
+}
+.crew .manifest-stage canvas:active{cursor:grabbing}
+.crew.full-body .manifest-stage canvas{height:100%;mask:none;bottom:1%}
+.crew.full-body .manifest-stage:before{
+  content:"";position:absolute;bottom:0;width:56%;height:7%;z-index:-1;border-radius:50%;border:1px solid var(--glow);
+  background:radial-gradient(ellipse,#030510 9%,var(--glow) 48%,transparent 72%);box-shadow:0 0 20px var(--glow)
+}
+.manifest-stage>.crew-bust{width:54%;mask:linear-gradient(black 65%,transparent)}
+.turntable{position:absolute;left:0;bottom:5%;display:flex;gap:.25em;align-items:center}
+#riskScreen .turntable button{color:var(--paper);border:1px solid #b9c8da5c;background:#040b1cbd;min-width:2.33em;height:2.36em;padding:.15em .6em;border-radius:.18em}
+#riskScreen .turntable button[data-turn]{font:1.4em/1 Georgia,serif;min-width:1.7em;height:1.68em;padding:0}
+#riskScreen .turntable button:hover{color:var(--gilt);border-color:var(--gilt)}
+.manifest-list{grid-area:2/1/3/-1;display:grid;grid-template-columns:repeat(11,minmax(0,1fr));gap:.48em;padding:.76em 0 1.15em;position:relative}
+.crew .manifest-list{grid-template-columns:repeat(8,minmax(0,1fr))}
+.manifest-list:before{content:"";position:absolute;top:0;height:1px;width:100%;background:linear-gradient(90deg,transparent,#b4935d99 8%,#f2d598 50%,#b4935d99 92%,transparent)}
+#riskScreen .manifest-list button{
+  position:relative;min-width:0;isolation:isolate;padding:0;height:clamp(6em,13.6vh,9.4em);
+  background:linear-gradient(120deg,#20324891,transparent),radial-gradient(ellipse at 44% 69%,color-mix(in srgb,var(--accent) 26%,#08162a),#06101c 90%);
+  border-radius:.14em;border:1px solid #59728b77;color:#d3e0ec;
+  transition:transform .18s,border-color .18s,box-shadow .18s
+}
+.manifest-list button:before{
+  content:"";position:absolute;inset:0;z-index:-1;
+  background:url(assets/orbit/slo-nebula.png) center/cover;opacity:.32;mix-blend-mode:screen
+}
+#riskScreen .manifest-list button[aria-pressed=true]{
+  color:#ffedc7;border-color:var(--gilt);transform:translateY(-.4em);
+  box-shadow:0 0 16px #ffbf5330,inset 0 0 0 2px #06101b,inset 0 0 0 3px #ffda96b3,inset 0 0 38px #e8af505a
+}
+.manifest-list button[aria-pressed=true]:after{
+  content:"";position:absolute;top:-.82em;left:calc(50% - .6em);width:1.2em;height:1.65em;
+  clip-path:var(--star);background:var(--gilt);pointer-events:none
+}
+.manifest-list b{
+  position:absolute;inset:auto 1px 1px;padding:1.1em .14em .47em;line-height:1.15;
+  background:linear-gradient(transparent,#040c1ad6 53%,#020816);font-size:.86em;text-shadow:0 1px 3px #000
+}
+.manifest-list [aria-pressed=true] b{inset:auto 3px 3px;background:linear-gradient(transparent,#473012 55%,#251808)}
+.manifest-list canvas{
+  position:absolute;inset:0;margin:0 auto;width:86%;height:81%;object-fit:contain;transform:rotate(-20deg);
+  filter:drop-shadow(-4px 5px 4px #0104109c) contrast(1.08)
+}
+.manifest-list :is([data-ship=B],[data-ship=J],[data-ship=L]) canvas{top:4%;height:72%}
+.ship .manifest-list i{position:absolute;top:.38em;left:.5em;font:600 .94em Georgia,serif;text-shadow:0 1px 4px #000}
+.crew-bust{display:block;aspect-ratio:1;background:url(assets/eva/crew-manifest.webp?v=silk7) no-repeat;background-size:400% 200%}
+.manifest-list .crew-bust{position:absolute;height:100%;left:50%;top:0;translate:-50%;filter:drop-shadow(2px 2px 4px #060a19aa);mask:linear-gradient(90deg,transparent,#000 14% 86%,transparent),linear-gradient(#000 78%,transparent 94%);mask-composite:intersect}
+.crew .manifest-list b{font-size:1.02em;letter-spacing:.07em}
+.manifest-list :is(canvas,.crew-bust){transition:scale .25s}
+.manifest-list button:enabled:is(:hover,:focus-visible) :is(canvas,.crew-bust){scale:1.06}
+.manifest-spec{
+  grid-area:1/2;align-self:center;justify-self:end;padding:1.3em 0 .6em 2em;width:100%;
+  word-break:keep-all;overflow-wrap:anywhere;position:relative;text-shadow:0 2px 8px #020613;
+}
+.spec-title{display:flex;align-items:center;gap:1.4em}
+.spec-title i{
+  flex:none;display:grid;place-items:center;width:1.56em;aspect-ratio:1;border:1px solid currentColor;border-radius:50%;
+  color:var(--signal);background:radial-gradient(#112638,#02091a);box-shadow:0 0 .6em var(--glow),inset 0 0 0 3px #081629,inset 0 0 0 4px var(--glow);
+  font:normal 2.6em Georgia,serif
+}
+.spec-title svg{width:54%;filter:drop-shadow(0 0 3px currentColor)}
+.manifest-spec small{display:block;font-weight:bold;letter-spacing:.08em;font-size:.88em;color:var(--gilt);margin-bottom:.35em}
+.spec-title small{color:var(--signal);margin-bottom:.22em;letter-spacing:.13em}
+.manifest-spec h2{font:700 2.68em/1.18 var(--display);margin:0}
+.manifest-spec section,.ship-ratings{margin-top:1.1em;padding-top:.95em;border-top:1px solid var(--trim)}
+.manifest-spec section>small{display:flex;align-items:center;gap:.52em}
+.manifest-spec section>small:before{content:"";width:.7em;height:1em;background:currentColor;clip-path:var(--star)}
+.manifest-spec section>b{font-size:1.22em}
+.manifest-spec p{font:inherit;line-height:1.51;font-size:.98em;margin:.38em 0 0;color:#c0d3ea}
+.ship-ratings{display:grid;grid-template-columns:repeat(3,1fr);gap:1.6em}
+.ship-ratings b{font:600 1.54em/1.1 system-ui,sans-serif}
+.ship-ratings i{display:block;height:.32em;background:#3d4a5c;margin-top:.52em;mask:repeating-linear-gradient(90deg,black 0 8%,transparent 8% 10%)}
+.ship-ratings i:before{content:"";display:block;height:100%;background:var(--signal);transform-origin:left;transform:scaleX(var(--value))}
+.kit-preview{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.56em}
+#riskScreen .manifest-spec button{display:flex;align-items:center;gap:.58em;font-weight:600;padding:.64em .68em;color:var(--paper);width:100%;text-align:left;font-size:.96em;line-height:1.3;border-radius:.23em}
+#riskScreen .kit-preview button[aria-pressed=true]{border-color:var(--signal);color:var(--signal);background:color-mix(in srgb,var(--signal) 15%,#071322)}
+.manifest-spec button svg{width:1.42em;flex:none}
+#riskScreen .manifest-spec [data-minor]{padding-block:.16em}
+[data-minor] svg{margin-left:auto;color:var(--gilt)}
+[data-minor] .crew-bust{width:2.52em;flex:none;align-self:end}
+@media(max-aspect-ratio: 8/5),(max-width:1100px){
+  #riskScreen .loadout{grid-template-columns:57% minmax(0,1fr)}
+  .manifest-spec{padding-left:.6em}
+  .manifest-spec h2{font-size:2.26em}
+  .manifest-list b{font-size:.78em}
+  .manifest-list .crew-bust{max-height:10vw}
+  :is(#riskScreen,#passage) .nav-steps span+span:before{width:1em}
+  :is(#riskScreen,#passage) .nav-steps span{gap:.34em}
+}
+@media(max-width:960px),(max-height:660px){
+  .manifest-spec section,.ship-ratings{margin-top:.65em;padding-top:.6em}
+  #riskScreen .launch-folio .nav-title{top:11vh}
+  .launch-folio .nav-hull{display:none}
+}
+@media(max-width:900px){
+  :is(#riskScreen,#passage) .nav-stage{flex-wrap:wrap}
+  .nav-steps{flex-wrap:wrap;row-gap:.6em}
+  .manifest-list{gap:.25em}
+}
+@media(max-width:800px),(max-aspect-ratio:1/1){
+  #riskScreen .launch-folio{height:auto}
+  #riskScreen .launch-folio .nav-title{position:static;padding:.6em 0}
+  #riskScreen .loadout{grid-template-columns:minmax(0,1fr);grid-template-rows:auto auto auto}
+  .manifest-stage{grid-area:1/1;aspect-ratio:1.9}
+  .manifest-list,.crew .manifest-list{grid-area:2/1;grid-template-columns:repeat(4,minmax(0,1fr));gap:.48em}
+  #riskScreen .manifest-list button{height:5.7em}
+  .manifest-list .crew-bust{max-height:100%}
+  .manifest-spec{grid-area:3/1;padding:1em 0}
+  .manifest-spec h2{font-size:1.8em}
+  .spec-title i{font-size:2em}
+}
+@media(prefers-reduced-motion:reduce){
+  .manifest-list :is(canvas,.crew-bust){transition:none}
+}

@@ -3,7 +3,13 @@
 // node tools/route-balance.cjs normal 0 16 > playtest/normal.ndjson
 // An isolated browser executes the real flight loop at fixed 30 Hz without rendering.
 const fs=require('node:fs'),http=require('node:http'),path=require('node:path');
+// --react responds to area warnings. --gap tests A alone against the observatory.
+const maxLoadout=process.argv.includes('--max');
+const diagonal=process.argv.includes('--diagonal');
+const react=diagonal||process.argv.includes('--react');
 const probe=process.argv.includes('--gap');
+const single=process.argv.find(v=>v.startsWith('--boss='))?.slice(7);
+if(single!==undefined&&(!/^[ABC]$/.test(single)||probe))throw Error('Use --boss=A, B or C without --gap');
 const level=process.argv[2]||'normal',risk=Number(process.argv[3]||0),count=Number(process.argv[4]||16);
 if(!['easy','normal','hard'].includes(level)||![0,5,10,20].includes(risk)||!Number.isInteger(count)||count<1)
   throw Error('Expected easy/normal/hard, risk 0/5/10/20, and a positive number of itineraries');
@@ -27,8 +33,13 @@ const server=http.createServer((req,res)=>{
       if(!Contracts.sign(trip,level,0,risk===20?Contracts.ids:risk===10?['flank','armor','shortage','lethal','elite']:risk===5?['flank','armor','shortage']:[],20))throw Error("sign");
       replace(passage,structuredClone(window.tripMap));
       trip.craft=window.shipId;keys.clear();sound=false;reset();readyVoyage();
+      if(window.maxLoadout){
+        // Apply the hangar's final fit without loading its training formation.
+        belt.maxFit=true;driveIndex=1;belt.auxLaser=true;
+        ExpeditionVessel.setCraft(belt.craft,true);
+      }
       belt.fireModes={main:false,laser:true,missile:true,drone:true};
-      if(belt.craft!==window.shipId||belt.maxFit||!BrokerArt.contact(belt,player)||player.hull!==100)throw Error("start");
+      if(belt.craft!==window.shipId||!!belt.maxFit!==window.maxLoadout||!BrokerArt.contact(belt,player)||player.hull!==100)throw Error("start");
     },
     keys,passage,trip,get cd(){return recharge},hud,get boost(){return burstTime},get paused(){return paused},get phase(){return phase},get player(){return player},get g(){return groundMotion},get belt(){return belt},advance,draw
   };
@@ -67,8 +78,9 @@ async function main(){
   await send('Page.navigate',{url:base+'?scene=slo-route'});
   for(let n=0;n<190;n++){await wait(130);if(await run('!!window.bench'))break}
   await wait(600);
-  await run('('+installPilot.toString()+')('+probe+')');
-  for(let k=0;k<count;k++)for(const boss of (probe?'C':'CAB')){
+  await run('window.maxLoadout='+maxLoadout);
+  await run('('+installPilot.toString()+')('+probe+','+react+','+diagonal+')');
+  for(let k=0;k<count;k++)for(const boss of (probe?'C':single||'CAB')){
     await run("plan("+k+",'"+boss+"')");
     for(const id of (probe?'A':'ABCDFGHIJKL')){
       const row=await run("testTrip('"+level+"',"+risk+",'"+boss+"',"+k+",'"+id+"')");
@@ -83,8 +95,8 @@ async function main(){
 
 // Executed in Chromium. The test driver selects reachable stops and supplies
 // key inputs. Only the initial setup and HUD suppression use the test bridge.
-function installPilot(probe){
-  document.querySelector('#riskScreen [data-confirm]').click();document.querySelector('#riskScreen [data-confirm]').click();
+function installPilot(probe,react,diagonal){
+  for(let i=0;i<4;i++)document.querySelector('#riskScreen [data-confirm]').click();
   // Pick one legal itinerary on each generated map, alternating dock and combat.
   // The first draw is the boss. Replay only that draw for the paired comparison.
   window.plan=(k,boss)=>{
@@ -171,10 +183,12 @@ function installPilot(probe){
           const cost=e=>gap(e)+140*Math.abs(dir(e))+(e.role===3&&'HKLC'.includes(id)?-550:0)
              -(id==='F'?90*enc.enemies.filter(o=>Math.hypot(o.x-e.x,o.y-e.y)<172).length:0)
              -(id==='K'&&e.id===s.target&&b.train>0?2400:0);
-          const e=enc.enemies.slice().sort((a,b)=>cost(a)-cost(b))[0],aim=dir(e),err=Math.abs(aim),d=gap(e),boss=e.role===4;
+          const e=enc.enemies.slice().sort((a,b)=>cost(a)-cost(b))[0],d=gap(e),boss=e.role===4;
+          const pass=boss&&id==='A'&&react&&HybridFlight.passSignal(b,p,bench.cd,bench.boost);
+          const aim=pass&&!pass.hold?pass.off:dir(e),err=Math.abs(aim);
           s.target=e.id;
           const inside=boss?(e.stage===2?205:245):0;
-          const want=boss?Math.min(inside,ideal):ideal+s.distance;
+          const want=boss&&id==='A'&&react?385:boss?Math.min(inside,ideal):ideal+s.distance;
           const forward=p.vx*Math.cos(p.a)+p.vy*Math.sin(p.a);
           const speed=Math.hypot(p.vx,p.vy);
           if(err>(id==='H'?.023:.046))keys.add(aim>0?'d':'a');
@@ -188,9 +202,10 @@ function installPilot(probe){
           }
           if(s.driftLeft>0){keys.add(s.drift);s.driftLeft--}
           if(id==='A'){
-            // Pass through the target and trigger marks before braking.
+            // Keep the cutter off the boss centreline and make space for another pass.
+            if(boss&&react&&d<330&&!bench.boost&&forward>-145){keys.delete('w');keys.add('s')}
             if(err<.18&&d<440&&!b.systemWait&&!bench.boost&&!(s.stop>0))tap('h');
-            const waitForGap=probe&&boss&&e.design==='C'&&e.cast;
+            const waitForGap=boss&&(probe||react)&&!HybridFlight.passSignal(b,p,bench.cd,bench.boost)?.go;
             if(!waitForGap&&err<.16&&d<480&&!bench.cd&&!bench.boost&&!(s.stop>0))tap('Shift');
             if(FlightCraft.marked(b).length){tap(' ');s.stop=6}
             if(s.stop>0||bench.boost>0&&bench.boost<.53||speed>420&&!bench.boost){keys.delete('w');keys.add('s');s.stop--}
@@ -218,12 +233,35 @@ function installPilot(probe){
             if(!e.defense?.open||d<145)keys.add(side);
             if(!enc.move&&!e.defense?.open&&d<245){keys.add(side);tap('c')}
           }
+          // Optional counterplay probe. Use the same directional inputs as the
+          // safe-lane pilot after a short delay to read the fixed warning.
+          const a=boss&&react&&e.counter;
+          if(a&&!a.fired&&a.duration-a.left>=s.evade){
+            const yaw=Math.atan2(p.y-a.y,p.x-a.x);
+            let bearing=yaw,len=a.kind==='purge'?a.outer+58:132;
+            if(diagonal){
+              bearing+=s.side*.87;
+              len=a.kind==='purge'?a.outer+42:126;
+            }
+            if(a.kind==='pincer'){
+              const side=Math.sin(yaw-a.heading)>=0?1:-1;
+              bearing=a.heading+side*Math.PI/2;
+              len=Math.max(182,Math.min(d,285));
+            }
+            const vx=(a.x+Math.cos(bearing)*len-p.x)*4-p.vx;
+            const vy=(a.y+Math.sin(bearing)*len-p.y)*4-p.vy;
+            const axial=vx*Math.cos(p.a)+vy*Math.sin(p.a),side=vy*Math.cos(p.a)-vx*Math.sin(p.a);
+            for(const key of ['w','s','x','z'])keys.delete(key);
+            if(Math.abs(axial)>16)keys.add(axial>0?'w':'s');
+            if(Math.abs(side)>18)keys.add(side>0?'x':'z');
+            if(Math.abs(side)>(diagonal&&a.kind!=='pincer'?170:400)&&!enc.move)tap('c');
+          }
           // Track rotating safe sectors, then fly between collapse rings.
           if(boss&&e.design==='C'){
             for(const k of ['x','z','w','s'])keys.delete(k);
             const a=e.cast,phase=a?a.age-a.warn:0,ring=a?.ring;
             const yaw=Math.atan2(p.y-e.y,p.x-e.x);
-            let bearing=yaw,len=237;
+            let bearing=yaw,len=314;
             if(a?.collapse){const f=a.collapse;bearing=f.bearing;len=(f.inner+f.outer)*.5;}
             else if(a){
               const center=a.heading+(a.rotation||0);
@@ -232,7 +270,7 @@ function installPilot(probe){
                  bearing=(a.shift||a.preview).bearing;
                  if(a.split&&!a.split.fired)bearing+=a.split.escape*.36;
               }
-              if(ring&&!ring.fired)len=ring.inner>182?ring.inner-39:ring.outer+38;
+              if(ring&&!ring.fired)len=ring.inner>314?ring.inner-39:ring.outer+38;
               if(phase>=0)bearing+=a.sign*(a.shift?.18:.23);
             }
             const dx=e.x+Math.cos(bearing)*len-p.x,dy=e.y+Math.sin(bearing)*len-p.y;
@@ -282,7 +320,18 @@ function installPilot(probe){
           }
         }
         bench.trip.seconds+=1/30;
+        const flag=enc?.enemies[0]?.role===4&&enc.enemies[0];
         bench.advance(1/30);
+        if(flag&&flag.stage===2){
+          s.phaseAt??=flag.age;
+          if(flag.openerFired||flag.cast?.shift?.pulses)s.releaseAt??=flag.age;
+          if(flag.pulse?.battery&&flag.pulse.at===flag.age){
+            const yaw=Math.atan2(p.y-flag.y,p.x-flag.x);
+            const lateral=(p.vy-flag.vy)*Math.cos(yaw)-(p.vx-flag.vx)*Math.sin(yaw);
+            if(Math.cos(yaw-flag.angle)<Math.cos(.45)&&Math.abs(lateral)>100)
+              s.offAxis=(s.offAxis||0)+1;
+          }
+        }
         if(prev==='fight')combat++;
         if(prev!==r.mode)record(r.mode);
         if(enc&&enc.kills!==kills)record('kill');
@@ -295,7 +344,8 @@ function installPilot(probe){
      if(progress.done||!bench.player.hull)break;
     }
     const r=bench.passage,ok=historyLog.some(x=>x[1]==='touch');
-    return {id,level,risk,route,k,seed,ok,probe,
+    return {id,level,risk,route,k,seed,ok,probe,react,diagonal,maxFit:!!b.maxFit,
+     phaseAt:progress.phaseAt,releaseAt:progress.releaseAt,offAxis:progress.offAxis||0,
      design:progress.design,routeTarget,close:progress.close||0,boss:progress.bossTicks/30||0,
      bossStage:progress.bossStage,life:progress.bossLife,casts:progress.bossCasts,stage:r.mode,hp:bench.player.hull,
      kills:r.kills+(r.mode==='lost'&&r.path.at(-1)!==r.target?(b.sortie?.kills||0):0),

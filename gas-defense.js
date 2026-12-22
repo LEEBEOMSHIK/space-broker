@@ -30,7 +30,7 @@ const GasDefense=(()=>{
     return Object.entries(materials).filter(([id])=>bag[id]>0).map(([id,name])=>name+' ×'+bag[id]).join(' · ');
   }
   function dropResource(b,e){
-    const {left,right,front,back}=limits();
+    const {left,right,front,back}=limits(b);
     let x=clamp(e.x,left,right);
     const type=e.type;
     let y=clamp(e.y,front,back);
@@ -42,6 +42,11 @@ const GasDefense=(()=>{
       }
     }
     if(!PlanetSurface.arena&&x>intake.x0-.4&&x<intake.x1+.4&&Math.abs(y-intake.y)<.6)y=intake.y+(y<intake.y?-.62:.62);
+    if(b.slo?.active){
+      const drop={x,y};
+      SloPatrol.constrain(b.slo.active,drop);
+      x=drop.x;y=drop.y;
+    }
     const amount=e.small?1:3;
     const pile=b.drops.find(d=>!d.pull&&d.type===type&&Math.hypot(d.x-x,d.y-y)<.85);
     if(pile)pile.amount+=amount;
@@ -75,7 +80,7 @@ const GasDefense=(()=>{
       const range=dist(b.p,d);
       if(!d.pull)d.lift=Math.max(0,(d.lift||0)-3*dt);
       const bonus=b.swarm?.crew&&FieldCrew.has(b.swarm.crew,'well')?1.5:0;
-      if(!d.pull&&range>magnetRadii[b.magnetLevel]+bonus+(b.swarm?.run?.picks.includes('pull')?2:0))continue;
+      if(!d.pull&&range>magnetRadii[b.magnetLevel]+bonus+(b.slo?.magnetBonus||0)+(b.swarm?.run?.picks.includes('pull')?2:0))continue;
       const to=[b.p.x,b.p.y,ground(b.p.x,b.p.y)+.72];
       const from=[d.x,d.y,ground(d.x,d.y)+.31+(d.lift||0)];
       if(coverEnd(from,to,b.cabin)!==to){
@@ -96,8 +101,8 @@ const GasDefense=(()=>{
       if(b.mode!=='won'){
         b.recovered+=d.amount;
         if(b.swarm?.crew)FieldCrew.pickup(b,d.amount);
-        if(b.swarm?.run?.picks.includes('flux'))b.kit.shield=Math.min(100,b.kit.shield+2);
-        if(b.swarm?.leg!==undefined)Voyage.recover(b,d.amount);
+        if(!b.rules?.drain&&b.swarm?.run?.picks.includes('flux'))b.kit.shield=Math.min(100,b.kit.shield+2);
+        if(!b.slo&&b.swarm?.leg!==undefined)Voyage.recover(b,d.amount);
         if(b.swarm&&['heavy','nova','echo'].includes(BankEvents.primary(b.kit))){
           b.swarm.reclaim=(b.swarm.reclaim||0)+d.amount;
           if(b.swarm.reclaim>=6){recharge(b,Math.floor(b.swarm.reclaim/6),'전지 재생');b.swarm.reclaim%=6}
@@ -134,7 +139,7 @@ const GasDefense=(()=>{
     const ys=type==='co2'?[17.2,19.5]:[12.3,20.5];
     const gates=xs.flatMap(x=>ys.map((_,j)=>({x,y:ys[(j+i)%ys.length]})))
       .filter(q=>side*(q.x-b.p.x)>=14);
-    const gate=PlanetSurface.arena?.entrance(b.p,i,side,16,0)||gates.find(q=>b.enemies.every(e=>dist(q,e)>2.7))||gates[0];
+    const gate=b.slo?SloPatrol.entrance(b,i,side,0):PlanetSurface.arena?.entrance(b.p,i,side,16,0)||gates.find(q=>b.enemies.every(e=>dist(q,e)>2.7))||gates[0];
     b.enemies.push({type,...gate,hp:Math.max(1,Math.round(maxHp[type]*(b.rules?.hp??1)))+Number(!!b.rules?.elite),seed:i*2.399+b.stage*.71,
       age:0,stride:i*.67,yaw:side>0?Math.PI:0,wet:0,hit:0,attack:0,dash:0,recover:0,
       drop:0,evap:0,wait:1.3+i*.12,dx:0,dy:0,side,mark:null});
@@ -153,16 +158,33 @@ const GasDefense=(()=>{
     if(b.swarm?.crew&&typeof CrewArts!=='undefined'&&CrewArts.block(b,attack,attacker,defended))return;
     if(defended)return;
     if(b.hurt>0)return;
+    if(b.slo&&!attacker?.small)n=Math.max(1,Math.round(n*.52));
     if(b.rules)n=Math.max(1,Math.round(n*b.rules.damage));
-    // Teo's stored charge buffers one floor hit, never a successful dodge or a charge.
     const crew=b.swarm?.crew;
+    let breachBonus=0;
+    if(b.slo&&crew?.major==='rush'&&crew.exposedUntil>b.time&&attacker){
+      const repeat=b.slo.difficulty==='hard'&&crew.overextended;
+      breachBonus=Math.round(n*(repeat?.75:.4));
+      n+=breachBonus;
+      crew.exposedUntil=0;
+      b.swarm.notice={trait:true,text:repeat?'연속 돌파 피격 · 피해 +75%':'돌파 중 피격 · 피해 +40%',until:b.time+1};
+    }
+    // Teo's stored charge buffers one floor hit, never a successful dodge or a charge.
     if(crew?.major==='wall'&&crew.charge>=6&&attacker?.floor){
       crew.charge-=6;
-      n-=6;
-      b.swarm.notice={text:'장벽 완충 · 충전 6 소모 · 피해 −6',until:b.time+1.1};
+      const reduction=Math.min(n,6);
+      n-=reduction;
+      b.swarm.notice={text:'장벽 완충 · 충전 6 소모 · 피해 −'+reduction,until:b.time+1.1};
       b.onGear?.('plateHit');
     }
-    const {absorbed,wear}=FieldKit.damageSuit(b.kit,n);
+    // Phase equipment draws two extra shield units per unguarded hit.
+    // The surcharge can never overflow into suit wear.
+    if(b.slo&&crew?.major==='matter')n+=Math.min(2,Math.max(0,b.kit.shield-n));
+    // Mora shares shield power with active drone systems. Resolve only
+    // unblocked attacks, and keep the physical impulse at its original size.
+    const drain=crew?.major==='bot'&&attacker
+      ?Math.min(FieldCrew.droneLoad(b),Math.max(0,b.kit.shield-n)):0;
+    const {absorbed,wear}=FieldKit.damageSuit(b.kit,n+drain);
     const broken=absorbed>0&&b.kit.shield===0;
     if(b.swarm?.crew?.major==='wall')b.swarm.crew.charge=Math.min(20,b.swarm.crew.charge+absorbed);
     // Only unshielded force from the final guardian injures the pilot.
@@ -173,11 +195,22 @@ const GasDefense=(()=>{
       b.swarm.notice={text:'긴급 보호막 작동 · 25% 복구',until:b.time+2.5};
       b.onGear?.('guard');
     }
+    if(b.slo?.outer?.reserve&&b.kit.shield===0&&b.hp>0){
+      b.slo.outer.reserve=false;b.kit.shield=40;
+      b.swarm.notice={text:'축전소 예비 보호막 · 40% 복구',until:b.time+2.5,trait:true};
+      b.onGear?.('guard');
+    }
     b.hurt=attacker?.small ? .52 : .70;b.lastHit=source;
     const length=attacker?Math.hypot(attacker.dx,attacker.dy)||1:1;
     const dx=attacker?attacker.dx/length:0,dy=attacker?attacker.dy/length:0;
     b.impact={time:b.time,dx,dy,damage:n,absorbed,wear,injury,kind:attacker?'strike':'exposure',
       material:attacker?.type,small:!!attacker?.small,broken};
+    if(breachBonus)b.impact.breachBonus=breachBonus;
+    if(drain){
+      b.impact.droneDrain=drain;
+      b.impact.damage+=drain;
+      b.swarm.notice={trait:true,text:'드론 전력 공유 · 보호막 추가 −'+drain,until:b.time+1};
+    }
     if(attacker){
       const force=clamp(n/19,.32,1),speed=1.1+5.7*force;
       const angle=Math.atan2(dy,dx)-(b.g.footYaw??b.g.facing);
@@ -185,7 +218,7 @@ const GasDefense=(()=>{
       Object.assign(b.impact,{force,foot,vx:dx*speed,vy:dy*speed,travel:0,x:b.p.x-.31*dx,y:b.p.y-.31*dy});
       b.g.vx+=dx*speed;b.g.vy+=dy*speed;
     }
-    if(b.swarm)b.swarm.stats[b.swarm.wave].damage+=n;
+    if(b.swarm)b.swarm.stats[b.swarm.wave].damage+=n+drain;
     if(b.onCue)b.onCue(b.impact.broken?'shieldCrack':wear?'suitHit':'shieldHit',-dx*.65);
     else b.onImpact?.(Boolean(attacker));
     if(!b.hp||!b.kit.health)b.mode='lost';
@@ -203,7 +236,8 @@ const GasDefense=(()=>{
       const a=Math.atan2(d.y-q.y,d.x-q.x),dx=Math.cos(a),dy=Math.sin(a);
       const x=b.p.x-q.x,y=b.p.y-q.y;
       if(!f.hit&&Math.abs(x*dx+y*dy)<.52&&Math.abs(-x*dy+y*dx)<BankSignals.surge.radius){
-        f.hit=true;hurt(b,f.returnWave?14:f.crown?27:12,f.pincer?'왕관 협공':f.undertow?'회수 쇄파':f.flank?'협공 쇄파':f.returnWave?'후속 쇄파':f.crown?'왕관 쇄파':'염수형 쇄파',{dx,dy,crown:f.crown},BankSignals.surge);
+        if(f.bossWave&&BankSignals.active(b))BankEvents.guarded(b);
+        f.hit=true;hurt(b,f.returnWave?14:f.crown?27:12,f.intercept?'회피로 차단':f.pincer?'왕관 협공':f.undertow?'회수 쇄파':f.flank?'협공 쇄파':f.returnWave?'후속 쇄파':f.crown?'왕관 쇄파':'염수형 쇄파',{dx,dy,crown:f.crown},BankSignals.surge);
       }
     }
     b.surges=b.surges.filter(f=>f.u<1);
@@ -261,6 +295,7 @@ const GasDefense=(()=>{
     if(e.age<.85)return;
     if(e.staggerEnd>b.time||e.throwMove)return;
     if(!e.chief&&e.frostUntil>b.time&&!e.attack&&!e.dash&&!e.recover)dt*=.36;
+    if(b.slo&&SloPatrol.bypass(b,e,dt,move))return;
     // Commit to both corners of the intake. Releasing a flanker at the
     // first corner sends it straight back into the obstruction.
     if(b.swarm&&!PlanetSurface.arena&&!e.attack&&!e.dash&&!e.recover&&!e.fuse&&!e.suspended&&
@@ -440,8 +475,12 @@ const GasDefense=(()=>{
     if(b.swarm)BankSwarm.animateFalls(b);
     if(b.kit.fx&&(b.kit.fx.life-=dt)<=0)b.kit.fx=null;
     if(b.practice){BankPractice.step(b,input,dt);return}
-    if(['combat','intermission','won'].includes(b.mode)){
-      previousPosition=walkBank(b,input,dt);
+    if(['combat','intermission','won','roam','regroup','reward'].includes(b.mode)){
+      if(b.slo&&b.g.trike?.riding){
+        previousPosition={...b.p};
+        SloPatrol.drive(b,input,dt);
+      }else previousPosition=walkBank(b,input,dt);
+      if(b.slo){SloPatrol.contain(b,previousPosition);SloPatrol.walk(b,begin)}
       if(b.swarm?.search)BankEvents.discover(b);
       collectNearby(b,dt);
       if(b.swarm?.leg!==undefined)Voyage.survey(b,dt);
@@ -478,6 +517,7 @@ const GasDefense=(()=>{
     for(const e of b.enemies){if(e.hp>0)advanceEnemy(b,e,dt);if(b.mode==='lost')return}
     advanceSurges(b,dt);if(b.mode==='lost')return;
     spreadPack(b.enemies,dt);
+    if(b.slo)for(const e of b.enemies)SloPatrol.separate(b.slo.active,e);
     if(PlanetSurface.arena)for(const e of b.enemies)PlanetSurface.arena.separate(e);
     const exposed=gasContact(b);
     b.exposure=clamp(b.exposure+(exposed?1:-2.8)*dt,0,1);
@@ -486,7 +526,8 @@ const GasDefense=(()=>{
     b.focus=b.swarm?null:pick(b);
     if(b.swarm){BankSwarm.weapons(b,input,dt,previousFacing,previousPosition);BankSwarm.advanceBolts(b,dt)}
     else if(input.fire&&b.reload===0)fire(b,b.focus);
-    if(b.swarm?.crew)FieldCrew.update(b,dt,escapeStep);
+    if(b.swarm?.crew)FieldCrew.update(b,dt,(x,y)=>escapeStep(x,y,b));
+    if(b.slo)SloPatrol.contain(b,previousPosition);
     b.enemies=b.enemies.filter(e=>e.hp>0);
     if(b.swarm){BankSwarm.finish(b);return}
     if(b.kills===waves[b.stage].length){
@@ -494,9 +535,10 @@ const GasDefense=(()=>{
       b.g.speed=0;b.g.vx=b.g.vy=0;
     }
   }
-  const limits=()=>PlanetSurface.arena||{left:12,right:35,front:7.5,back:20.2};
-  function escapeStep(x,y){
-    const {left,right,front,back}=limits();
+  const limits=b=>b?.slo?SloPatrol.bounds:PlanetSurface.arena||{left:12,right:35,front:7.5,back:20.2};
+  function escapeStep(x,y,b){
+    if(b?.slo&&(!SloPatrol.inSeal(b,x,y)||!SloPatrol.clearSite(b,x,y)))return false;
+    const {left,right,front,back}=limits(b);
     if(x<left||x>right||y<front||y>back)return false;
     if(!PlanetSurface.arena&&x>intake.x0-.35&&x<intake.x1+.35&&Math.abs(y-intake.y)<.44)return false;
     return PlanetSurface.walkable(x,y);
@@ -516,6 +558,12 @@ const GasDefense=(()=>{
       const limit=running?3.24/8:2.25/4.8;
       footing=1-(1-limit)*lateral**4;
     }
+    if(b.slo&&b.swarm?.crew){
+      const boost=FieldCrew.escapeCombo(b,input);
+      // A fired rail shot can power a lateral step even under aim lock.
+      if(b.swarm.crew.slideUntil>b.time&&boost>1)footing=1;
+      footing*=boost;
+    }
     PlanetSurface.walk(b.g,b.p,dt,input.forward*pace,input.side*pace,running&&pace===1,home,footing,false,hit);
     if(b.mode!=='won'){
       FieldKit.advanceSuit(b.kit,dt,running&&b.g.speed>.2);
@@ -525,9 +573,14 @@ const GasDefense=(()=>{
       if(Math.abs(previous.y-intake.y)>=.44)b.p.y=previous.y;
       else b.p.x=previous.x;
     }
-    const {left,right,front,back}=limits();
+    const {left,right,front,back}=limits(b);
     b.p.x=clamp(b.p.x,left,right);b.p.y=clamp(b.p.y,front,back);
     if(b.mode!=='combat'&&b.swarm?.crew&&typeof CrewSuit!=='undefined')CrewSuit.advance(b,previous,dt,input);
+    if(b.slo&&!SloPatrol.clearSite(b,b.p.x,b.p.y)){
+      if(SloPatrol.clearSite(b,previous.x,b.p.y))b.p.x=previous.x;
+      else if(SloPatrol.clearSite(b,b.p.x,previous.y))b.p.y=previous.y;
+      else Object.assign(b.p,previous);
+    }
     if(hit&&dt){
       if(previous.x===b.p.x)b.g.vx=hit.vx=0;
       if(previous.y===b.p.y)b.g.vy=hit.vy=0;
@@ -599,6 +652,7 @@ const GasDefense=(()=>{
   }
   const relief=new Map();
   function drawTerrain(b,submit){
+    if(b.slo)return SloPatrol.terrain(b,submit);
     const leg=b.swarm?.leg;
     if(leg===undefined||!Voyage.zones[leg].length||b.mode==='ready')return;
     if(!relief.has(leg)){
@@ -706,7 +760,7 @@ const GasDefense=(()=>{
     }
     ctx.restore();
   }
-  function overlay(ctx,b,project,h,eye){
+  function overlay(ctx,b,project,h,eye,paintPilot){
     const t=b.time,z=ground,pt=(x,y,dz)=>project([x,y,z(x,y)+dz]),scale=clamp(h/620,.63,1.6);
     if(b.cabin&&b.mode==='ready'){
       const current=BankCabin.station(b);
@@ -721,6 +775,7 @@ const GasDefense=(()=>{
       ctx.restore();return;
     }
     ctx.save();
+    if(b.slo)SloPatrol.overlay(ctx,b,pt,scale);
     function visible(point){
       const block=coverEnd(eye,point,b.cabin);
       return block===point||Math.hypot(...block.map((v,i)=>v-point[i]))<.012;
@@ -1307,24 +1362,29 @@ const GasDefense=(()=>{
         ctx.fillStyle=hit.wear?'#ffb59a':'#b5d8ff';ctx.fillText(msg,x,y);ctx.restore();
       }
     }
-    BankSignals.drawExit(ctx,b,pt,scale,path,escapeStep);
+    // Keep the escape direction and the footprint legible over the suit.
+    paintPilot?.(ctx);
+    BankSignals.drawExit(ctx,b,pt,scale,path, (x,y)=>escapeStep(x,y,b));
     ctx.restore();
   }
   function init(keys,onImpact,onPulse,onMelee,onCabin,onCue,mission){
     const magnetCost=mission?20:2;
-    const wave=mission?'swarm':new URLSearchParams(location.search).get('wave');
+    const wave=mission?(mission.v.leg===0&&mission.v.sloPatrol?'roam':'swarm'):new URLSearchParams(location.search).get('wave');
     const demoLeg=mission?0:['','pass','crater','terminal'].indexOf(wave);
     const demo=demoLeg>0;
     const hammerMode=!mission&&wave==='swarm'&&new URLSearchParams(location.search).get('hammer');
     const weapons=new URLSearchParams(location.search).get('weapons');
-    const individual=(mission||wave==='swarm')&&hammerMode!=='1'&&weapons!=='legacy';
+    const roam=wave==='roam';
+    const selected=mission?mission.rules?.tier:new URLSearchParams(location.search).get('difficulty');
+    const patrolLevel=selected==='hard'||selected==='easy'?selected:'normal';
+    const individual=(mission||roam||wave==='swarm')&&hammerMode!=='1'&&weapons!=='legacy';
     const compare=!mission&&individual&&weapons==='compare';
     const hammerTrial=hammerMode==='1'||hammerMode==='full'||compare;
     if(demo)PlanetSurface.setArena(Battlefields.forLeg(demoLeg));
-    const firstStage=demo?6:new Map([['mixed',2],['liquid',3],['mineral',4],['materials',5],['swarm',6],['surge',6],['arsenal',6],['practice',6]]).get(wave)??0;
+    const firstStage=demo||roam?6:new Map([['mixed',2],['liquid',3],['mineral',4],['materials',5],['swarm',6],['surge',6],['arsenal',6],['practice',6]]).get(wave)??0;
     let b=start(firstStage),hideGuide=false;
     let owned=[];
-    const hold=emptyBag(),saveKey=demo?'origin-orbit.arena.hold.'+demoLeg:wave==='surge'?'slo-surge-demo.v1':'slo-bank-materials.v1';
+    const hold=emptyBag(),saveKey=roam?'slo-patrol.hold.v1':demo?'origin-orbit.arena.hold.'+demoLeg:wave==='surge'?'slo-surge-demo.v1':'slo-bank-materials.v1';
     try{
       const saved=mission?mission.v.hold:hammerTrial||wave==='arsenal'||wave==='practice'?null:JSON.parse(localStorage.getItem(saveKey));
       if(Array.isArray(saved?.equipment))owned=saved.equipment;
@@ -1359,6 +1419,7 @@ const GasDefense=(()=>{
     $('crewCall').onclick=openCrew;
     function board(){
       BankCabin.board(b);b.onCue=onCue;
+      if(roam)b.patrol=true;
       FieldCrew.equip(b,pairing);
       if(mission){
         b.rules=mission.rules;b.cellFraction=0;
@@ -1393,7 +1454,7 @@ const GasDefense=(()=>{
       b.onCue=onCue;b.onGear=onCabin;b.onImpact=onImpact;b.onPulse=onPulse;b.onMelee=onMelee;
       b.onPickup=()=>onCabin?.('collect');
       b.onTargetHit=(type,armor,impact)=>onCabin?.(armor?'plateHit':type==='quartz'?'crystalHit':'brineHit',impact);
-      if(!resuming)begin(b);
+      if(!resuming){if(roam)SloPatrol.start(b,patrolLevel,mission?.v.contracts?.[0]);else begin(b)}
       if(!resuming&&compare){
         Object.assign(b.p,{x:25,y:13});
         const s=b.swarm;
@@ -1416,6 +1477,16 @@ const GasDefense=(()=>{
       }
     }
     function use(){
+      if(b.slo&&b.mode!=='lost'){
+        const action=SloPatrol.interact(b);
+        if(action==='ride'||action==='park')keys.clear();
+        if(action==='cache'||action==='salvage')mission?.save();
+        if(action==='draft'){
+          keys.clear();SurfaceHud.open(b,choose);return;
+        }
+        if(action!=='board'){refresh();return}
+        b.mode='won';
+      }
       if(b.swarm&&(b.mode==='combat'||b.mode==='intermission'||b.mode==='won'&&BankEvents.near(b))){
         BankEvents.take(b);refresh();return;
       }
@@ -1448,6 +1519,13 @@ const GasDefense=(()=>{
       }
     }
     function showBattle(){
+      if(roam){
+        const z=b.slo?.active;
+        const name=z?(z.bonus?'선택 · ':'필수 · ')+z.name:b.g.trike?.riding?'정찰 트라이크':b.slo?'자유 탐사':'착륙선';
+        const label=RiskMenu.t(patrolLevel)+'  /  '+name;
+        const header=document.querySelector('.gas-mission small');
+        if(header.textContent!==label)header.textContent=label;
+      }
       SurfaceHud.wave(b);
       CrewHud.refresh(b);
       const rate=$('fieldDps');
@@ -1462,7 +1540,7 @@ const GasDefense=(()=>{
         const def=chief.chief;
         $('leaderTitle').textContent=def.name;
         $('leaderHealth').style.width=(100*chief.hp/def.hp)+'%';
-        $('leaderPhase').textContent=chief.lastStand===1?'최종 연계 · 분출과 협공':chief.lastStand===2?'최종 연계 · 대각선 이탈':chief.floor?BankSignals.patterns[chief.floor.id].label:chief.flanks?.undertow?'회수 쇄파 · 안쪽 접근':chief.flanks?'협공 쇄파 · 양옆 주의':
+        $('leaderPhase').textContent=chief.flanks?.intercept?'회피로 차단 · 반대쪽으로':chief.floor?.combo?chief.floor.combo:chief.lastStand===1?'최종 연계 · 분출과 협공':chief.lastStand===2?'최종 연계 · 대각선 이탈':chief.pursuit==='crack'?'추격 균열 · 대각선 이탈':chief.pursuit==='closing'?(chief.floor?'협공 · 원 밖으로':'협공 · 쇄파 사이로'):chief.floor?.counter&&chief.floor.id==='cross'?'선회 차단 · 방향 전환':chief.floor?BankSignals.patterns[chief.floor.id].label:chief.flanks?.undertow?'회수 쇄파 · 안쪽 접근':chief.flanks?'협공 쇄파 · 양옆 주의':
           chief.slam?'왕관 강타 · 범위 이탈':chief.splitAt!=null&&b.time-chief.splitAt<1.42&&!chief.attack&&!chief.dash?
           (chief.recover?'외피 파열 · 핵 노출':'외피 파열 · 격류 단계'):chief.recover?'핵 노출 · 추가 피해':chief.dash?'돌진 중':chief.attack?
           (chief.rush?'돌진 경고':chief.returnWave?'후속 쇄파 · 옆으로':chief.lanes.length+'갈래 쇄파'):def.final&&chief.hp<=def.hp/2?'격류 단계':'접근 중';
@@ -1483,11 +1561,21 @@ const GasDefense=(()=>{
         $('gasWave').textContent='착륙 완료 · 후방 장비실'+(b.swarm.buffer?' · 긴급 보호막 준비됨':'');
         $('gasCount').textContent='휴대 장비 · '+(b.swarm.personal?PersonalArms.specs[b.swarm.crew.major].slice(0,2).join(' / '):BankEvents.names[BankEvents.primary(b.kit)]+' / '+FieldKit.equipped(b.kit,0).name);
         $('gasHint').hidden=false;
-        $('gasHint').textContent=c.atLocker?(b.magnetLevel?'개량형 회수 자석 장착 · 반경 6 m':'회수 자석 개량 · 3.35 → 6 m · 석영 결정 '+hold.quartz+' / '+magnetCost):at==='locker'?'E · 장비함 열기':at==='door'?(c.opening?'E · 출입문 닫기':'E · 출입문 열기'):c.opening?'경사로로 하선 · '+(PlanetSurface.arena?.name||'취수장'):'장비함에서 준비한 뒤 후방 출입문으로';
+        $('gasHint').textContent=c.atLocker?(b.magnetLevel?'개량형 회수 자석 장착 · 반경 6 m':'회수 자석 개량 · 3.35 → 6 m · 석영 결정 '+hold.quartz+' / '+magnetCost):at==='locker'?'E · 장비함 열기':at==='door'?(c.opening?'E · 출입문 닫기':'E · 출입문 열기'):c.opening?'경사로로 하선 · '+(roam?'슬로 자유 탐사':PlanetSurface.arena?.name||'취수장'):'장비함에서 준비한 뒤 후방 출입문으로';
         $('gasControls').textContent=b.swarm.personal?'V 대원 선택 · W 후방 문으로 · E 사용':c.atLocker?'1 관통 · 2 산탄'+(b.swarm.reserve.length?' · Q / T 장비 선택':'')+' · E 닫기':b.swarm.trial?'장비 체험 · 저장 안 됨 · W 후방 문으로':'WASD / 방향키 이동';
         action.hidden=!c.atLocker||!!b.magnetLevel;
         if(!action.hidden){action.disabled=hold.quartz<magnetCost;action.textContent='회수 자석 개량 · U'}
         return;
+      }
+      if(b.slo&&b.mode!=='lost'){
+        const f=b.slo,live=b.mode==='combat';
+        $('gasHint').hidden=false;
+        $('gasHint').textContent=SloPatrol.hint(b);
+        $('gasControls').textContent=live?'F 근접 · Space 공격 · G 방어 · Q 연계':
+          b.g.trike?.riding?(globalThis.PilotInput?.pad?'LS 주행 · Space 제동 · E 하차':'W/S 전후진 · A/D 조향 · Space 제동 · E 하차'):'WASD 이동 · Shift 달리기 · M 지도';
+        $('gasWave').textContent=f.active?f.active.name+' 봉쇄':'슬로 자유 탐사';
+        $('gasCount').textContent='필수 '+f.completed+' / '+SloPatrol.required+' · 선택 '+f.zones.filter(z=>z.bonus&&z.done).length+' / 2';
+        action.hidden=true;return;
       }
       if(b.swarm){
         const s=b.swarm,sec=Math.floor(s.clock),time=Math.floor(sec/60)+':'+String(sec%60).padStart(2,'0');
@@ -1538,10 +1626,12 @@ const GasDefense=(()=>{
     action.onclick=()=>b.cabin?.atLocker&&b.mode==='ready'?installMagnet():use();
     function choose(i){
       if(!FieldRun.select(b,i))return;
+      if(b.slo)SloPatrol.release(b);
       keys.clear();onCabin?.('locker');
       SurfaceHud.close();refresh();mission?.save();$('view').focus();
     }
     function advance(dt){
+      if(b.slo&&b.swarm.run?.options)return;
       if(range?.fitting.active){range.fitting.tick(dt);return}
       const on=(a,k)=>keys.has(a)||keys.has(k);
       const input={forward:Number(on('w','ArrowUp'))-Number(on('s','ArrowDown')),side:Number(on('d','ArrowRight'))-Number(on('a','ArrowLeft')),run:keys.has('Shift'),fire:keys.has(' ')};
@@ -1561,7 +1651,12 @@ const GasDefense=(()=>{
       // A stable oblique view keeps both approaches and the cooling station in sight.
       const impulse=b.impact,age=impulse?b.time-impulse.time:1;
       const kick=impulse?.kind==='strike'&&age<.32?.14*impulse.force*Math.sin(Math.PI*age/.32)*Math.exp(-age*8):0;
-      const follow=b.cabin&&b.mode==='ready'?BankCabin.framing(b):b.swarm?13.7:10.4;
+      if(b.slo){
+        const target=g.trike?.riding?1:0;
+        g.rideBlend=(g.rideBlend??target)+(target-(g.rideBlend??target))*(1-Math.exp(-dt*5));
+      }
+      const follow=b.cabin&&b.mode==='ready'?BankCabin.framing(b):b.swarm?
+        13.7+(g.rideBlend||0)*(-4.6+.38*Math.abs(g.trike?.speed||0)):10.4;
       g.surveyEye=[p.x+kick*(impulse?.dx||0),p.y-follow+kick*(impulse?.dy||0),ground(p.x,p.y)+g.jump+(g.deckLift||0)+follow*(b.swarm?12.2/13.7:10/10.4)-(b.cabin?.outside===false?.60*(13.7-follow)/10.05:0)+kick*.30];
       if(range)range.camera();
       const launch=b.swarm?.launch;
@@ -1623,6 +1718,14 @@ const GasDefense=(()=>{
         g.surveyEye[0]-=.088*Math.cos(flash.dir)*kick;
         g.surveyEye[1]-=.088*Math.sin(flash.dir)*kick;
       }
+      // Frame the lifted arms below the boss bar, then settle after contact.
+      if(boss?.slam||boss?.landedAt!=null&&b.time-boss.landedAt<.58){
+        const u=boss.slam?clamp((BankSignals.slam.windup-boss.slam)/.64,0,1)
+          :clamp(1-(b.time-boss.landedAt)/.58,0,1);
+        const room=u*u*(3-2*u)*clamp((9-dist(p,boss))/4,0,1);
+        g.surveyEye[2]+=1.85*room;
+        g.lensScale*=1-.11*room;
+      }
       if(b.swarm?.slamHit){
         const age=b.time-b.swarm.slamHit.time;
         if(age<.42)g.surveyEye[2]+=.31*Math.sin(27*age)*Math.exp(-age*7);
@@ -1638,9 +1741,15 @@ const GasDefense=(()=>{
     if(mission?.saved){
       const defaultCrew=b.swarm.crew;
       Voyage.resumeBattle(b,mission.saved);
+      if(b.slo){
+        SloPatrol.upgradeMap(b);
+        b.rules=SloPatrol.rules(patrolLevel,mission.v.contracts?.[0]);
+        b.slo.difficulty=b.rules.tier;
+      }
       b.swarm.crew??=defaultCrew;
       BankEvents.restoreCaches(b);
       if(b.mode!=='ready')deploy(true);
+      if(b.slo&&b.swarm.run?.options)SurfaceHud.open(b,choose);
     }
     advance(0);
     return {get battle(){return b},timed:!!b.swarm,advance,draw(ctx,w,h){ctx.setTransform(1,0,0,1,0,0);if(range?.fitting.active){range.fitting.draw(ctx,w,h);return}PlanetSurface.render(ctx,b.p,b.g,false,[],empty,home,b.time,w,h,b.kit)},
@@ -1648,18 +1757,24 @@ const GasDefense=(()=>{
       key(k,e){
         if(this.choosing){e.preventDefault();if(!e.repeat)SurfaceHud.key(k);return}
         if(range){range.key(k,e);return}
+        if(b.slo&&b.mode==='roam'&&k==='r'&&SloPatrol.atBike(b)&&!b.g.trike.riding){
+          e.preventDefault();
+          if(!e.repeat){SloPatrol.toggleRide(b);keys.clear();refresh()}
+          return;
+        }
+        if(b.g.trike?.riding&&!['w','a','s','d','ArrowUp','ArrowDown','ArrowLeft','ArrowRight',' ','e'].includes(k))return;
         if(b.swarm?.crew&&(k==='v'||b.mode==='ready'&&k==='f'||b.mode==='combat'&&k==='1')){
           e.preventDefault();
           if(e.repeat)return;
           if(b.mode==='ready')openCrew();
-          else FieldCrew.cast(b,escapeStep);
+          else FieldCrew.cast(b, (x,y)=>escapeStep(x,y,b));
           return;
         }
         if(b.swarm?.crew&&b.mode==='combat'&&(k==='2'||k==='3'||k==='u')){
           e.preventDefault();
           if(!e.repeat){
-            if(k==='2')CrewArts.castSecond(b,escapeStep);
-            else CrewArts.castUlt(b,escapeStep);
+            if(k==='2')CrewArts.castSecond(b, (x,y)=>escapeStep(x,y,b));
+            else CrewArts.castUlt(b, (x,y)=>escapeStep(x,y,b));
           }
           return;
         }

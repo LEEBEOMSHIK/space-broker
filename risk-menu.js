@@ -1,8 +1,26 @@
 const RiskMenu=(()=>{
   const $=id=>document.getElementById(id);
   const labels={
+    chart:['항로 선택','Plot course','航路選択','选择航线'],
+    ship:['기체 선택','Ship','機体選択','选择飞船'],
+    crew:['캐릭터 선택','Character','キャラクター','选择角色'],
+    shipHint:['우주전에서 사용할 기체와 전용 무장을 확인하세요.','Choose your hull and armament for space combat.','宇宙戦に使う機体と専用武装を選びます。','选择太空战使用的飞船和武器。'],
+    crewHint:['착륙 후 직접 싸울 대원과 부전공을 고르세요.','Choose your ground specialist and secondary training.','着陸後に戦う隊員と副専攻を選びます。','选择登陆作战的队员与副专业。'],
+    secondary:['부전공','Secondary','副専攻','副专业'],
+    skill:['고유 기술','Signature','固有スキル','专属技能'],
+    loadout:['전용 무기','Armament','専用武器','专属武器'],
     title:['기본 난이도','Voyage difficulty','基本難易度','基础难度'],
-    select:['항해가 끝날 때까지 유지됩니다. 적의 수는 동일합니다.','Fixed for the voyage. Enemy counts stay the same.','航海終了まで固定。敵の数は共通です。','整个航程内固定，敌人数量相同。'],
+    select:['우주전과 행성 전투에 함께 적용됩니다. 항해 도중에는 변경할 수 없습니다.','Applies in space and on the ground for the entire voyage.','航海終了まで宇宙戦と地上戦の両方に適用されます。','整个航程内同时适用于太空战与地面战。'],
+    surface:['슬로 착륙 후','Slo landing','スロ着陸後','斯洛登陆后'],
+    ground:['지상전','Ground','地上戦','地面战'],
+    warnings:['자유 탐사에서는 적 수와 공격 예고 시간이 같습니다.','Free roam keeps enemy counts and warning times fixed.','自由探索の敵数と予告時間は共通です。','自由探索的敌人数量和预警时间固定。'],
+    patrol:['자유 탐사 · 필수 3 + 선택 2','Roam · 3 main + 2 optional','自由探索 · 必須3＋任意2','自由探索 · 必选3 + 可选2'],
+    roam:['자유 탐사','Free roam','自由探索','自由探索'],
+    sites:['필수 3곳의 보상을 회수하세요. 선택 2곳은 추가 보급입니다.','Secure 3 main rewards. Two optional sites offer supplies.','必須3エリアで報酬を回収。任意2エリアで補給。','领取三个必选区域的奖励。两个可选区域提供额外补给。'],
+    defense:['취수장 방어 · 4웨이브','Intake defense · 4 waves','取水場防衛 · 4波','取水站防御 · 4 波'],
+    assist:['피해 경감 · 회복 강화','Reduced damage · Extra recovery','被害軽減・回復強化','减伤 · 额外恢复'],
+    regular:['표준 피해 · 기본 회복','Standard damage and recovery','標準ダメージ・通常回復','标准伤害与恢复'],
+    adaptive:['복합 공격 · 행동 학습','Combos · Adaptive boss','複合攻撃・行動学習','组合攻击 · 行为学习'],
     easy:['항해자','Navigator','航海士','航海者'],normal:['정보상','Broker','情報屋','情报商'],hard:['추적자','Hunter','追跡者','追踪者'],
     damage:['받는 피해','Incoming damage','被ダメージ','受到伤害'],hp:['적 내구력','Enemy HP','敵の耐久力','敌人耐久'],
     rate:['공격 빈도','Attack rate','攻撃頻度','攻击频率'],tell:['공격 예고 시간','Warning time','予告時間','预警时间'],
@@ -33,15 +51,22 @@ const RiskMenu=(()=>{
   function show(v,leg,practice,done,cancel){
     if(active)return;
     const root=$('riskScreen'),cap=practice?20:Contracts.limit();
-    const selected=new Set();
-    let tier=v.difficulty||'normal',step=v.difficulty?2:1;
+    const selected=new Set(), art=VoyageInstruments;
+    let tier=v.difficulty||'normal',step=v.difficulty?2:1,patrol=true;
+    const draft=VoyageLoadout.draft(v);
+    let dispose;
     const choices=()=>[...root.querySelectorAll('button:enabled')];
-    function close(){
+    function close(openingChart=false){
+      dispose?.();
+      if(!openingChart)DepartureAudio.scene('');
       active=false;root.hidden=true;root.replaceChildren();$('game').inert=false;
       window.removeEventListener('keydown',keys,true);
     }
     function back(){
-      if(step===2&&!v.difficulty){step=1;render();return}
+      DepartureAudio.cue('back');
+      if(!v.difficulty&&step!==1){
+        step=step===2?'crew':step==='crew'?'ship':1;render();return;
+      }
       close();cancel();
     }
     function keys(e){
@@ -51,25 +76,61 @@ const RiskMenu=(()=>{
       if(e.key==='Enter'||e.key===' '){e.preventDefault();if(!e.repeat&&root.contains(e.target))e.target.click();return}
       if(!e.key.startsWith('Arrow')&&e.key!=='Tab')return;
       e.preventDefault();
+      if(e.key.startsWith('Arrow')&&VoyageLoadout.navigate(root,e.key))return;
       const list=choices(),n=list.indexOf(document.activeElement);
       const d=e.shiftKey||['ArrowLeft','ArrowUp'].includes(e.key)?-1:1;
       list[(n+d+list.length)%list.length].focus();
     }
     function render(){
+      dispose?.();dispose=null;
       const tiers=Object.keys(Contracts.tiers),site=t(Voyage.route[leg]);
-      root.innerHTML='<div class="risk-deck"><header><small>ORIGIN ORBIT　 /　 '+site+'　 ·　 0'+step+' / 02</small><h1>'+t(step===1?'title':'head')+'</h1><p>'+
-        (step===1?t('select'):!cap?t('locked'):practice?t('test'):t('bonus'))+'</p></header>'+
-        '<div class="risk-grid" data-step="'+step+'"></div><footer><button data-back>←　'+t('back')+'</button><output aria-live="polite"></output><button data-confirm></button></footer></div>';
+      if(step==='ship'||step==='crew'){
+        DepartureAudio.scene('loadout');
+        dispose=VoyageLoadout.mount(root,step,draft,tier,site,practice,back,()=>{
+          DepartureAudio.cue('advance');step=step==='ship'?'crew':2;render();
+        });
+        hints();return;
+      }
+      const description=t(step===1?'select':!cap?'locked':practice?'test':'bonus');
+      root.innerHTML='<div class="risk-deck">'+art.header(step===1?1:4,site,t(step===1?'title':'head'),description,practice)+
+        '<div class="risk-body"><div class="risk-grid" data-step="'+step+'"></div>'+
+        (step===2?'<div class="risk-meter">'+art.gauge()+'<div class="risk-payout">'+t('pay')+'<strong></strong></div></div>':'')+
+        '</div><div class="risk-foot"><button data-back><kbd></kbd>'+t('back')+'</button><output aria-live="polite"></output><button data-confirm><span></span><kbd></kbd></button></div></div>';
+      if(step===2){
+        art.hull(root,draft.craft);
+        root.querySelector('.nav-hull span').textContent=VoyageLoadout.summary({craft:draft.craft,crew:draft});
+      }
+      DepartureAudio.mount(root);
+      hints();
       const grid=root.querySelector('.risk-grid'),go=root.querySelector('[data-confirm]');
+      if(step===1){
+        const controls=document.createElement('div');
+        controls.className='risk-forecast';
+        controls.innerHTML='<strong>'+t('surface')+'</strong>';
+        for(const mode of ['patrol','defense']){
+          const button=document.createElement('button');
+          button.textContent=t(mode);
+          button.setAttribute('aria-pressed',String(patrol===(mode==='patrol')));
+          button.onclick=()=>{DepartureAudio.cue('course');patrol=mode==='patrol';render();root.querySelectorAll('.risk-forecast button')[Number(!patrol)].focus()};
+          controls.append(button);
+        }
+        if(patrol){
+          const note=document.createElement('span');
+          note.textContent=t('warnings');
+          controls.append(note);
+        }
+        grid.parentNode.after(controls);
+      }
       const forecast=document.createElement('div');
       if(step===2&&leg===0){
         forecast.className='risk-forecast';
         forecast.setAttribute('aria-live','polite');
-        grid.after(forecast);
+        grid.parentNode.after(forecast);
       }
       root.querySelector('[data-back]').onclick=back;
       function refresh(){
         const risk=Contracts.points([...selected]);
+        DepartureAudio.scene(step===1?'difficulty':'contracts',risk);
         if(forecast.isConnected){
           const r=Contracts.flightRules({difficulty:tier,contracts:{0:[...selected]}},0);
           const stat=(key,value)=>'<span>'+t(key)+' <b>'+Math.round(value*100)+'%</b></span>';
@@ -82,32 +143,49 @@ const RiskMenu=(()=>{
           b.disabled=step===2&&!on&&risk+Contracts.cost[id]>cap;
         }
         root.querySelector('output').textContent=step===1?t(tier)+'　·　'+t('pay')+' +'+Contracts.tiers[tier].pay+'%':
-          t(tier)+'　/　'+t('risk')+' '+risk+' / '+cap+'　·　'+t('pay')+' +'+(Contracts.tiers[tier].pay+5*risk)+'%';
-        go.textContent=t(step===1?'next':risk?'go':'skip')+'　→';
+          t(tier)+'　/　'+t('risk')+' '+risk+(cap?' / '+cap:'')+'　·　'+t('pay')+' +'+(Contracts.tiers[tier].pay+5*risk)+'%';
+        if(step===2){
+          art.updateGauge(root,risk,cap);
+          root.querySelector('.risk-payout strong').textContent='+'+(Contracts.tiers[tier].pay+5*risk)+'%';
+        }
+        go.querySelector('span').textContent=t(step===1?'ship':risk?'go':'skip');
       }
       for(const [i,id] of (step===1?tiers:Contracts.ids).entries()){
         const b=document.createElement('button');
         b.dataset.id=id;
         if(step===1){
           const r=Contracts.tiers[id];
-          b.innerHTML='<small>0'+(i+1)+'　'+'◆'.repeat(i+1)+'</small><strong>'+t(id)+'</strong>'+
-            ['damage','hp','rate','tell','supply','pay'].map(k=>'<span>'+t(k)+'<b>'+(k==='pay'?'+'+r[k]:Math.round(r[k]*100))+'%</b></span>').join('');
+          b.innerHTML='<div class="tier-art">'+art.emblem(id)+'</div><strong>'+t(id)+'</strong>'+
+            (patrol?'<span class="ground-stat">'+t('ground')+'<b>'+t(['assist','regular','adaptive'][i])+'</b></span><span class="space-stat">'+t('fleet')+'</span>':'')+
+            ['damage','hp','rate','tell',...(patrol?[]:['supply']),'pay'].map(k=>'<span>'+t(k)+'<b>'+(k==='pay'?'+'+r[k]:Math.round(r[k]*100))+'%</b></span>').join('');
         }else{
           const [name,desc]=t(id).split('|');
-          b.innerHTML='<em>+'+Contracts.cost[id]+'</em><strong>'+name+'</strong><span>'+desc+'</span>';
+          b.innerHTML=art.seal(id)+'<div><strong>'+name+'</strong><span>'+desc+'</span></div><em>+'+Contracts.cost[id]+'</em>';
         }
         b.onclick=()=>{
-          if(step===1)tier=id;
-          else if(selected.has(id))selected.delete(id);else selected.add(id);
+          if(step===1){
+            tier=id;DepartureAudio.cue(id);
+          }else{
+            const adding=!selected.has(id);
+            if(adding)selected.add(id);else selected.delete(id);
+            DepartureAudio.cue(adding?'engage':'release',Contracts.cost[id]);
+          }
           refresh();
           if(step===1)go.focus();
         };
+        b.onpointerenter=()=>DepartureAudio.cue('tick');
         grid.append(b);
       }
       go.onclick=()=>{
-        if(step===1){step=2;render();return}
+        if(step===1){DepartureAudio.cue('advance');step='ship';render();return}
         if(!Contracts.sign(v,tier,leg,[...selected],cap))return;
-        close();done();
+        if(leg===0){
+          v.sloPatrol=patrol;
+          v.craft=draft.craft;v.crew=FieldCrew.pair(draft.major,draft.minor);
+        }
+        DepartureAudio.cue('chart');
+        if(!practice&&leg===0)DepartureAudio.scene('chart',Contracts.points([...selected]));
+        close(practice||leg===0);done();
       };
       refresh();
       (grid.querySelector('[aria-pressed=true]')||grid.querySelector('button:enabled')||go).focus();
@@ -115,5 +193,11 @@ const RiskMenu=(()=>{
     active=true;$('game').inert=true;root.hidden=false;
     window.addEventListener('keydown',keys,true);render();
   }
-  return {show,describe,t,get open(){return active}};
+  function hints(){
+    const root=$('riskScreen');
+    if(!active||!root.querySelector('kbd'))return;
+    root.querySelector('[data-back] kbd').textContent=PilotInput.pad?PilotInput.buttons[1]:'Esc';
+    root.querySelector('[data-confirm] kbd').textContent=PilotInput.label('Enter');
+  }
+  return {show,describe,t,hints,get open(){return active}};
 })();

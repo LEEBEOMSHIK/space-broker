@@ -49,7 +49,7 @@ const BrokerArt=(()=>{
         const small=document.createElement('canvas');
         small.width=small.height=192;
         small.getContext('2d').drawImage(tile,0,0,192,192);
-        cache[id]={tile,small,span,ports,mask:HullContact.mask(small.getContext('2d').getImageData(0,0,192,192))};
+        cache[id]={atlas,tile,small,span,ports,mask:HullContact.mask(small.getContext('2d').getImageData(0,0,192,192))};
       }
     };
     atlas.src='assets/orbit/'+file+'.png';
@@ -159,5 +159,105 @@ const BrokerArt=(()=>{
     if(dodge?.age<.7)dodgeLight(c,image,100,100,dodge,angle,true);
     c.restore();return true;
   }
-  return {sky,ship,preview,size,contact};
+  // The selection illustrations have their own nozzles. These coordinates
+  // are in the source image, independent of combat span and contact masks.
+  const jets={
+    A:[[482,1065,41],[603,1065,41]],B:[[540,962,63],[855,962,63],[700,1066,35]],
+    C:[[238,1374,110],[848,1374,110]],D:[[378,1202,109],[798,1202,109]],
+    F:[[446,741,38],[806,741,38]],G:[[484,682,43],[964,682,43],[590,736,35],[858,736,35]],
+    H:[[315,1296,45],[420,1296,45],[732,1119,57]],
+    I:[[164,982,67],[571,1273,92],[985,982,67]],J:[[627,1143,40]],
+    K:[[542,1372,94]],L:[[532,870,34],[914,870,34]]
+  };
+  const originals=new Map();
+  function original(id){
+    if(!originals.has(id)){
+      const im=new Image();
+      im.src='assets/orbit/portraits/'+id+'.png';
+      originals.set(id,im.decode().then(()=>im).catch(()=>null));
+    }
+    return originals.get(id);
+  }
+  function thumbnail(canvas,id,size){
+    original(id).then(im=>{
+      if(!im)return preview(canvas,id,false,size);
+      if(!canvas.isConnected)return;
+      const c=canvas.getContext('2d'),k=size/Math.max(im.width,im.height);
+      c.save();c.translate(canvas.width/2,canvas.height/2);c.rotate(Math.PI/2);
+      c.imageSmoothingQuality='high';
+      c.drawImage(im,-im.width*k/2,-im.height*k/2,im.width*k,im.height*k);c.restore();
+    });
+  }
+  function displayHull(id,angle,layer){
+    const w=layer.width,h=layer.height,k=100/Math.max(w,h);
+    // Sample the outline for framing only. Paint directly from the original.
+    const probe=document.createElement('canvas');
+    probe.width=probe.height=256;
+    const ctx=probe.getContext('2d');
+    ctx.drawImage(layer,0,0,256,256);
+    const rgba=ctx.getImageData(0,0,256,256).data;
+    const c=Math.cos(angle),s=Math.sin(angle);
+    let l=0,r=0,b=0,t=0;
+    for(let i=0;i<256*256;i++){
+      if(rgba[4*i+3]<128)continue;
+      const u=(127.5-(i>>8))*h*k/256,v=((i&255)-127.5)*w*k/256;
+      const x=c*u-s*v,y=s*u+c*v;
+      l=Math.min(l,x);r=Math.max(r,x);t=Math.min(t,y);b=Math.max(b,y);
+    }
+    const ports=jets[id].map(([x,y,d])=>[(h/2-y)*k,(x-w/2)*k,d*k]);
+    return {layer,l,r,t,b,width:w*k,height:h*k,ports};
+  }
+  function showcase(canvas,id,animated=true){
+    const c=canvas.getContext('2d'),color=dyes[id],{width:w,height:h}=canvas;
+    const angle='AGHK'.includes(id)?-.38:-.25;
+    let frame,stop=false,view;
+    function paint(ms){
+      if(stop||!canvas.isConnected)return;
+      const time=animated?ms*.001:0,{layer,l,r,t,b}=view;
+      const scale=Math.min(w*.68/(r-l),h*.76/(b-t));
+      c.clearRect(0,0,w,h);
+      c.save();c.translate(w*.521-scale*(l+r)/2,h*.47-scale*(b+t)/2+Math.sin(time)*h/150);
+      c.rotate(angle+.018*Math.sin(.65*time));c.scale(scale,scale);
+      c.save();c.globalCompositeOperation='lighter';
+      for(const [x,y,width] of view.ports){
+        c.save();c.translate(x,y);
+        const reach=33+width+Math.sin(time*7+y)*1.6;
+        const trail=c.createLinearGradient(-reach,0,0,0);
+        trail.addColorStop(0,color+'00');trail.addColorStop(.55,color+'33');trail.addColorStop(.8,color+'be');trail.addColorStop(1,'#f5ffff');
+        c.fillStyle=trail;
+        for(let k=1;k<=3;k++){
+          const radius=width*k*.32;
+          c.globalAlpha=1/(k*k);c.beginPath();c.moveTo(0,-radius);
+          c.quadraticCurveTo(-reach*.21,0,-reach,0);
+          c.quadraticCurveTo(-reach*.21,0,0,radius);c.fill();
+        }
+        c.globalAlpha=.86;c.fillRect(-reach,0,reach,.21);
+        for(let n=0;n<13;n++){
+          const f=(n*.237+time*.87)%1;
+          c.globalAlpha=(1-f)*.72;c.fillRect(-reach*f,Math.sin(n*7+y)*width*(.43+f),.6+f*3,.11);
+        }
+        c.globalAlpha=.6;c.scale(1,.62);glow(c,-width,0,width*2.8,color,.75);c.restore();
+      }
+      c.restore();
+      c.save();c.rotate(Math.PI/2);c.imageSmoothingQuality='high';
+      c.drawImage(layer,-view.width/2,-view.height/2,view.width,view.height);c.restore();
+      c.globalCompositeOperation='lighter';
+      for(const [x,y,width] of view.ports){
+        glow(c,x,y,width*2.15,color,.75);
+        c.save();c.translate(x,y);c.rotate(-angle);c.scale(4,.13);
+        glow(c,0,0,width,color,.59);c.restore();
+      }
+      c.restore();
+      if(animated)frame=requestAnimationFrame(paint);
+    }
+    c.clearRect(0,0,w,h);
+    original(id).then(im=>{
+      if(stop)return;
+      if(!im)return preview(canvas,id,false,Math.min(w,h)*.8);
+      canvas.dataset.art=id+' '+im.width+'x'+im.height;
+      view=displayHull(id,angle,im);paint(0);
+    });
+    return ()=>{stop=true;cancelAnimationFrame(frame)};
+  }
+  return {sky,ship,preview,thumbnail,showcase,size,contact};
 })();

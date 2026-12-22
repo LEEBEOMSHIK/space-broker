@@ -251,11 +251,13 @@ const OrbitFeedback=(()=>{
               const m=boss.cast?.shift;
               const preview=!m&&boss.cast?.preview;
               const absorbing=!boss.shieldBroken&&boss.age-boss.absorbedAt<.22;
-              const hint=preview?'previewC':m&&!m.safe&&!m.outside?'shiftC':d.open?'bossExposed':
+              const pulse=boss.counter&&!boss.counter.fired?boss.counter:null;
+              const signal=swift&&HybridFlight.passSignal(b,p,recharge,burst);
+              const hint=pulse?pulse.kind:signal?.go?'passNow':signal?.hold&&!m&&!preview?'passWait':preview?'previewC':m&&!m.safe&&!m.outside?'shiftC':d.open?'bossExposed':
                 m?.safe?'holdC':boss.design==='C'&&boss.cast?.sign<0?'bossRepel':'counter'+boss.design;
-              const left=preview?preview.left:m?.remaining;
+              const left=pulse?pulse.left:preview?preview.left:m?.remaining;
               const clock=left>0?'   '+(Math.ceil(left*10-1e-7)/10).toFixed(1)+'s':'';
-              const ink=preview?amber:d.open||m?.safe?cyan:m?red:white;
+              const ink=pulse||signal?.hold||preview?amber:signal?.go||d.open||m?.safe?cyan:m?red:white;
               const held=boss.misses>=2&&!boss.shieldBroken;
               const tier=m?.pulses===1?m.multiplier:
                 (preview||m&&!m.pulses)?Math.min(3,(boss.misses||0)+1):1;
@@ -299,7 +301,7 @@ const OrbitFeedback=(()=>{
     text(OrbitNav.velocity(speed).toFixed(2)+' km/s',left+59,base-12,15,white,'center',95);
     ring(c,left+119,base-34,17,brass);c.fillStyle='#071322';c.fill();
     text(id,left+119,base-34,18,tint,'center',25);
-    text(tr('hull'+id),left+144,base-50,15,white,'left',78);
+    text(s.ram?tr('hyRam',{n:s.ram.loss}):tr('hull'+id),left+144,base-50,15,s.ram?red:white,'left',78);
     text(p.hull+'%',left+277,base-50,16,hull,'right',54);
     bar(left+144,base-37,131,6,p.hull/100,1,hull);
     text(key('Shift'),left+144,base-16,11,hot,'left',32);

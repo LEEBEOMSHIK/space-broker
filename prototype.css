@@ -465,3 +465,6 @@ html,body{margin:0;height:100%;overflow:hidden}
 #shipBench div{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0}
 #shipBench button{font-size:12px;padding:6px 10px}
 #shipBench small{color:#c5d9e1}
+
+#pauseVisibility{grid-column:1/-1;display:flex;align-items:center;justify-content:space-between;gap:8px}
+#pauseVisibility b{color:#ffd883}

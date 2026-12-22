@@ -10,10 +10,11 @@ const FlagshipModels=(()=>{
   const atlases=new Map();
   // The reference sheets supply only UV samples on raised, articulated hull
   // surfaces. No background or image planes are in the scene.
-  function preload(){
+  function preload(design){
     if(typeof Image==='undefined')return Promise.resolve();
     return Promise.all(['A-crescent','B-citadel','C-occultation'].map(file=>{
       const id=file[0];
+      if(design&&id!==design)return;
       if(atlases.has(id))return atlases.get(id).ready;
       const sheet={};atlases.set(id,sheet);
       sheet.ready=new Promise(resolve=>{
@@ -502,12 +503,13 @@ const FlagshipModels=(()=>{
     const flash=e.pulse,elapsed=flash?e.age-flash.at:1;
     const hit=flash?ease(elapsed/.044)*(1-ease((elapsed-.044)/.26)):0;
     const side=sign*(a.step%2?-1:1);
-    const interval=pattern==='barrage'?(rage?.29:.42):pattern==='wings'?.31:.34;
+    const interval=a.interval??(pattern==='barrage'?(rage?.29:.42):pattern==='wings'?.31:.34);
     const beat=dt+(pattern==='strike'?.62:0)-interval*a.step;
     const ready=e.cast?ease(1+beat/(a.step?interval:pattern==='strike'?a.warn-.62:a.warn)):0;
     const bearing=a.heading-(a.facing??e.angle);
     const turn=Math.atan2(Math.sin(bearing),Math.cos(bearing));
-    const pose={pattern,weight,charge:charge*weight,side,ready,flash,elapsed,hit,spin:0,spread:0,aim:0,kick:0};
+    const pose={pattern,weight,charge:charge*weight,side,ready,flash,elapsed,hit,spin:0,spread:0,aim:0,kick:0,
+      paired:a.cross&&a.step===0};
     if(pattern==='sweep'){
       const progress=saturate(dt/(rage?1.24:1.48));
       pose.aim=(turn+sign*(rage?.91:.68)*(2*progress-1))*ease(age/(a.warn*.86))*weight;
@@ -532,7 +534,7 @@ const FlagshipModels=(()=>{
     if(!p)return [x,y,a];
     const name=part.name,s=name.endsWith('-1')?-1:1;
     const recoil=p.flash?.side===s?p.hit:0;
-    const load=p.side===s?p.ready:0;
+    const load=p.paired||p.side===s?p.ready:0;
     if(id==='A'){
       const sweep=p.pattern==='sweep';
       if(name.startsWith('talon')){
@@ -578,6 +580,52 @@ const FlagshipModels=(()=>{
       const [dx,dy,a]=jointMotion(e.design||'A',part,t,pose);
       callback(part,dx/100,dy/100,a);
     }
+  }
+  // Fit overlapping discs to the solid deck of each rigid part once. A single
+  // bounding sphere would close the crescent and the gaps between the petals.
+  // Keep this independent of textures, canvas resolution and load order.
+  const contacts=new WeakMap();
+  function deck(part){
+    if(contacts.has(part))return contacts.get(part);
+    const n=96,scale=32,mid=n/2,grid=new Float32Array(n*n);
+    for(const [face,,,underside] of part.mesh){
+      if(underside)continue;
+      for(let j=2;j<face.length;j++){
+        const [a,b,c]=[face[0],face[j-1],face[j]];
+        const u=b[0]-a[0],v=b[1]-a[1],s=c[0]-a[0],t=c[1]-a[1],det=u*t-s*v;
+        if(det<=0)continue;
+        const x0=Math.ceil(scale*Math.min(a[0],b[0],c[0])),x1=scale*Math.max(a[0],b[0],c[0]);
+        const y0=Math.ceil(scale*Math.min(a[1],b[1],c[1])),y1=scale*Math.max(a[1],b[1],c[1]);
+        for(let y=y0;y<=y1;y++)for(let x=x0;x<=x1;x++){
+          const dx=x/scale-a[0],dy=y/scale-a[1],m=dx*t-dy*s,k=dy*u-dx*v;
+          if(m>=0&&k>=0&&m+k<=det)grid[(mid+y)*n+mid+x]=n;
+        }
+      }
+    }
+    // Two distance-transform passes give the inscribed radius at each sample.
+    for(const dir of [1,-1])for(let i=dir>0?n+1:grid.length-n-2;i>n&&i<grid.length-n-1;i+=dir){
+      if(grid[i])grid[i]=Math.min(grid[i],grid[i-dir]+1,grid[i-dir*n]+1,
+        grid[i-dir*n-1]+Math.SQRT2,grid[i-dir*n+1]+Math.SQRT2);
+    }
+    const candidates=[],discs=[];
+    for(let i=0;i<grid.length;i++)if(grid[i]>=2){
+      candidates.push({x:(i%n-mid)/scale,y:(Math.floor(i/n)-mid)/scale,r:(grid[i]-.55)/scale});
+    }
+    candidates.sort((a,b)=>b.r-a.r);
+    for(const o of candidates){
+      if(!discs.some(d=>Math.hypot(o.x-d.x,o.y-d.y)+o.r<=d.r+.035))discs.push(o);
+    }
+    contacts.set(part,discs);
+    return discs;
+  }
+  function collisionParts(e){
+    const result=[],c=Math.cos(e.angle),s=Math.sin(e.angle);
+    each(e,(part,x,y,a)=>{
+      const cx=e.x+e.r*(c*x-s*y),cy=e.y+e.r*(s*x+c*y);
+      const u=e.r*Math.cos(e.angle+a),v=e.r*Math.sin(e.angle+a);
+      for(const o of deck(part))result.push({x:cx+u*o.x-v*o.y,y:cy+v*o.x+u*o.y,r:o.r*e.r});
+    },attackPose(e));
+    return result;
   }
   function overhead(c,e,pose=attackPose(e.frozenPose?{...e,...e.frozenPose}:e)){
     each(e,(part,x,y,a)=>{
@@ -689,5 +737,5 @@ const FlagshipModels=(()=>{
     }
     c.restore();
   }
-  return {model,each,overhead,spatial,preload,outlets,exhaust,attackPose};
+  return {model,each,overhead,spatial,preload,outlets,exhaust,attackPose,collisionParts};
 })();

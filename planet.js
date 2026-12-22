@@ -412,6 +412,31 @@ const PlanetSurface = (() => {
   const valleyMesh=SceneGraphics?.build([...valley,...outcrops]);
   // Walking streams the same height field past the local landing chart.
   const tiles=new Map(),tileSize=48;
+  // Generate cover for the entire patrol before the camera visits a tile.
+  // Enemies, resource placement, weapons and wheels must see the same rocks.
+  const patrolBounds={left:-74,right:126,front:7.6,back:207.6};
+  const patrolCover=[],patrolRocks=new Map();
+  function sectorRocks(i,j,polygons,rocks){
+    for(let n=0;n<18;n++){
+      const x=(i+noise(i*19+n,j))*tileSize,y=(j+noise(j*23+n,i+41))*tileSize;
+      if((x>=-65&&x<=114&&y>=-63&&y<=63)||Math.abs(y-creek(x))<3)continue;
+      const r=.25+noise(i+n,j+27)**3*2.2,h=r*(.6+noise(j,n));
+      rock(polygons,x,y,height(x,y),r,h,[118,88,79],n+j);
+      if(r>.62)rocks.push({x,y,r:r*.78,h});
+    }
+  }
+  for(let i=-2;i<=2;i++)for(let j=0;j<=4;j++){
+    const out=[];
+    sectorRocks(i,j,out,boulders);
+    patrolRocks.set(i+','+j,out);
+    for(const f of out)patrolCover.push(f);
+  }
+  for(let i=-20;i<33;i++)for(let j=0;j<53;j++){
+    if(i>=-19&&i<31&&j<19)continue;
+    const a=corner(i,j),b=corner(i+1,j),c=corner(i+1,j+1),d=corner(i,j+1);
+    const add=(x,y,z)=>patrolCover.push({p:[x,y,z]});
+    bankPatch(a,b,c,add);bankPatch(a,c,d,add);
+  }
   function nearbyTiles(x,y){
     const cx=Math.floor(x/tileSize),cy=Math.floor(y/tileSize),reuse=[];
     for(const [key,tile] of tiles)if(Math.abs(cx-tile.i)>2||Math.abs(cy-tile.j)>2){
@@ -430,13 +455,8 @@ const PlanetSurface = (() => {
         const y0=creek(a);if(y0<j*tileSize||y0>=(j+1)*tileSize)continue;
         waterStrip(polygons,a);
       }
-      for(let n=0;n<18;n++){
-        const x=(i+noise(i*19+n,j))*tileSize,y=(j+noise(j*23+n,i+41))*tileSize;
-        if((x>=-65&&x<=114&&y>=-63&&y<=63)||Math.abs(y-creek(x))<3)continue;
-        const r=.25+noise(i+n,j+27)**3*2.2,h=r*(.6+noise(j,n));
-        rock(polygons,x,y,height(x,y),r,h,[118,88,79],n+j);
-        if(r>.62)rocks.push({x,y,r:r*.78,h});
-      }
+      if(patrolRocks.has(key))polygons.push(...patrolRocks.get(key));
+      else sectorRocks(i,j,polygons,rocks);
       tiles.set(key,{i,j,polygons,rocks,mesh:SceneGraphics?.build(polygons,reuse.pop())});
     }
     return tiles.values();
@@ -781,7 +801,7 @@ const PlanetSurface = (() => {
     const sub=(a,b)=>a.map((v,i)=>v-b[i]);
     const cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
     const dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
-    for(const face of (arena?[...arena.cover,...fixtures]:[...faces,...props,...fixtures])){
+    for(const face of (arena?[...arena.cover,...fixtures]:[...faces,...props,...patrolCover,...fixtures])){
       if(face.mat===5)continue; // Water surface
       const points=face.p,a=points[0];
       for(let i=2;i<points.length;i++){
@@ -849,20 +869,131 @@ const PlanetSurface = (() => {
   }
   // Test the projected suit, including airborne and falling enemies. World Y
   // alone cannot say which enemy is between the camera and the player.
-  function coverPilot(b,p,g,right,up,front){
+  function coverPilot(b,p,g,right,up,front,fades){
     const s=b?.swarm;
     if(!s||b.mode!=='combat')return false;
     const z=height(p.x,p.y)+(g.jump||0)+(g.deckLift||0)+.94;
     function overlaps(e){
       const x=e.x-p.x,y=e.y-p.y;
       if(x*x+y*y>49)return false;
-      const radius=e.chief?3.5:e.small?1.32:1.82;
-      if(Math.abs(x*right[0]+y*right[1])>radius)return false;
-      const dz=height(e.x,e.y)+(e.z||e.suspended||0)+(e.throwZ||0)+.66-z;
-      return x*front[0]+y*front[1]+dz*front[2]<radius &&
-        Math.abs(x*up[0]+y*up[1]+dz*up[2])<radius+.48;
+      const scale=e.scale??1;
+      // Include extended claws and weapon reach in the broad phase. Only a
+      // real overlap in the shared depth buffer can colour a suit pixel.
+      const radius=(e.chief?2.65:e.small?.56:1.04)*scale;
+      const center=e.chief?1.05+(e.slam?1.52*GasForms.guardianLift(e):0):e.small?.38:e.type==='steam'?1.6:.66;
+      const dz=height(e.x,e.y)+(e.z||e.suspended||0)+(e.throwZ||0)+center*scale-z;
+      const depth=x*front[0]+y*front[1]+dz*front[2];
+      const lateral=x*right[0]+y*right[1];
+      const vertical=x*up[0]+y*up[1]+dz*up[2];
+      // Distance to the projected torso segment, including the nearest side
+      // of a large shell whose centre may still be behind the player.
+      const gap=Math.hypot(lateral,Math.max(0,Math.abs(vertical)-.65));
+      const edge=Math.min(radius+(e.chief?2.4:.46)-gap,radius-depth);
+      if(edge<=0)return false;
+      if(fades){
+        const t=clamp(edge/(.46+radius*.49),0,1);
+        // Zero defers the guardian for the silhouette pass at full opacity.
+        fades.set(e,e.chief?0:.84*t*t*(3-2*t));
+      }
+      return true;
     }
-    return b.enemies.some(overlaps)||!!s.falling?.some(overlaps);
+    if(!fades)return b.enemies.some(overlaps)||!!s.falling?.some(overlaps)||!!b.slo?.guards?.some(overlaps);
+    b.enemies.forEach(overlaps);
+    s.falling?.forEach(overlaps);
+    b.slo?.guards?.forEach(overlaps);
+    return fades.size>0;
+  }
+  // Fade the locator out as the camera approaches. The close view relies on
+  // ordinary depth testing, even when a boss passes in front of the camera.
+  function locatorStrength(depth,focus,h){
+    if(depth<=.25)return 0;
+    const size=2*focus/(depth*h);
+    const t=clamp((.26-size)/.11,0,1);
+    return t*t*(3-2*t);
+  }
+  // Intersect the depth-tested suit with the nearer enemy layer. No tint on
+  // exposed clothing, scenery, or enemies that are behind the pilot.
+  let hiddenSuit;
+  const rimOffsets=Array.from({length:8},(_,i)=>[Math.cos(i*tau/8),Math.sin(i*tau/8)]);
+  function captureOcclusion(w,h,locator){
+    const layer=SceneGraphics.canvas,scaleX=layer.width/w,scaleY=layer.height/h;
+    // Both masks use the same physical pixel grid, including on high-DPI screens.
+    const side=Math.ceil(6.6*locator.r*Math.max(scaleX,scaleY));
+    const x=Math.round(locator.center[0]*scaleX-side/2);
+    const y=Math.round(locator.center[1]*scaleY-side/2);
+    if(!hiddenSuit||hiddenSuit.suit.canvas.width<side){
+      const make=()=>{
+        const canvas=document.createElement('canvas');
+        canvas.width=canvas.height=Math.ceil(side/128)*128;
+        return canvas.getContext('2d');
+      };
+      hiddenSuit={suit:make(),outline:make()};
+    }
+    const {suit,outline}=hiddenSuit;
+    const crop=target=>target.drawImage(layer,x,y,side,side,0,0,side,side);
+    suit.clearRect(0,0,side,side);
+    crop(suit);
+    return ()=>{
+      // Outline the pose before clipping it, so a passing claw cannot draw a
+      // false seam across the pilot. The dark edge separates mint from flares.
+      const unit=clamp(layer.height/756,.8,3);
+      const coat=color=>{
+        suit.globalCompositeOperation='source-in';
+        suit.fillStyle=color;
+        suit.fillRect(0,0,side,side);
+        suit.globalCompositeOperation='source-over';
+      };
+      const rim=(radius,color)=>{
+        coat(color);
+        for(const [dx,dy] of rimOffsets)
+          outline.drawImage(suit.canvas,0,0,side,side,dx*radius,dy*radius,side,side);
+      };
+      outline.clearRect(0,0,side,side);
+      rim(3.1*unit,'#022337');
+      rim(1.65*unit,'#92fff3');
+      const cyan=suit.createLinearGradient(0,side*.34,0,side*.66);
+      cyan.addColorStop(0,'#1ddfcb');
+      cyan.addColorStop(.5,'#00bdb7');
+      cyan.addColorStop(1,'#007c91');
+      coat(cyan);
+      outline.drawImage(suit.canvas,0,0,side,side,0,0,side,side);
+      outline.globalCompositeOperation='destination-in';
+      crop(outline);
+      outline.globalCompositeOperation='source-over';
+      locator.paint=ctx=>{
+        ctx.save();
+        ctx.globalAlpha=.96*locator.opacity;
+        ctx.drawImage(outline.canvas,0,0,side,side,x/scaleX,y/scaleY,side/scaleX,side/scaleY);
+        ctx.restore();
+      };
+    };
+  }
+  // Keep the same foreground transparency under bright trails. Sample the
+  // composed scene (including the boss), never a cut-out of the player.
+  let contactPatch;
+  function softenTrails(ctx,{center,r,opacity}){
+    const side=224,size=3.8*r,x=center[0]-size/2,y=center[1]-size/2;
+    if(!contactPatch){
+      const canvas=document.createElement('canvas');
+      canvas.width=canvas.height=side;
+      const brush=canvas.getContext('2d');
+      const half=side/2;
+      const mask=brush.createRadialGradient(half,half,0,half,half,half);
+      mask.addColorStop(0,'#000d');mask.addColorStop(.38,'#000b');
+      mask.addColorStop(1,'#0000');
+      contactPatch={brush,mask};
+    }
+    const {brush,mask}=contactPatch;
+    const m=ctx.getTransform();
+    brush.clearRect(0,0,side,side);
+    brush.drawImage(ctx.canvas,x*m.a+m.e,y*m.d+m.f,size*m.a,size*m.d,0,0,side,side);
+    brush.globalCompositeOperation='destination-in';
+    brush.fillStyle=mask;brush.fillRect(0,0,side,side);
+    brush.globalCompositeOperation='source-over';
+    return out=>{
+      out.save();out.globalAlpha=opacity;
+      out.drawImage(brush.canvas,x,y,size,size);out.restore();
+    };
   }
   function render(ctx,p,g,landing,sites,items,home,time,w,h,kit,orbitFrame=null,pilot=null){
     const contacts=[];
@@ -985,11 +1116,19 @@ const PlanetSurface = (() => {
       queue.push({d,xy,world,bayUV,soil:(face.mat===1||regional&&d<520)&&verts.length===3&&world.every(v=>transform(v)[2]>.25),color:'rgb('+rgb.join(',')+')'});
     }
     const gpu=SceneGraphics?.available;
-    const leader=g.gasBattle?.swarm?.chief;
-    const foreground=!first&&!landing&&!g.conversation&&(
-      (leader&&Math.hypot(leader.x-p.x,leader.y-p.y)<7.4)||
-      coverPilot(g.gasBattle,p,g,right,up,front));
-    let pilotFaces;
+    const mode=typeof Origin==='undefined'?'fade':Origin.settings.visibility;
+    let locator;
+    if(gpu&&mode!=='off'&&!first&&!landing&&!g.conversation&&g.gasBattle?.mode==='combat'){
+      const target=[p.x,p.y,height(p.x,p.y)+g.jump+(g.deckLift||0)+1];
+      const center=transform(target);
+      const opacity=locatorStrength(center[2],focus,h);
+      const fades=mode==='tint'?null:new Map();
+      if(opacity>0&&coverPilot(g.gasBattle,p,g,right,up,front,fades)){
+        if(fades)for(const [actor,strength] of fades)fades.set(actor,strength*opacity);
+        const bossMask=fades&&Array.from(fades.keys()).some(e=>e.chief);
+        locator={center:screen(center),r:focus/center[2],opacity,fades,bossMask};
+      }
+    }
     const vent=FieldKit.vent,ventZ=height(vent.x,vent.y)+.48;
     const collecting=kit?.flow&&kit.intake;
     let nozzle;
@@ -1111,6 +1250,11 @@ const PlanetSurface = (() => {
       else if(landing)SceneGraphics.draw(groundMesh);
       else {for(const tile of groundTiles)SceneGraphics.draw(tile.mesh);SceneGraphics.draw(baseRocks)}
       if(!arena)SceneGraphics.draw(kitMesh);
+      let drawEnemies;
+      const drawLens=battle=>{
+        if(battle.swarm?.crew?.major==='well')
+          SceneGraphics.battleAir?.(battle,eye,right,up,front,focus*scale,transform,height);
+      };
       if(g.gasBattle){
         const battle=g.gasBattle;
         if(battle.cabin)BankCabin.draw(battle.cabin,eyeZ);
@@ -1118,8 +1262,8 @@ const PlanetSurface = (() => {
         // Keep the dust behind targets, the gravitational lens behind the pilot.
         const major=battle.swarm?.crew?.major;
         if(major&&major!=='well')SceneGraphics.battleAir?.(battle,eye,right,up,front,focus*scale,transform,height);
-        GasForms.draw(battle);
-        if(major==='well')SceneGraphics.battleAir?.(battle,eye,right,up,front,focus*scale,transform,height);
+        drawEnemies=GasForms.draw(battle,undefined,locator?.fades||!!locator);
+        if(!locator)drawLens(battle);
       }
       if(g.trike)SloTrike.render(g.trike);
       if(g.crawler)SloCrawler.render(g.crawler);
@@ -1153,7 +1297,7 @@ const PlanetSurface = (() => {
         const mesh=t.kind==='ore'?oreMesh:(t.hp?uploadDrone:uploadWreck)(droneModel(t.hp));
         SceneGraphics.draw(mesh,xyz,[size,size,size],pitch,bank,yaw,light);
       }
-      if(!landing&&!g.conversation){
+      if(!landing&&!g.conversation&&!g.trike?.riding){
         const captured=!first&&!kit?.fx&&typeof SloSprint!=='undefined'&&SloSprint.player(g);
         const yaw=kit?.fx?.yaw??(first?g.yaw:g.facing+(captured?captured.offset*captured.blend:0));
         const pose=[first,Math.round(g.stride*5),Math.round(g.speed*2),Math.round((kit?.fx?.pitch??kit?.aimPitch??g.tilt)*36),g.jump>.03,kit?.tool,kit?.meleeId,kit?.fx?.variant,kit?.coil,kit?.heavySelected,kit?.ranged,Math.round((kit?.fx?.life||0)*(kit?.fx?.tool===0?120:45)),Math.round(Math.min(kit?.fx?.contactAge||0,.20)*45),kit?.fx?.bites,kit?.fx?.socketTarget?.map(v=>Math.round(v*40)).join('/')].join(',');
@@ -1202,11 +1346,11 @@ const PlanetSurface = (() => {
         }
         else if(cloth)cloth.solver.sleep(time);
         if(!first)drawReplays(g,kit);
-        // Keep the posed pilot in front of the guardian and its effects.
         const charged=battle?.swarm?.personal&&PersonalArms.finishReady(battle);
-        if(foreground||(charged&&!first)){
+        if((locator&&(mode==='tint'||locator.bossMask))||(charged&&!first)){
           ctx.drawImage(SceneGraphics.canvas,0,0,w,h);
-          SceneGraphics.clearLayer(!foreground);
+          // Isolate colour for the aura, retaining ALL world depth.
+          SceneGraphics.clearLayer(true);
         }
         if(charged){
           const age=4-(battle.swarm.personal.readyUntil-battle.time),id=battle.swarm.crew.major;
@@ -1216,6 +1360,15 @@ const PlanetSurface = (() => {
             if(q[2]>.25)suitGlow(ctx,battle,w,h,screen(q),focus/q[2],id,age);
           }
         }else SceneGraphics.draw(suitMesh,origin,[1,1,1],0,0,yaw);
+        if(locator){
+          const tint=(mode==='tint'||locator.bossMask)?captureOcclusion(w,h,locator):null;
+          ctx.drawImage(SceneGraphics.canvas,0,0,w,h);
+          SceneGraphics.clearLayer(true);
+          // In mixed crowds sample the opaque guardian before any faded mobs.
+          if(mode==='tint'){drawEnemies();tint()}
+          else SceneGraphics.fadeHostiles(locator.fades,drawEnemies,tint);
+          drawLens(battle);
+        }
       }
       if(landing)SceneGraphics.glowPass(()=>{
         drawLandingJets(g,worldPart,time);drawDownwash(g,eye,right,up);
@@ -1234,7 +1387,7 @@ const PlanetSurface = (() => {
         const pull=collecting&&kit.module==='gas'&&!kit.intake.ambient?clamp(kit.flow*5,0,1):0;
         SceneGraphics.drawVent([vent.x,vent.y,ventZ],nozzle,pull,kit.region?.ventK<140);
       }
-      if(!foreground)ctx.drawImage(SceneGraphics.canvas,0,0,w,h);
+      ctx.drawImage(SceneGraphics.canvas,0,0,w,h);
     }else{
     if(villageInView)RiverVillage.life(time,villageHeight,(name,pos,size,pitch,yaw,roll=0)=>{
       const c=Math.cos(yaw),s=Math.sin(yaw),cp=Math.cos(pitch),sp=Math.sin(pitch),cr=Math.cos(roll),sr=Math.sin(roll);
@@ -1247,12 +1400,8 @@ const PlanetSurface = (() => {
     if(!first&&!landing)drawReplays(g,kit,submit);
     if(g.trike)SloTrike.render(g.trike,submit);
     if(g.crawler)SloCrawler.render(g.crawler,submit);
-    if(foreground){
-      const suit=[],start=queue.length;
-      astronaut(suit,p,g,kit);
-      for(const face of suit)submit(face);
-      pilotFaces=queue.splice(start).sort((a,b)=>b.d-a.d);
-    }else if(!landing&&!g.conversation)astronaut(detail,p,g,kit);
+    // The canvas renderer sorts the suit together with the scene.
+    if(!landing&&!g.conversation&&!g.trike?.riding)astronaut(detail,p,g,kit);
     if(g.surfaceProbe&&!g.sensorView){
       const q=g.surfaceProbe;
       for(const f of ScoutProbes.geometry(q.type,q.working,true))submit({...f,p:f.p.map(v=>
@@ -1313,31 +1462,9 @@ const PlanetSurface = (() => {
     }
     if(g.gasBattle){
       const battlePoint=v=>{const q=transform(v);return q[2]>.25?screen(q):null};
-      GasDefense.overlay(ctx,g.gasBattle,battlePoint,h,[eyeX,eyeY,eyeZ]);
-      if(foreground){
-        ctx.save();
-        if(gpu){
-          const layer=SceneGraphics.canvas;
-          const center=transform([p.x,p.y,height(p.x,p.y)+g.jump+(g.deckLift||0)+1]);
-          const [cx,cy]=screen(center),r=focus/Math.max(.25,center[2]);
-          const half=Math.max(.18*h,4.6*r),x=cx-half,y=cy-half,size=half*2;
-          // Mask follows the posed suit and weapon. A dark keyline separates
-          // white armour from the highlights on ice and on friendly effects.
-          const paint=()=>ctx.drawImage(layer,x*layer.width/w,y*layer.height/h,
-            size*layer.width/w,size*layer.height/h,x,y,size,size);
-          ctx.shadowColor='#031020';ctx.shadowBlur=clamp(r*.24,6,22);paint();
-          ctx.shadowColor='#05121e';ctx.shadowBlur=clamp(r*.085,3,9);paint();
-          ctx.shadowColor=g.gasBattle.swarm.personal?.finish?'#ffda82':'#bdffff';
-          ctx.shadowBlur=clamp(.044*r,1.6,5);paint();
-        }else{
-          for(const {xy,color} of pilotFaces){
-            ctx.fillStyle=color;ctx.beginPath();ctx.moveTo(...xy[0]);
-            for(let i=1;i<xy.length;i++)ctx.lineTo(...xy[i]);
-            ctx.closePath();ctx.fill();
-          }
-        }
-        ctx.restore();
-      }
+      const soften=locator?.fades&&!locator.bossMask&&softenTrails(ctx,locator);
+      const relief=locator&&(out=>{if(soften)soften(out);locator.paint?.(out)});
+      GasDefense.overlay(ctx,g.gasBattle,battlePoint,h,[eyeX,eyeY,eyeZ],relief);
       if(!first)GasDefense.shieldImpact(ctx,g.gasBattle,battlePoint);
       return;
     }
@@ -1711,5 +1838,5 @@ const PlanetSurface = (() => {
     }
     return objects;
   }
-  return {name:'슬로',setArena,get arena(){return arena},start,look,walk,walkable,descend,render,coverPilot,entryHalo,overheadObjects,height,landingHeight:villageHeight,creek,fieldLabelRange,unsafeLanding,solidRock,exitPoint,traceEnd,createCoverTrace,clearSight,oreContact,updateCollectionCamera};
+  return {name:'슬로',patrolBounds,setArena,get arena(){return arena},start,look,walk,walkable,nearbyRocks:(x,y,r)=>boulders.filter(o=>o.h>.27&&Math.hypot(x-o.x,y-o.y)<o.r+r),descend,render,coverPilot,entryHalo,overheadObjects,height,landingHeight:villageHeight,creek,fieldLabelRange,unsafeLanding,solidRock,exitPoint,traceEnd,createCoverTrace,clearSight,oreContact,updateCollectionCamera};
 })();

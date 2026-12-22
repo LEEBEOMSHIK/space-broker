@@ -298,6 +298,14 @@ const OrbitAudio=(()=>{
         }
         return true;
       }
+      if(craft==='A'&&id==='rush'&&side?.cutter){
+        // A short low ignition, then split the two blades across the stereo field.
+        layer('impact',.81,.44,0,0);
+        layer('rush',1.28,.56,.009,-.86);
+        layer('rush',1.06,.48,.032,.86);
+        layer('shear',1.49,.32,.059,0);
+        duck(.57,t,.12);return true;
+      }
       layer(name,pair?.[0]||1,level*(pair ? .89 : 1),0);
       if(pair)layer(pair[1],pair[2],level*.33,pair[3]);
       duck(dip,t);return true;

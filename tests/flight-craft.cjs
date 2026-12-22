@@ -136,7 +136,10 @@ test('all eleven frames take collapse damage in red even during a timed slide, b
 test('a side jet earns a collapse counter only by crossing into the actual aperture',()=>{
   const {e,p,b,s,step}=maneuverDuel('G'),h=e.cast.collapse;
   while(h.left>.14)step();
-  p.x=e.x-300;p.y=e.y+168;step();
+  const radius=(h.inner+h.outer)/2;
+  p.a=h.bearing-h.half-.055;
+  p.x=e.x+radius*Math.cos(p.a);
+  p.y=e.y+radius*Math.sin(p.a);step();
   assert.equal(h.safe,false);
   C.maneuver(b,p,1,mute);
   while(!h.fired)step();
@@ -277,6 +280,23 @@ test('the echo locks both orbital flanks, leaves two gaps and hits only once at 
     assert.equal(h.inside,hit);
     assert.equal(p.hull,hit?100-C.damage(b,44):100);
   }
+});
+
+test('both C counter trails originate at its single muzzle',()=>{
+  const {p,b,e,s,step}=maneuverDuel('C');
+  C.maneuver(b,p,0,mute);
+  interceptBolt(s,p,e,step);
+  b.fire(p,mute);
+  assert.equal(b.returnArc.ports.length,1);
+  s.move=null; // Isolate the return trails from the brake effect.
+  const origins=[];
+  let start;
+  const ctx={save(){},restore(){},beginPath(){},arc(){},stroke(){},lineTo(){},fillRect(){},
+    createRadialGradient(){return {addColorStop(){}}},
+    moveTo(x,y){start=[x,y]},quadraticCurveTo(){origins.push(start)}};
+  C.paint(ctx,b,p,(x,y)=>({x,y,k:1}));
+  const {x,y}=b.returnArc.ports[0];
+  assert.deepEqual(origins,[[x,y],[x,y]]);
 });
 
 test('a facing brake times one hit, a late press counters, and blocked replies stop at debris',()=>{

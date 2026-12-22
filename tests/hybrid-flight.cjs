@@ -368,3 +368,74 @@ test('overlapping splash hits without vertical momentum never poison the positio
   for(let j=0;j<24;j++)H.update(s,p,true,dt,silent,b);
   assert.ok(Number.isFinite(e.x+e.y+e.z+e.vz));
 });
+
+// Disable the primary cast here to isolate the independent area warnings.
+function counterDuel(design,stage=1){
+  const {s,b,p,e}=finalWave();
+  s.overhead=true;b.craft='C';
+  Object.assign(e,{design,stage,angle:Math.PI,x:p.x-178,y:0,z:0,vx:0,vy:0,vz:0,timer:60});
+  const step=()=>H.update(s,p,true,dt,silent,b);
+  const until=condition=>{
+    for(let i=0;i<180&&!condition();i++)step();
+    assert.ok(condition());
+  };
+  return {s,b,p,e,step,until};
+}
+test('Eclipse locks a predicted bearing once and only closes the opposite flank in stage two',()=>{
+  for(const stage of [1,2]){
+    const {p,e,until,step}=counterDuel('A',stage);
+    p.vy=160;
+    until(()=>e.counter);
+    const a=e.counter;
+    assert.equal(a.kind,'pincer');assert.ok(a.heading>.45&&a.duration>=1);
+    const heading=a.heading;
+    p.vy=0;p.x=a.x-230*Math.cos(heading);p.y=a.y-230*Math.sin(heading);
+    until(()=>a.fired);
+    assert.equal(a.heading,heading);
+    const hp=p.hull;
+    assert.equal(hp<100,stage===2);
+    for(let i=0;i<10;i++)step();
+    assert.equal(p.hull,hp);
+  }
+});
+test('Citadel locks the warning center, then leaves the center clear during the second blast',()=>{
+  for(const returnInside of [true,false]){
+    const {p,e,until,s}=counterDuel('B',2);
+    until(()=>e.counter);
+    const a=e.counter;
+    assert.equal(a.kind,'purge');
+    p.x=a.x+a.outer+12;
+    until(()=>e.counter?.kind==='rim');
+    assert.equal(p.hull,100);assert.equal(e.counter.x,a.x);
+    if(returnInside)p.x=a.x+100;
+    until(()=>e.counter.fired);
+    assert.equal(p.hull===100,returnInside);
+    assert.equal(s.enemies.length,1);
+  }
+});
+test('switching out of overhead combat clears the announced counter',()=>{
+  const {e,s,p,step,until}=counterDuel('B');
+  until(()=>e.counter);
+  H.switchMode(s,'route');step();
+  assert.equal(e.counter,undefined);
+  for(let i=0;i<120;i++)step();
+  assert.equal(p.hull,100);
+});
+test('A dash cue waits through casts, cooldowns and misalignment without changing the ship',()=>{
+  const {b,p,e}=counterDuel('C');
+  b.craft='A';p.a=Math.PI;e.x=p.x-400;e.y=p.y;
+  assert.equal(H.passSignal(b,p,0,0).go,false);
+  p.a-=Math.asin((e.r+112)/400);
+  const before={...p};
+  assert.ok(H.passSignal(b,p,0,0).go);
+  assert.deepEqual(p,before);
+  assert.ok(!H.passSignal(b,p,.1,0).go);
+  assert.equal(H.passSignal(b,p,0,.2),undefined);
+  e.cast={pattern:'gravity'};
+  assert.ok(H.passSignal(b,p,0,0).hold&&!H.passSignal(b,p,0,0).go);
+  e.cast=null;p.a+=.32;
+  assert.equal(H.passSignal(b,p,0,0).go,false);
+  p.a=Math.PI;e.design='B';e.counter={kind:'purge',left:1};
+  assert.equal(H.passSignal(b,p,0,0).go,false);
+  b.craft='I';assert.equal(H.passSignal(b,p,0,0),undefined);
+});

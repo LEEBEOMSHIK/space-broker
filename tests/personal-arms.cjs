@@ -265,6 +265,20 @@ test('a lethal time cut holds only the falling mesh, then drops its resource onc
   b.time=start+1.4;swarm.animateFalls(b);swarm.animateFalls(b);
   assert.equal(b.drops.length,1);assert.equal(b.kills,1);
 });
+test('Hunter pod and rail mobility tokens come from real hits and releases',()=>{
+  const b=setup('life',1),host=b.enemies[0];
+  b.slo={difficulty:'hard'};b.swarm.chief={};host.hp=1;
+  linkSteps(b,'fire',2);
+  assert.equal(b.swarm.crew.sporeUntil,undefined);
+  linkSteps(b,null,40);
+  assert.ok(host.hp<=0&&b.swarm.crew.sporeUntil>b.time);
+  const g=setup('gun',1);
+  g.slo={difficulty:'hard'};g.swarm.chief={};
+  linkSteps(g,'fire',20);
+  assert.equal(g.swarm.crew.railStep,undefined);
+  linkSteps(g,null,1);
+  assert.ok(g.swarm.crew.railStep.until>g.time);
+});
 test('a Nari pod rewards distinct hosts once and respects recovery after damage',()=>{
   for(const [count,recent,gain] of [[1,false,0],[3,false,3],[3,true,0]]){
     const b=setup('life',1);
@@ -513,7 +527,68 @@ test('all flail stages keep the head above ground without stretching links',()=>
     k.fx={tool:0,stage,life:1-t,duration:1,variant:'gravity',stroke:'well'};
     const {at}=surveyor.mount(b.g,k),rope=rig.flail(t,0,w,k.fx,at);
     assert.ok(at(...rope[8])[2]>=.38399);
+    if(j===0||j===100)assert.ok(at(...rope[8])[2]>.57,'carry the mass clear of the riverbank');
     for(let i=1;i<=8;i++)assert.ok(Math.abs(delta(rope[i],rope[i-1])-.89/8)<1e-6);
+  }
+});
+
+test('personal weapons load the supporting leg and settle independently of the shared kit IDs',()=>{
+  const results={};
+  for(const id of crew.ids)for(const slot of [0,1]){
+    const b=setup(id,slot),g=b.g,k=b.kit;
+    b.swarm.meleeMain=!slot;k.tool=slot;b.enemies.length=0;g.yaw=0;
+    const profile=arms.handling[id][slot];
+    let compression=0,travel=0,beforeStop;
+    for(let i=0;i<140;i++){
+      game.tick(b,{forward:i<42?1:0,side:0,run:i<42},1/60);
+      const {load,mass}=g.crewStep;
+      if(i===41){
+        assert.ok(Math.abs(mass-profile.mass)<.001,id+' '+slot);
+        // A light blade can be far forward already at the last running step.
+        // Measure travel relative to that step, not to the idle pose.
+        beforeStop=b.swarm.personal.inertia.swing;
+      }
+      if(i>=42&&i<74){
+        compression=Math.max(compression,load.sink);
+        travel=Math.max(travel,b.swarm.personal.inertia.swing-beforeStop);
+      }
+      if(i%4===0){
+        const m=surveyor.mount(g,k);
+        for(const key of ['arm','support']){
+          checkGrip(id,slot,m,key);
+          assert.ok(m[key].elbow.every(Number.isFinite));
+        }
+      }
+    }
+    const a=g.crewStep.load;
+    assert.ok(Math.hypot(a.sink,a.bias,a.check,b.swarm.personal.inertia.swing)<.012,id+' settle');
+    assert.ok(compression>0&&travel>0,id+' brake');
+    results[id+slot]={compression,travel};
+  }
+  for(const [heavy,light] of [['well0','gun0'],['wall1','time1']]){
+    assert.ok(results[heavy].compression>results[light].compression*1.5);
+    assert.ok(results[heavy].travel>results[light].travel*1.5);
+  }
+});
+test('Vega and Lumi carry momentum through a sprint stop without stretching grips or chain',()=>{
+  for(const id of ['well','time']){
+    const b=setup(id,0),g=b.g,w=b.swarm.personal;
+    b.swarm.meleeMain=true;b.kit.tool=0;b.enemies.length=0;g.yaw=0;
+    let peak=0;
+    for(let j=0;j<135;j++){
+      game.tick(b,{forward:j<38?1:0,side:0,run:j<38},1/60);
+      const {at,arm,support}=surveyor.mount(g,b.kit);
+      for(const {wrist,elbow,palmHeel} of [arm,support])
+        assert.ok(Math.abs(delta(elbow,wrist)+delta(wrist,palmHeel)-delta(elbow,palmHeel))<1e-6);
+      if(id==='well'){
+        const rope=rig.flail(0,b.time,w,null,at);
+        for(let i=1;i<rope.length;i++)assert.ok(Math.abs(delta(rope[i],rope[i-1])-.89/8)<1e-6);
+        assert.ok(at(...rope[8])[2]>.57);
+      }
+      if(j>38&&j<67)peak=Math.max(peak,w.inertia.swing);
+    }
+    assert.ok(peak>.045,id+' brake');
+    assert.ok(Math.abs(w.inertia.swing)<.015,id+' settle');
   }
 });
 
@@ -1169,4 +1244,27 @@ test('Q finisher · expiry, obstruction, miss, upgrade, and no ultimate stacking
   w.readyUntil=b.time+4;
   assert.ok(arms.castFinish(b));linkSteps(b,null,108);
   assert.equal(w.result.bonus,9);assert.equal(art.meter,21);
+});
+test('Slo Raon keeps the fourth slash and narrows only the basic opening strokes',()=>{
+  const baseline=setup('rush',0),patrol=setup('rush',0);
+  patrol.slo={};
+  for(const b of [baseline,patrol])swarm.weapons(b,{melee:true},1/60,0);
+  const a=baseline.swarm.sweep,r=patrol.swarm.sweep;
+  assert.ok(r.reach<a.reach&&r.arc<a.arc&&r.duration>a.duration);
+  assert.equal(arms.chains.rush[3][5],Math.PI);
+});
+test('Lumi recovers once for a pair of delayed hits and cannot bank excess shield',()=>{
+  const b=setup('time',0),e=b.enemies[0],s=b.swarm;
+  b.slo={};b.kit.shield=80;
+  const echo=()=>({kind:'echo',p:{x:20,y:12},z:{x:23,y:12},yaw:0,time:0,end:.1,kills:0,power:1});
+  b.time=1;
+  s.personal.shots.push(echo(),echo());
+  swarm.weapons(b,{},1/60,0);
+  assert.equal(e.hp,18);
+  assert.equal(b.kit.shield,84);
+  b.time+=2.79;crew.refraction(b,8);assert.equal(b.kit.shield,84);
+  b.time+=.02;crew.refraction(b,8);assert.equal(b.kit.shield,92);
+  b.time+=2.81;crew.refraction(b,8);assert.equal(b.kit.shield,100);
+  b.time+=2.81;e.y=19;s.personal.shots.push(echo());
+  b.kit.shield=20;swarm.weapons(b,{},1/60,0);assert.equal(b.kit.shield,20);
 });

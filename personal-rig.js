@@ -156,8 +156,9 @@ const PersonalRig=(()=>{
   }
   function sabre(shoulder,sign,pose,t,step,clock){
     const [f,l,h,roll,cant]=connected(pose.action?.fx,t,(stage,u)=>knifePair(sign,u,stage));
-    const idle=1-pulse(t,0,.13,.32)-smooth((t-.13)/.19)*(1-smooth((t-.82)/.18));
-    const sway=(.029*step*sign+.008*sin(clock*3))*idle;
+    const idle=1-smooth(t/.14)+smooth((t-.82)/.18);
+    const arm=pose.profile?.loco?.arms;
+    const sway=(sign*(.079*step+.044*(arm?.swing||0))+.008*sin(clock*3))*idle;
     const kick=pose.action?.kick||0;
     const offset=[f+sway-.046*kick,sign*(l-.27*sway),h+.44*sway];
     const record=pose.action?.take;
@@ -404,9 +405,13 @@ const PersonalRig=(()=>{
       const upper=.321+.15*(pose.profile?.rise||0),lower=upper+.084;
       const d=sub(palmHeel,socket),span=hypot(...d),aim=unit(d);
       const along=(span*span+upper*upper-lower*lower)/(2*Math.max(.001,span));
-      const wide=pose.action?.flare??(.57+.26*(pose.weaponMotion?.load||0));
+      const load=pose.profile?.loco?.load;
+      const carry=pose.action?pose.strideLoad:(pose.profile?.loco?.carry||0);
+      const support=carry*(load?.torque||0);
+      const wide=(pose.action?.flare??(.57+.26*(pose.weaponMotion?.load||0)))+
+        support*(.19*(load?.press||0)-(sign<0?.22:.085));
       // Let the off elbow trail behind the ribs as the hand opens out.
-      const pole=loose?[-.9,sign*.32,-.69]:[-.35,sign*wide,-1];
+      const pole=loose?[-.9,sign*.32,-.69]:[-.35-.24*support,sign*wide,-1];
       const bend=unit(add(pole,aim,-dot(pole,aim)));
       const elbow=add(add(socket,aim,along),bend,sqrt(Math.max(0,upper**2-along**2)));
       const wrist=add(palmHeel,unit(sub(elbow,palmHeel)),.084);
@@ -441,19 +446,20 @@ const PersonalRig=(()=>{
     const pace=pose.profile?.gait||0;
     const focus=state.focus||0;
     const wave=pace*sin(phase-.28*sign);
+    const pump=idleArmSwing(pose,sign,focus);
     const idle=1-focus;
     const yaw=barrelYaw(state,sign,clock,sign*PersonalArms.crossAngle(g));
-    const pitch=-.034+.186*snap-.054*catchUp-.152*idle+.009*wave;
+    const pitch=-.034+.186*snap-.054*catchUp-.152*idle+.009*wave+.14*pump;
     const bank=-sign*(.047+.069*fold+.08*idle);
     // Hold the lead wrist on the shoulder line through ignition. The slide
     // kicks first, then the elbow yields and the scapula takes the load.
     const other=response(state,clock,-sign).fold;
     const flex=forward?.149+idle*1.14+.349*fold-.052*catchUp:
       .54+1.03*idle+.49*fold-.11*other;
-    const span=2*armLength(pose)*cos(flex*.5);
+    const span=2*armLength(pose)*cos((flex-.41*pump)*.5);
     const line=unit(forward?[1,-.062+.026*fold,-.034+.011*wave+.014*snap-.21*idle]:
       [1,.094,-.11-.23*idle+.028*wave+.054*snap]);
-    const wrist=add(root,line,span);
+    const wrist=add(root,unit(add(line,[0,0,1],.21*pump)),span);
     // Place the grip around the wrist, accounting for the offset of
     // the palm under barrel rise, rather than stretching the forearm.
     const q=basis(wrist,yaw,pitch,bank);
@@ -527,9 +533,19 @@ const PersonalRig=(()=>{
     }
     return r;
   }
+  function idleArmSwing(pose,sign,focus){
+    const l=pose.profile?.loco;
+    return l?sign*(1-focus)*l.carry*(.61*l.wave+.39*l.arms.swing):0;
+  }
   function mount(g,k,pose){
     const b=g.gasBattle,id=b.swarm.crew.major,state=b.swarm.personal;
-    const t=pose.t,step=sin(g.stride||0)*Math.min(1,(g.speed||0)/5),clock=b.time||0;
+    const gait=pose.profile?.loco;
+    const t=pose.t,step=gait?.wave??sin(g.stride||0)*Math.min(1,(g.speed||0)/5),clock=b.time||0;
+    const momentum=state.inertia,loadFrame=gait?.load;
+    const torque=loadFrame?.torque||0;
+    // Forearm yields after the shoulder compresses. Offset the entire prop
+    // before solving either hand, with a small delayed lift on recovery.
+    const dip=torque*(.042*(loadFrame?.drop||0)-.019*(gait?.arms.catchUp||0)+.045*(loadFrame?.check||0));
     const shoulder=sign=>pose.socket([.035,.26*sign,1.395],sign);
     const chest=mix(shoulder(1),shoulder(-1),.5);
     const strike=k.tool===0;
@@ -545,7 +561,8 @@ const PersonalRig=(()=>{
         const [x,y,h,a,e,c]=connected(pose.action?.fx,t,(stage,u)=>handlePath(id,stage,u));
         const carry=1-smooth(t/.14)+smooth((t-.84)/.16);
         const breath=sin(2.3*clock+(pose.profile?.rise||0)*4);
-        const sway=carry*(.54*step+.22*breath);
+        const moving=momentum;
+        const sway=carry*((moving?.18:.54)*step+.22*breath);
         const paired=['bot','wall','well','matter'].includes(id);
         const load=({bot:.52,wall:.34,well:.72,matter:.89,time:1.32,life:1.17,gun:.96})[id];
         const p=add(paired?chest:root,[x-.026*sway*load,y+.014*sway,h+.031*sway*load+.006*breath]);
@@ -562,6 +579,21 @@ const PersonalRig=(()=>{
         const winding=state.winding!=null;
         const held=winding?clock-state.winding:(state.spin||0)*.8;
         const wind=id==='well'?clamp(held/.62)*(winding?1:1-smooth(t/.21)):0;
+        if(moving){
+          // Pose the prop first. The hand constraints below then solve both
+          // elbows against this single frame, including the first wind-up.
+          const weight=carry*(1-wind);
+          const arc=moving.swing*weight,roll=moving.roll*weight;
+          const run=weight*(gait?.carry??Math.min(1,(g.speed||0)/6));
+          const shield=id==='wall',long=id==='matter';
+          const reach=paired?(shield?.067:.14):.39;
+          p[0]+=arc*reach-run*(paired?.032:.079);
+          p[1]+=.13*roll+(long?.053:shield?-.029:0)*run;
+          p[2]+=run*(shield?.092:paired?.048:.063)+arc*reach*.46-weight*dip;
+          return basis(p,a+.39*wind+.055*sway*load+roll*.46+(long?-.22:shield?-.13:.09)*run,
+            e+.18*wind-.067*sway*load+arc*reach*1.74+run*(long?.17:shield?-.12:.078),
+            c+.029*breath*carry+roll*.42);
+        }
         return basis(p,a+.39*wind+.055*sway*load,e+.18*wind-.067*sway*load,c+.029*breath*carry);
       }
       if(id==='rush')return pistol(root,sign,clock,state,g,pose);
@@ -570,18 +602,23 @@ const PersonalRig=(()=>{
         const pull=state.throwStart!=null?pulse(u,-.16,-.092,0):0;
         const arc=state.throwStart!=null||flying?pulse(u,-.09,.01,.36):0;
         const catchUp=flying?.86*smooth((u-.47)/.23):.86*(1-smooth((clock-(state.caught??-1))/.21));
-        return basis(add(root,[.36+.23*arc-.22*pull+.2*catchUp,.06+.28*pull-.17*arc,-.23+.13*arc+.12*pull+.12*catchUp]),-.32+.93*pull+.32*arc-.64*pulse(u,.015,.091,.32),.07-.12*arc,.53+.85*arc);
+        const swing=idleArmSwing(pose,1,Math.max(pull,arc,catchUp,state.focus||0));
+        return basis(add(root,[.36+.23*arc-.22*pull+.2*catchUp+.14*swing,.06+.28*pull-.17*arc,-.23+.13*arc+.12*pull+.12*catchUp+.09*swing]),-.32+.93*pull+.32*arc-.64*pulse(u,.015,.091,.32),.07-.12*arc+.28*swing,.53+.85*arc);
       }
       const [x,y,h]={
         gun:[.355,.155,-.072],bot:[.27,.084,-.213],matter:[.26,.107,-.245],
         well:[.26,.102,-.225],life:[.265,.092,-.23],wall:[.26,.125,-.305]
       }[id];
       const r=pose.weaponMotion;
-      const low=(1-(state.focus||0))*Math.min(1,(g.speed||0)/4);
-      const aim=(id==='gun'?-.028:id==='life'?.19:-.074)+r.pitch+.018*step-.31*low;
-      const point=add(chest,[x-r.back-.04*low,y+.022*step,h+r.lift+.012*sin(clock*3)-.045*low]);
-      const sway=r.yaw+.046*step*low;
-      return basis(point,id==='wall'?barrelYaw(state,state.side,clock,sway):sway,aim,r.roll-.055-.063*r.load);
+      const free=state.finish||clock-state.lastShot<.09?0:1-(state.focus||0);
+      const low=free*(gait?.carry??Math.min(1,(g.speed||0)/4));
+      const trail=free*(momentum?.swing||0),bank=free*(momentum?.roll||0);
+      const aim=(id==='gun'?-.028:id==='life'?.19:-.074)+r.pitch+.018*step
+        -(.23+.21*torque)*low-.38*trail-1.35*dip*free;
+      const point=add(chest,[x-r.back-.065*low+.14*trail,y+.012*step+.086*bank,
+        h+r.lift+.012*sin(clock*3)-(.027+.048*torque)*low-dip*free]);
+      const sway=r.yaw+.046*step*low+.18*bank;
+      return basis(point,id==='wall'?barrelYaw(state,state.side,clock,sway):sway,aim,r.roll-.055-.063*r.load+.23*bank);
     };
     const m=single(1),{at,x,y,z}=m;
     const handle=(q,sign)=>grip(pose,sign,q.at(0,0,-.159),q.z,q.y.map(v=>v*sign),.032,true);
@@ -706,11 +743,28 @@ const PersonalRig=(()=>{
     if(!at)return rope;
     // Resolve the head against the pilot's ground plane by rotating the
     // entire chain about its anchor. Clamping the orb alone stretches links.
-    const root=rope[0],tip=rope[8],z=at(...root)[2];
+    const root=rope[0],z=at(...root)[2];
     const bounce=fx?.stage===2?.041*pulse(t,.6,.665,.74):0;
-    const floor=.384+bounce;
-    if(at(...tip)[2]>=floor)return rope;
+    // A hanging head reaches well beyond the planted foot, especially
+    // on a bank. Carry it clear of the rise, then lower it for the strike.
+    const carry=1-smooth(t/.32)+smooth((t-.79)/.21);
+    const floor=.384+bounce+.194*carry;
     const up=unit([0,1,2].map(j=>at(...root.map((x,i)=>x+Number(i===j)))[2]-z));
+    if(w.inertia){
+      // Swing in suit space rather than the rolled grip frame. Rebuild
+      // each link at its rest length and yield to the authored attack arc.
+      const charge=w.winding!=null?clock-w.winding:(w.spin||0)*.8;
+      const amount=carry*(1-smooth(charge/.24)*(1-smooth(t/.32)));
+      const dx=w.inertia.swing*amount,dy=w.inertia.roll*amount;
+      const base=at(...root),bias=[0,1,2].map(j=>{
+        const q=at(...root.map((v,i)=>v+Number(j===i)));
+        return dx*(q[0]-base[0])+dy*(q[1]-base[1]);
+      });
+      for(let i=8;i>0;i--)rope[i]=unit(add(unit(sub(rope[i],rope[i-1])),bias,.52+.13*i));
+      for(let i=1;i<=8;i++)rope[i]=add(rope[i-1],rope[i],.89/8);
+    }
+    const tip=rope[8];
+    if(at(...tip)[2]>=floor)return rope;
     const end=sub(tip,root),rise=dot(up,end),r=hypot(...end);
     const target=Math.max(-1,Math.min(1,(floor-z)/r));
     const tangent=unit(add(end,up,-rise));

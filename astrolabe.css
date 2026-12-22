@@ -18,7 +18,7 @@
 #origin .game-kicker i{background:var(--brass)}
 #origin .latin{color:#f1d6ae}
 #origin .latin:after{background:linear-gradient(90deg,var(--brass),transparent)}
-#originMenu button,#origin #training button,#panelName,#fleetName,#game .brand strong,
+#originMenu button,#origin #training button,#panelName,#game .brand strong,
 #game h2,#talkSpeaker,#cycleName,#hangarTitle,.desk-head h2{font-family:var(--display);font-weight:bold}
 #origin #originMenu button{padding-left:2.2em}
 #originMenu button[aria-current]:before{left:.65em}
@@ -26,11 +26,6 @@
   background:linear-gradient(90deg,#061123ed,#142239cb 68%,transparent);
   border-image:linear-gradient(90deg,var(--brass),#ad844d66,transparent) 1;
   border-style:solid;border-width:1px 0;box-shadow:none;color:var(--paper)
-}
-#origin #titleFleet .fleet-line{color:var(--paper);border-bottom:1px solid #e9bd7f9c;margin-bottom:7px}
-#origin #fleetChoices button{border:1px solid #9f845d75;border-radius:16px 4px;background:var(--glass-blue)}
-#origin #fleetChoices button:is(:hover,:focus-visible,[aria-pressed=true]){
-  color:var(--paper);border-color:var(--brass);box-shadow:inset 0 0 14px #efba6a3d
 }
 #origin .sky-id{color:var(--paper)}
 #origin #introKeys,#introKeys span,#originHint{color:#f4ead9}

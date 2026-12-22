@@ -2,46 +2,49 @@
 <html lang="ko">
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>원점 궤도 · 우주 정보상</title>
-<link rel="stylesheet" href="prototype.css?v=guide1">
+<link rel="stylesheet" href="prototype.css?v=cover3">
 <link rel="stylesheet" href="cycle.css?v=flagship2">
 <link rel="stylesheet" href="combat-hud.css?v=1">
 <link rel="stylesheet" href="bank-practice.css?v=eva6">
-<link rel="stylesheet" href="intro.css?v=refit11a">
-<link rel="stylesheet" href="risk-menu.css?v=streakRisk1">
+<link rel="stylesheet" href="intro.css?v=limb1">
+<link rel="stylesheet" href="risk-menu.css?v=brass2">
+<link rel="stylesheet" href="voyage-loadout.css?v=silk7">
 <script src="contracts.js?v=streakRisk1"></script>
-<script src="risk-menu.js?v=streakRisk1"></script>
-<link rel="stylesheet" href="astrolabe.css?v=compact2">
+<script src="voyage-instruments.js?v=silk7"></script>
+<script src="departure-audio.js?v=dawn1"></script>
+<script src="voyage-loadout.js?v=silk7"></script>
+<script src="risk-menu.js?v=patrol200a"></script>
+<link rel="stylesheet" href="astrolabe.css?v=muster1">
 <link rel="stylesheet" href="surface-hud.css?v=skillvolley1">
-<script src="field-run.js?v=salvo1"></script>
+<script src="field-run.js?v=river1"></script>
 <link rel="stylesheet" href="crew.css?v=arts1">
-<script src="personal-arms.js?v=stop1"></script>
+<script src="personal-arms.js?v=balance8"></script>
 <script src="assets/motion/prop-takes.js?v=1"></script>
-<script src="personal-rig.js?v=sightline2"></script>
-<script src="personal-models.js?v=mass3"></script>
+<script src="personal-rig.js?v=balance8"></script>
+<script src="personal-models.js?v=silk7"></script>
 <script src="personal-fx.js?v=crew-tune2"></script>
-<script src="field-crew.js?v=stoppulse1"></script>
-<script src="specialist-art.js?v=turnshot1"></script><script src="crew-art.js?v=stoppulse1"></script>
-<script src="crew-hud.js?v=individual1-skilltune1"></script>
+<script src="field-crew.js?v=vegaRepel1"></script>
+<script src="specialist-art.js?v=turnshot1"></script><script src="crew-art.js?v=breakout2"></script>
+<script src="crew-hud.js?v=vegaRepel1"></script>
 <link rel="stylesheet" href="surface-dials.css?v=steps2">
-<link rel="stylesheet" href="route-chart.css?v=shuffledSlo2">
-<script src="surface-dials.js?v=crew1"></script>
-<script src="surface-hud.js?v=skilltune1"></script>
+<link rel="stylesheet" href="route-chart.css?v=brass1">
+<script src="surface-dials.js?v=sloSiege2"></script>
+<script src="surface-hud.js?v=river1"></script>
 <script src="combat-rate.js?v=1"></script>
-<script src="pilot-input.js?v=risk1"></script>
-<script src="locales.js?v=path1"></script>
-<script src="intro.js?v=broker2"></script>
+<script src="pilot-input.js?v=muster1"></script>
+<script src="locales.js?v=hiddenSuit1"></script>
+<script src="intro.js?v=cover3"></script>
 <body>
 <section id="origin" aria-label="원점 궤도 시작 화면" hidden>
   <div class="sky-art" aria-hidden="true"></div>
   <canvas id="orbitDust" aria-hidden="true"></canvas>
-  <canvas id="titleShip" aria-hidden="true"></canvas>
-  <label class="language">
+  <div class="language">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="12" cy="12" r="10"/><ellipse cx="12" cy="12" rx="4.6" ry="10"/><path d="M2 12h20"/></svg>
     <select id="originLanguage" aria-label="언어 / Language / 言語 / 语言">
       <option value="ko" lang="ko">한국어</option><option value="en" lang="en">English</option>
       <option value="ja" lang="ja">日本語</option><option value="zh-Hans" lang="zh-Hans">简体中文</option>
     </select>
-  </label>
+  </div>
   <div class="title-deck">
     <div class="wordmark">
       <div class="game-kicker"><i></i><span data-text="role"></span></div>
@@ -63,15 +66,12 @@
       <button data-open="cycle">첫 항해</button>
       <button data-open="sloRoute">슬로 항로 · 2D</button>
       <button data-open="voyage">순환 항해</button>
+      <button data-open="radio">슬로 급수선 교신</button>
       <button data-open="training">훈련장</button>
       <button data-open="options">환경 설정</button>
     </nav>
     <p id="originHint"></p>
   </div>
-  <section id="titleFleet" aria-labelledby="fleetName">
-    <div class="fleet-line" aria-live="polite"><b id="fleetName"></b><span id="fleetStyle"></span></div>
-    <div id="fleetChoices" role="group"></div>
-  </section>
   <div class="sky-id" aria-hidden="true">
     <svg viewBox="0 0 70 70" fill="none" stroke="currentColor">
       <circle cx="35" cy="35" r="23"/><path d="M35 12a23 23 0 0 1 0 46c13-9 13-37 0-46Z" fill="currentColor"/>
@@ -80,7 +80,7 @@
     </svg>
     <span><span data-text="orbit"></span><small>SLO　/　01</small></span>
   </div>
-  <div id="introKeys"><kbd>↑</kbd><kbd>↓</kbd><span data-text="move"></span>　<kbd>←</kbd><kbd>→</kbd><span data-text="titleShipKey"></span>　<kbd>Enter</kbd><span data-text="choose"></span></div>
+  <div id="introKeys"><kbd>↑</kbd><kbd>↓</kbd><span data-text="move"></span>　<kbd>Enter</kbd><span data-text="choose"></span></div>
   <div id="originPanel" hidden>
     <div class="game-kicker"><i></i><span data-text="game"></span></div>
     <h2 id="panelName"></h2>
@@ -88,6 +88,9 @@
       <button data-go="gas-defense&wave=practice" data-text="range"></button>
       <button data-go="hybrid" data-text="hybrid"></button>
       <button data-go="landing" data-text="landing"></button>
+      <button data-go="gas-defense&amp;wave=roam&amp;difficulty=easy" data-text="roamEasy"></button>
+      <button data-go="gas-defense&amp;wave=roam" data-text="roam"></button>
+      <button data-go="gas-defense&amp;wave=roam&amp;difficulty=hard" data-text="roamHard"></button>
       <button data-go="gas-defense&wave=swarm" data-text="defense"></button>
       <button data-go="trike" data-text="drive"></button>
     </div>
@@ -96,6 +99,7 @@
       <label><span data-text="fx"></span><input id="introFx" type="range" min="0" max="100"><output></output></label>
       <label><span data-text="bgm"></span><input id="introBgm" type="range" min="0" max="100"><output></output></label>
       <button id="introMotion"><span data-text="motion"></span><b></b></button>
+      <button type="button" id="introVisibility"><span data-text="pilotVisibility"></span><b></b></button>
     </div>
     <button id="toOrigin"><kbd>Esc</kbd> <span data-text="back"></span></button>
   </div>
@@ -281,5 +285,5 @@
   <button data-scene="voyage" id="cycleMain">순환 항해로 이동　↗</button>
 </section>
 <div id="inFlightModes"></div>
-<h2>일시정지</h2><p id="voyageSummary" hidden></p><button id="resume">조종 재개</button><button id="resumeDock" hidden>마지막 접지점에서 재개</button><button id="restart">처음부터 다시</button><fieldset id="waveMix" hidden><legend>전투 음량</legend><label>효과음 <input id="waveFx" type="range" min="0" max="100" value="84"></label><label>배경음악 <input id="waveBgm" type="range" min="0" max="100" value="55"></label></fieldset><fieldset><legend>플레이테스트 시작점</legend><button data-scene="cycle">슬로 한 사이클 · 첫 거래와 재출항</button><button data-scene="voyage">정보상 순환 항해 · 4개 전장</button><button data-scene="gas-defense" data-wave="practice">무기 연습장 · 10종 비교</button><button data-scene="slo-survey">슬로 파편대 · 관측선 개조 항해</button><button data-scene="slo-run">슬로 강둑 · 첫 정보 거래</button><button data-scene="broker">정보상 첫 항로</button><button data-scene="trike">슬로 강둑 · 탐사 트라이크</button><button data-scene="crawler">슬로 강둑 · 굴절 궤도차</button><button data-scene="probe-surface">슬로 강둑 · 탐사선 파견</button><button data-scene="probe-link">무인탐사선 · 카메라 연동</button><button data-scene="ship-modules">선체 모듈 비교</button><button data-scene="orbit">궤도 비행</button><button data-scene="landing">착륙 접근</button><button data-scene="environment">우주복·시료 시험</button><button data-scene="collector">물·기체 채집</button><button data-scene="village">슬로 나루 마을</button><button data-scene="gas-defense">슬로 강둑 · 기체 군집 방어전</button><button data-scene="gas-defense" data-wave="liquid">슬로 강둑 · 액체·광물 방어전</button><button data-scene="gas-defense" data-wave="swarm">슬로 강둑 · 5분 군집 방어</button><button data-scene="gas-defense" data-wave="pass">네브 · 빙하 고개 방어</button><button data-scene="gas-defense" data-wave="crater">탈 · 고압 분화구 방어</button><button data-scene="gas-defense" data-wave="terminal">슬로 · 화물 터미널 방어</button><button data-scene="gas-defense" data-wave="surge">빠른 체험 · 장비함과 보스전</button><button data-scene="gas-defense" data-wave="arsenal">신규 장비 · 자유 비교</button><button data-scene="range">드론 시험장 · 정밀 / 저소음</button><button data-scene="surface">지표 탐사</button><button data-scene="takeoff">이륙</button></fieldset></div></section>
-</main><script src="world-assets.js?v=resident-defaults"></script><script src="slo-carrier-model.js?v=eva6"></script><script src="assets/eva/field-arms.js?v=mass3"></script><script src="hull-contact.js?v=shape1"></script><script src="broker-art.js?v=shape1"></script><script src="world.js?v=broker1"></script><script src="flight-craft.js?v=refitDock2"></script><script src="flagships.js?v=sector1"></script><script src="hybrid.js?v=shuffledSlo2"></script><script src="debris.js?v=refitDock2"></script><script src="assets/ruan/merchant.js?v=1"></script><script src="assets/ruan/rig.js?v=1"></script><script src="field-atmosphere.js?v=quartet2"></script><script src="graphics.js?v=aura2"></script><script src="ship-modules.js?v=refitBH2"></script><script src="vessel.js?v=broker1"></script><script src="scout-probes.js?v=remote-lift-2"></script><script src="spatial.js?v=keel4"></script><script src="assets/motion/slo-takes.js?v=1"></script><script src="assets/motion/slo-gaits.js?v=1"></script><script src="assets/motion/slo-sprint-takes.js?v=2"></script><script src="assets/motion/slo-sprint.js?v=7"></script><script src="assets/motion/slo-stride.js?v=3"></script><script src="assets/eva/cloth.js?v=2"></script><script src="assets/eva/slo-eva.js?v=eva9"></script><script src="assets/motion/slo-suit.js?v=eva6"></script><script src="assets/motion/slo-actions.js?v=1"></script><script src="assets/motion/slo-layers.js?v=eva6"></script><script src="assets/eva/field-cloth.js?v=1"></script><script src="assets/eva/field-tailoring.js?v=raon3"></script><script src="assets/motion/slo-ranged-takes.js?v=1"></script><script src="assets/motion/slo-carried.js?v=1"></script><script src="assets/motion/slo-ranged.js?v=2"></script><script src="assets/motion/slo-side-takes.js?v=1"></script><script src="crew-suit.js?v=finish1"></script><script src="surveyor.js?v=contact6"></script><script src="field-environment.js?v=sample-assay-1"></script><script src="field-kit.js?v=arsenal-1"></script><script src="gear-hud.js?v=link3"></script><script src="navigation.js?v=unique01"></script><script src="atmosphere.js?v=pilot-entry-1"></script><script src="lander.js?v=voyage1"></script><script src="river-village.js?v=naru-market-3"></script><script src="planet.js?v=contact6"></script><script src="approach-chart.js?v=free-landing-1"></script><script src="slo-survey.js?v=manual-area-2"></script><script src="route-survey.js"></script><script src="markets.js?v=refit11a"></script><script src="conversation.js?v=ruan-appraisal-1"></script><script src="voyage.js?v=risk1"></script><script src="broker.js?v=risk1"></script><script src="surface-chart.js?v=1"></script><script src="topdown-entry.js?v=free-landing-1"></script><script src="carrier-trial.js?v=naru-textiles-1"></script><script src="crawler.js?v=crawler-roll-2"></script><script src="trike.js?v=coachwork-3"></script><script src="probe-surface.js?v=remote-flight-2"></script><script src="gas-forms.js?v=stoppulse1"></script><script src="cabin-finish.js?v=1"></script><script src="bank-cabin.js?v=surface-instruments-1"></script><script src="slo-soundtrack.js?v=contact6"></script><script src="bank-audio.js?v=stop1"></script><script src="bank-signals.js?v=risk1"></script><script src="bank-events.js?v=risk1"></script><script src="suit-room.js?v=eva10"></script><script src="bank-practice.js?v=layers-1"></script><script src="bank-fx.js?v=individual1-skilltune1"></script><script src="bank-swarm.js?v=risk1"></script><script src="battlefields.js?v=surface-art1"></script><script src="gas-defense.js?v=risk1"></script><script src="orbit-feedback.js?v=sevenSlo1"></script><script src="orbit-audio.js?v=fleetSound1"></script><script src="zone-guide.js?v=orders1"></script><script src="slo-route.js?v=shuffledSlo2"></script><script src="route-chart.js?v=shuffledSlo2"></script><script src="flight.js?v=shuffledSlo2"></script></body></html>
+<h2>일시정지</h2><p id="voyageSummary" hidden></p><button id="resume">조종 재개</button><button id="resumeDock" hidden>마지막 접지점에서 재개</button><button id="restart">처음부터 다시</button><fieldset id="waveMix" hidden><legend>전투 음량</legend><label>효과음 <input id="waveFx" type="range" min="0" max="100" value="84"></label><label>배경음악 <input id="waveBgm" type="range" min="0" max="100" value="55"></label><button type="button" id="pauseVisibility"><span data-text="pilotVisibility"></span><b></b></button></fieldset><fieldset><legend>플레이테스트 시작점</legend><button data-scene="cycle">슬로 한 사이클 · 첫 거래와 재출항</button><button data-scene="voyage">정보상 순환 항해 · 4개 전장</button><button data-scene="gas-defense" data-wave="practice">무기 연습장 · 10종 비교</button><button data-scene="slo-survey">슬로 파편대 · 관측선 개조 항해</button><button data-scene="slo-run">슬로 강둑 · 첫 정보 거래</button><button data-scene="broker">정보상 첫 항로</button><button data-scene="trike">슬로 강둑 · 탐사 트라이크</button><button data-scene="crawler">슬로 강둑 · 굴절 궤도차</button><button data-scene="probe-surface">슬로 강둑 · 탐사선 파견</button><button data-scene="probe-link">무인탐사선 · 카메라 연동</button><button data-scene="ship-modules">선체 모듈 비교</button><button data-scene="orbit">궤도 비행</button><button data-scene="landing">착륙 접근</button><button data-scene="environment">우주복·시료 시험</button><button data-scene="collector">물·기체 채집</button><button data-scene="village">슬로 나루 마을</button><button data-scene="gas-defense">슬로 강둑 · 기체 군집 방어전</button><button data-scene="gas-defense" data-wave="liquid">슬로 강둑 · 액체·광물 방어전</button><button data-scene="gas-defense" data-wave="swarm">슬로 강둑 · 5분 군집 방어</button><button data-scene="gas-defense" data-wave="pass">네브 · 빙하 고개 방어</button><button data-scene="gas-defense" data-wave="crater">탈 · 고압 분화구 방어</button><button data-scene="gas-defense" data-wave="terminal">슬로 · 화물 터미널 방어</button><button data-scene="gas-defense" data-wave="surge">빠른 체험 · 장비함과 보스전</button><button data-scene="gas-defense" data-wave="arsenal">신규 장비 · 자유 비교</button><button data-scene="range">드론 시험장 · 정밀 / 저소음</button><button data-scene="surface">지표 탐사</button><button data-scene="takeoff">이륙</button></fieldset></div></section>
+</main><script src="world-assets.js?v=resident-defaults"></script><script src="slo-carrier-model.js?v=eva6"></script><script src="assets/eva/field-arms.js?v=silk7"></script><script src="hull-contact.js?v=shape1"></script><script src="broker-art.js?v=silk7"></script><script src="world.js?v=broker1"></script><script src="flight-craft.js?v=cutterWake1"></script><script src="flagships.js?v=keelContact1"></script><script src="hybrid.js?v=keelContact1"></script><script src="debris.js?v=refitDock2"></script><script src="assets/ruan/merchant.js?v=1"></script><script src="assets/ruan/rig.js?v=1"></script><script src="field-atmosphere.js?v=quartet2"></script><script src="graphics.js?v=hiddenSuit1"></script><script src="ship-modules.js?v=refitBH2"></script><script src="vessel.js?v=broker1"></script><script src="scout-probes.js?v=remote-lift-2"></script><script src="spatial.js?v=keel4"></script><script src="assets/motion/slo-takes.js?v=1"></script><script src="assets/motion/slo-gaits.js?v=1"></script><script src="assets/motion/slo-sprint-takes.js?v=2"></script><script src="assets/motion/slo-sprint.js?v=7"></script><script src="assets/motion/slo-stride.js?v=3"></script><script src="assets/eva/cloth.js?v=2"></script><script src="assets/eva/slo-eva.js?v=eva9"></script><script src="assets/motion/slo-suit.js?v=eva6"></script><script src="assets/motion/slo-actions.js?v=1"></script><script src="assets/motion/slo-layers.js?v=eva6"></script><script src="assets/eva/field-cloth.js?v=silk7"></script><script src="assets/eva/field-tailoring.js?v=silk7"></script><script src="assets/motion/slo-ranged-takes.js?v=1"></script><script src="assets/motion/slo-carried.js?v=1"></script><script src="assets/motion/slo-ranged.js?v=2"></script><script src="assets/motion/slo-side-takes.js?v=1"></script><script src="crew-suit.js?v=balance8"></script><script src="surveyor.js?v=balance8"></script><script src="field-environment.js?v=sample-assay-1"></script><script src="field-kit.js?v=arsenal-1"></script><script src="gear-hud.js?v=patrol200a"></script><script src="navigation.js?v=unique01"></script><script src="atmosphere.js?v=pilot-entry-1"></script><script src="lander.js?v=voyage1"></script><script src="river-village.js?v=naru-market-3"></script><script src="planet.js?v=patrol200a"></script><script src="approach-chart.js?v=free-landing-1"></script><script src="slo-survey.js?v=manual-area-2"></script><script src="route-survey.js"></script><script src="markets.js?v=refit11a"></script><script src="conversation.js?v=ruan-appraisal-1"></script><script src="voyage.js?v=patrol200a"></script><script src="broker.js?v=hangar1"></script><script src="surface-chart.js?v=1"></script><script src="topdown-entry.js?v=free-landing-1"></script><script src="carrier-trial.js?v=naru-textiles-1"></script><script src="crawler.js?v=crawler-roll-2"></script><script src="trike.js?v=patrol200a"></script><script src="probe-surface.js?v=remote-flight-2"></script><script src="gas-forms.js?v=guardian6"></script><script src="cabin-finish.js?v=1"></script><script src="bank-cabin.js?v=surface-instruments-1"></script><script src="slo-soundtrack.js?v=contact6"></script><script src="bank-audio.js?v=patrol200a"></script><script src="bank-signals.js?v=guardian6"></script><script src="bank-events.js?v=planetTiers1"></script><script src="suit-room.js?v=eva10"></script><script src="bank-practice.js?v=layers-1"></script><script src="bank-fx.js?v=individual1-skilltune1"></script><script src="bank-swarm.js?v=planetTiers1"></script><script src="battlefields.js?v=surface-art1"></script><script src="slo-patrol.js?v=outer1"></script><script src="gas-defense.js?v=outer1"></script><script src="orbit-feedback.js?v=keelContact1"></script><script src="orbit-audio.js?v=cutterWake1"></script><script src="zone-guide.js?v=orders1"></script><script src="slo-route.js?v=shuffledSlo2"></script><script src="route-chart.js?v=muster1"></script><script src="flight.js?v=muster1"></script></body></html>

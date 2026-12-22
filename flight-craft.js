@@ -39,7 +39,7 @@ const FlightCraft=(()=>{
     F:[[124,1.02,1.12,1.05],[143,1.04,1.13,1.06]],
     G:[[ 78,1.24,1.25, .96],[ 96,1.28,1.26,1.00]],
     H:[[151,1.09,1.02,1.08],[164,1.12,1.05,1.15]],
-    I:[[ 88,1.01,1.22, .96],[109,1.03,1.24,1.00]],
+    I:[[ 79,1.01,1.22, .96],[ 98,1.03,1.24,1.00]],
     J:[[133,1.05, .98,1.08],[146,1.08,1.01,1.12]],
     K:[[ 92,1.23, .96,1.00],[111,1.26,1.00,1.04]],
     L:[[125,1.02,1.14,1.09],[142,1.06,1.17,1.14]]
@@ -376,7 +376,7 @@ const FlightCraft=(()=>{
     b.systemTime=0;b.well=null;b.signatures=[];
     b.craft=next;
     b.charge=0;b.grace=0;b.buffer=0;b.absorbed=0;b.arcs=[];b.locks=[];b.pull=0;
-    b.wake=[];b.pulse=null;b.cap=0;b.lance=null;
+    b.wake=[];b.dashStart=null;b.pulse=null;b.cap=0;b.lance=null;
     b.winding=false;b.returnArc=null;b.wind=0;b.recoverBoost=false;
     b.chain=0;b.chainLeft=0;b.chainPass=null;
     if(b.sortie){
@@ -424,20 +424,23 @@ const FlightCraft=(()=>{
     return b.trace({...o,a:Math.atan2(dy,dx),pitch:Math.atan2(dz,Math.hypot(dx,dy))},
       Math.hypot(dx,dy,dz)+1,ignore).target===t;
   }
-  function ignite(b){
+  function ignite(b,p){
     b.passId=(b.passId||0)+1;
     b.wake=[];
+    b.dashStart=p?{...pos(p),a:p.a,age:0}:null;
   }
   // Sweep only the strip actually crossed this frame. A turn alone cannot trigger a hit.
   function flyby(b,from,p,sound){
-    const speed=Math.hypot(p.vx,p.vy,p.vz);
+    // A collision may already have reflected the velocity. Cut only along
+    // the distance actually travelled, at the speed entering that step.
+    const speed=from.speed??Math.hypot(p.vx,p.vy,p.vz);
     if(!swift(b)||!b.passId||speed<specs.A.minCut)return;
     const dx=p.x-from.x,dy=p.y-from.y,dz=p.z-from.z,len=Math.hypot(dx,dy,dz);
     if(!len)return;
     const axis={...p,a:Math.atan2(dy,dx),pitch:Math.atan2(dz,Math.hypot(dx,dy))};
     const extension=b.maxFit&&speed>=specs.A.fastCut?24+12*(b.chain||0):0;
     const span=(b.systemTime>0?specs.A.overSpan:specs.A.span)+extension;
-    b.wake.push({span,x:p.x,y:p.y,z:p.z,a:axis.a,pitch:axis.pitch,bank:p.bank,life:.42});
+    b.wake.push({span,x:p.x,y:p.y,z:p.z,a:axis.a,pitch:axis.pitch,bank:p.bank,life:.42,speed});
     const hits=[];
     for(const obj of b.rocks.concat(b.sortie?.enemies||[])){
       if(obj.lastPass===b.passId)continue;
@@ -453,7 +456,7 @@ const FlightCraft=(()=>{
     if(hits.length)sound('slice',{arm:'A'});
     for(const {obj,side} of hits){
       obj.lastPass=b.passId;
-      b.arcs.push({from:port(p,'A',side),x:obj.x,y:obj.y,z:obj.z,dx:dx/len,dy:dy/len,dz:dz/len,life:.32,side,drone:!!obj.drone});
+      b.arcs.push({from:port(p,'A',side),x:obj.x,y:obj.y,z:obj.z,dx:dx/len,dy:dy/len,dz:dz/len,life:.32,side,drone:!!obj.drone,r:obj.r});
       b.burst(obj.x,obj.y,14,specs.A.color,obj.z);
       if(obj.drone){
         evidence(b,p,Math.round(speed));
@@ -737,7 +740,7 @@ const FlightCraft=(()=>{
       if(f.type==='echo'){
         const e=enemies.find(e=>e.id===f.id);
         if(!e||HybridFlight.distance(f,e)>125||!visible(b,f,e))continue;
-        imprint(b,'scar',e,.36,{a:f.a+1.48});
+        imprint(b,'scar',e,.36,{a:f.a+1.48,echo:true,r:e.r});
         b.damageRock(e,1,Math.cos(f.a),Math.sin(f.a),sound,e,0,{kind:'sear',source:'A'});
       }
       if(f.type==='wings'&&b.sortie?.encounter==='live'){
@@ -1114,6 +1117,7 @@ const FlightCraft=(()=>{
         b.chainLeft=b.sortie?.encounter==='live'?Math.max(0,(b.chainLeft||0)-dt):0;
         if(!b.chainLeft)b.chain=0;
         tickCuts(b,dt,sound);
+        if(b.dashStart&&(b.dashStart.age+=dt)>.43)b.dashStart=null;
         b.wake=(b.wake||[]).filter(w=>(w.life-=dt)>0);
         if(b.pulse&&(b.pulse.life-=dt)<=0)b.pulse=null;
 
@@ -1190,7 +1194,7 @@ const FlightCraft=(()=>{
   }
   // World-space paths are shared by all cameras. Never consume simulation RNG
   // while painting, even when a projected endpoint is outside the view.
-  function paintSignatures(c,b,p,point,line){
+  function paintSignatures(c,b,p,point,line,top){
     c.save();c.globalCompositeOperation='lighter';c.lineJoin='round';
     const id=b.craft,tau=2*Math.PI,ink=specs[id].color;
     function ray(a,z,col,w){
@@ -1219,6 +1223,12 @@ const FlightCraft=(()=>{
     }
     for(const f of b.signatures||[]){
       const q=point(f);if(!q)continue;
+      if(top&&id==='A'&&f.type==='scar'){
+        // The first edge is drawn with the live impact. The delayed cut
+        // only appears if signatureTick found the target a second time.
+        if(f.echo)cutFlash(c,q,f.a-.38,f.age/f.duration,f.r,true);
+        continue;
+      }
       const u=f.age/f.duration,t=1-(1-u)**3;
       c.save();c.globalAlpha=Math.min(1,2.3*(1-u));
       if(f.type==='link'){
@@ -1483,7 +1493,7 @@ const FlightCraft=(()=>{
     }
     c.restore();
   }
-  function paint(c,b,p,project){
+  function paint(c,b,p,project,top=false){
     if(!b.craft||b.laserInstalled)return;
     c.save();c.lineCap='round';
     const line=(a,z,color,w)=>{
@@ -1493,7 +1503,7 @@ const FlightCraft=(()=>{
     const point=o=>project(o.x,o.y,o.z);
     const tint=specs[b.craft].color;
     if(b.sortie?.move)paintMove(c,p,b.sortie.move,point,line);
-    if(b.maxFit)paintSignatures(c,b,p,point,line);
+    if(b.maxFit)paintSignatures(c,b,p,point,line,top);
     if(b.craft!=='A'&&(b.sortie?.reply||b.returnArc))paintResponse(c,b,p,point,line);
     if(b.maxFit&&b.sortie?.mode==='combat')paintEscort(c,b,p,point,line);
     if(b.systemTime>0)paintSystem(c,b,p,point);
@@ -1504,7 +1514,7 @@ const FlightCraft=(()=>{
       c.restore();return;
     }
     if(b.craft==='A'){
-      paintWings(c,b,point,line);
+      paintWings(c,b,p,point,line,top);
       paintCuts(c,b,point,line);
       paintResponse(c,b,p,point,line);
       c.restore();return;
@@ -1681,7 +1691,8 @@ const FlightCraft=(()=>{
         const power=f**3,k=Math.min(2,a.k);
         // Two short broadside discharges converge at the actual contact point.
         for(const sign of [-1,1]){
-          const origin=arc.ports&&point(arc.ports[sign<0?0:1])||a;
+          const port=arc.ports?.[sign<0?0:1]??arc.ports?.[0];
+          const origin=(port&&point(port))||a;
           const bow=sign*(.11+.45*(1-f));
           c.beginPath();c.moveTo(origin.x,origin.y);
           c.quadraticCurveTo(a.x+dx*.5+dy*bow,a.y+dy*.5-dx*bow,z.x,z.y);
@@ -1812,7 +1823,114 @@ const FlightCraft=(()=>{
       if(ray.hit)light(c,z,36*w,'#ff731c');
     }
   }
-  function paintWings(c,b,point,line){
+  // Top-down cutter effects stay in world space. The wake is shared with
+  // collision checks, so drawing must never resample it in place.
+  function streak(c,x,y,length,width,color){
+    c.fillStyle=color;c.beginPath();
+    c.moveTo(x,y);c.lineTo(x+length*.68,y-width);
+    c.lineTo(x+length,y);c.lineTo(x+length*.73,y+width);c.fill();
+  }
+  function cutFlash(c,q,heading,t,r,echo){
+    const fade=1-t,reach=64+Math.min(132,r||24),tip=reach*(1.35-1.9*fade**6);
+    const ink=echo?'#ff942b':'#159fff',edge=echo?'#ffe594':'#9bffff';
+    c.save();c.translate(q.x,q.y);c.rotate(heading);c.globalAlpha=fade;
+    const start=-reach*(.68+.4*fade);
+    for(const [width,col] of [[23,ink+'31'],[10,ink+'89'],[4,edge],[1.8,'#ffffff']])
+      streak(c,start,0,tip-start,width*fade,col);
+    light(c,{x:tip,y:0},36*fade,ink);
+    streak(c,tip-52*fade,0,76*fade,3*fade,'#ffffff');
+    for(let i=0;i<15;i++){
+      const s=i%2?1:-1,phase=Math.sin(i*89+q.x);
+      const x=reach*.45*Math.cos(i*47)+t*reach*.56;
+      const y=s*(.8-fade**3*.8)*(.65+phase*.36)*reach;
+      c.save();c.translate(x,y);c.rotate(s*(.85+phase*.57));
+      streak(c,0,0,(15+14*phase)*fade,1.8*fade,i%3?edge:'#fff4ba');c.restore();
+    }
+    c.restore();
+  }
+  function paintFin(c,span,hot,elite){
+    // Each layer shares a leading edge and tapers to the same cutting tip.
+    c.save();c.translate(-6,22);c.scale(.55+.45*hot,hot*(span-22)/160);
+    c.globalAlpha=hot;
+    const blade=(depth,base,mid,tip)=>{
+      const g=c.createLinearGradient(0,0,0,160);
+      g.addColorStop(0,base);g.addColorStop(.48,mid);g.addColorStop(1,tip);
+      c.fillStyle=g;c.beginPath();c.moveTo(0,0);
+      c.quadraticCurveTo(-7,72,-120,160);
+      c.quadraticCurveTo(-7-depth,72,-depth*.64,0);c.fill();
+    };
+    blade(106,'#104cfe70','#133dff4f','#003aff00');
+    blade(52,'#43d6ffad','#0778ff91','#2adfff2e');
+    blade(21,'#afffff','#10bfff','#2288ff70');
+    blade(5,'#ffffff','#c6ffff','#83ffff');
+    light(c,{x:-9,y:10},23,'#229fff');
+    for(let i=0;i<4;i++){
+      c.save();c.translate(-25-i*16,i*23+8);c.rotate(2.34+i*.11);
+      streak(c,0,0,79-i*7,4-i*.8,elite?'#ff992ac7':'#33dfffaa');
+      streak(c,0,0,64-i*6,1.5,elite?'#fff0a4':'#cfffff');c.restore();
+    }
+    c.restore();
+  }
+  function paintDash(c,b,p,point){
+    const ignition=b.dashStart,origin=ignition&&point(ignition);
+    if(origin){
+      const t=ignition.age/.43,fade=1-t;
+      c.save();c.translate(origin.x,origin.y);c.rotate(ignition.a);
+      c.globalAlpha=fade**2;
+      for(const side of [-1,1]){
+        light(c,{x:-32,y:side*13},48*fade,'#178eff');
+        for(let i=0;i<10;i++){
+          c.save();c.translate(-28,side*14);c.rotate(side*(.13+i*.137));
+          const d=64+51*Math.cos(i*72);
+          streak(c,-t*d*2,0,-d*fade,3*fade,i%3?'#42caff':'#fffdda');c.restore();
+        }
+      }
+      c.restore();
+    }
+    const wake=b.wake||[],head=wake.at(-1),q=head&&point(p);
+    if(q){
+      // After burnout the ship coasts beyond the last cutting sample.
+      // Retract the fins at the hull, leaving just the exhaust behind.
+      const gap=Math.hypot(p.x-head.x,p.y-head.y);
+      const hot=Math.max(0,Math.min(1-gap/104,(head.life-.27)*9));
+      const path=wake.map(w=>({q:point(w),w,s:Math.sin(w.a),co:Math.cos(w.a),u:w.life/.42})).filter(v=>v.q);
+      if(gap>0)path.push({q,w:head,s:Math.sin(head.a),co:Math.cos(head.a),u:head.life/.42*hot});
+      // Two exhaust streams and finer wing contrails. Fade both width
+      // and brightness with sample age, independent of the frame rate.
+      const ribbon=(x,y,width,color)=>{
+        c.fillStyle=color;c.beginPath();
+        for(const sign of [-1,1])for(let i=0;i<path.length;i++){
+          const {q,w,s,co,u}=path[sign<0?i:path.length-1-i];
+          const offset=y(w)+width*sign*u*u;
+          c.lineTo(q.x+x*co-offset*s,q.y+x*s+offset*co);
+        }
+        c.fill();
+      };
+      c.save();c.globalAlpha=(head.life/.42)**2;
+      for(const side of [-1,1]){
+        const port=()=>side*12;
+        ribbon(-32,port,21,'#0848ff53');
+        ribbon(-32,port,9,'#128aff9d');
+        ribbon(-32,port,3.3,'#95ffff');
+        ribbon(-126,w=>side*w.span,2.5,'#46bfff91');
+        ribbon(-87,w=>side*w.span*.54,1.4,b.maxFit?'#ffab4c94':'#71faff66');
+        c.save();c.translate(q.x,q.y);c.rotate(head.a);c.scale(1,side);
+        if(hot>0)paintFin(c,head.span,hot,b.maxFit);
+        const thrust=Math.min(1.35,head.speed/specs.A.fastCut);
+        c.globalAlpha=hot;
+        streak(c,-31,12,-139*thrust,11,'#087aff9c');
+        streak(c,-31,12,-95*thrust,5,'#80ffff');
+        streak(c,-31,12,-60*thrust,3,'#ffffff');
+        c.restore();
+      }
+      c.restore();
+    }
+    for(const hit of b.arcs){
+      const at=point(hit);
+      if(at)cutFlash(c,at,Math.atan2(hit.dy,hit.dx)+hit.side*.15,1-hit.life/.32,hit.r,false);
+    }
+  }
+  function paintWings(c,b,p,point,line,top){
     c.globalCompositeOperation='lighter';
     const wake=b.wake||[],head=wake.at(-1);
     const path=(pts,width,color)=>{
@@ -1824,7 +1942,8 @@ const FlightCraft=(()=>{
       }
       c.lineWidth=width;c.strokeStyle=color;c.stroke();
     };
-    for(const side of [-1,1]){
+    if(top)paintDash(c,b,p,point);
+    else for(const side of [-1,1]){
       if(!head)break;
       let last;
       for(const w of wake){
@@ -1867,7 +1986,7 @@ const FlightCraft=(()=>{
         path(trail,f===1?2.7:1,gradient);
       }
     }
-    for(const hit of b.arcs){
+    if(!top)for(const hit of b.arcs){
       const u=hit.life/.32,at=t=>point({x:hit.x+hit.dx*t,y:hit.y+hit.dy*t,z:hit.z+hit.dz*t});
       c.globalAlpha=u;
       const center=point(hit);

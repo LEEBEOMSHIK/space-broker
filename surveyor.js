@@ -350,6 +350,19 @@ const Surveyor=(()=>{
       // still use the weapon bearing, even when the pilot is backing away.
       torsoYaw+=.32*running.stance;
     }
+    // Counterbalance the moving grip over the support polygon before solving
+    // the legs. Leave the world-space boot anchors and the aim vector alone.
+    const balance=inertia?.sink!=null?inertia:null;
+    const free=balance?(action?1-ease(t/.19)+ease((t-.79)/.21):1-.84*(g.crewStep?.ready||0)):0;
+    if(balance){
+      const bias=balance.bias*free,check=balance.check*free;
+      shift[0]-=.032*check;
+      shift[1]-=.036*bias;
+      shift[2]-=.033*balance.sink*(.35+.65*free);
+      hipYaw+=.078*bias;
+      torsoYaw-=.12*bias+.071*free*balance.torque*balance.turn;
+      roll+=.057*bias;
+    }
     const contact=Math.min(1,(fx?.contactAge||0)/.20);
     const check=Math.sin(contact*Math.PI)*(1-contact)*(fx?.enhanced?1.35:1);
     const lean=action?action.tilt+(track?.tilt||0)+(take?take.fade*(.39*take.bend+.034*drive-.11*action.raise):0)+.47*strain+.11*shock-.072*settle-.022*breath:.19*drive+(shouldered?.24:.105)*brace-(heavy?.080:.29)*absorb-.18*check+.28*load-.13*hammer+.47*strain+.11*shock;
@@ -440,6 +453,10 @@ const Surveyor=(()=>{
     };
     function socket(point,sign){
       const pos=upper(profile?[point[0],point[1]*profile.width,point[2]]:point);
+      if(balance){
+        pos[0]+=free*(.054*balance.check-.018*balance.torque*arms.bend);
+        pos[2]-=free*balance.torque*(.019*arms.load+.012*sign*arms.roll-.012*arms.catchUp);
+      }
       if(dual){
         const load=sign>0?follow:returning;
         pos[0]+=(sign>0?.038:-.008)*focus-.042*load;

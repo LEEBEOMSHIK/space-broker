@@ -206,7 +206,7 @@ const SurfaceHud=(()=>{
     active={run,choose};
     const info=run.options.includes('sync')||run.picks.includes('sync')?syncInfo(b,FieldRun.receiver(b)):null;
     panel.classList.toggle('wide-deck',run.options.length===4);
-    panel.innerHTML='<div class="modDeck"><div class="modKicker">◆　'+b.kit.region.name+'　 /　 WAVE 0'+(b.swarm.wave+1)+'　◆</div>'+
+    panel.innerHTML='<div class="modDeck"><div class="modKicker">◆　'+b.kit.region.name+'　 /　 '+(b.slo?b.slo.active.name+'  ·  봉쇄 해제 보상':'WAVE 0'+(b.swarm.wave+1))+'　◆</div>'+
       '<h2 id="draftHeading">'+text('관측 자료로 장비 개조','Adapt your equipment','観測データで装備を改造','使用观测数据改装装备')+'</h2>'+
       '<p>'+text('이번 출격이 끝날 때까지 적용됩니다.','Applies for this landing only.','今回の出撃のみ有効です。','仅本次出击有效。')+'</p>'+
       (run.picks.length?'<div class="modInstalled">'+run.picks.map(id=>icon(id)+details(id,b)[0]).join('　·　')+'</div>':'')+

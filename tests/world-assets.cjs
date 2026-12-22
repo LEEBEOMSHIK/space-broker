@@ -139,6 +139,104 @@ test('Slo scenery stays grounded at the waterline and permits a replacement coun
   assert.ok(replaced.length<scenery.length);
 });
 
+test('enemy fade and hidden-only tint retain terrain depth and leave the exit cue on top',()=>{
+  const noop=()=>{},events=[],maskPasses=[],canvas={width:1280,height:720};
+  const settings={};
+  const gpu={available:true,canvas,start:noop,build:mesh=>mesh,groundShip:noop,
+    fadeHostiles:(fades,draw,afterChief)=>{
+      assert.equal(fades.size,afterChief?2:1);
+      assert.equal(fades.get(b.enemies[0]),.84);
+      if(afterChief){
+        assert.equal(fades.get(boss),0);
+        events.push('opaque guardian');
+        afterChief(boss);
+      }
+      events.push('fade');draw();
+    },
+    clearLayer:keep=>events.push(keep?'colour':'depth'),
+    draw:mesh=>{if(mesh?.eva)events.push('suit')},drawChargedSuit:()=>events.push('charged')};
+  const context=()=>({canvas:{},getTransform:()=>({a:1,d:1,e:0,f:0}),createLinearGradient:()=>({addColorStop:noop}),
+    createRadialGradient:()=>({addColorStop:noop}),
+    clearRect:noop,fillRect:noop,drawImage:noop,save:noop,restore:noop,translate:noop,scale:noop});
+  const ctx=context();
+  ctx.drawImage=source=>{
+    if(source===canvas)events.push('present');
+    else if(source?.pilot)events.push(['relief',ctx.globalAlpha]);
+  };
+  const surface=load(['planet.js'],'PlanetSurface',{
+    Origin:{settings},SceneGraphics:gpu,Image:class{complete=true;naturalWidth=10;naturalHeight=10},
+    document:{createElement:()=>({getContext:()=>({...context(),canvas:{pilot:true},
+      fillRect(){
+        if(this.globalCompositeOperation==='source-in')
+          maskPasses.push(typeof this.fillStyle==='string'?this.fillStyle:'gradient');
+      },
+      drawImage(){
+        if(this.globalCompositeOperation==='destination-in'){
+          maskPasses.push('clip');
+          events.push('intersect');
+        }
+      }
+    })})},FieldKit:{vent:{x:0,y:0}},
+    GasDefense:{drawIntake:noop,drawTerrain:noop,overlay:(ctx,b,pt,h,eye,paint)=>{
+      events.push('impact');paint?.(ctx);events.push('exit');
+    },shieldImpact:noop},
+    GasForms:{draw:(b,submit,defer)=>{
+      const actor=()=>{events.push('enemy')};
+      return defer?actor:actor();
+    }},Surveyor:{instrumentState:noop,model:noop},
+    PersonalArms:{finishReady:()=>true},PersonalModels:{emit:{gun:[0,200,255]}}
+  });
+  surface.setArena({height:()=>0,faces:[]});
+  const p={x:0,y:0},b={mode:'combat',time:0,enemies:[{x:0,y:-1},{x:0,y:3},{x:4,y:-1}],swarm:{crew:{major:'gun'}}};
+  const g={yaw:Math.PI/2,tilt:.16,jump:0,speed:0,facing:0,stride:0,gasBattle:b};
+  const boss={x:0,y:-2,chief:{final:true},scale:1.68};
+  const cover=()=>{
+    const fades=new Map();
+    surface.coverPilot(b,p,g,[1,0,0],[0,.6,.8],[0,.8,-.6],fades);
+    return fades;
+  };
+  b.enemies.push(boss);
+  assert.equal(cover().get(boss),0);
+  boss.x=2.7;
+  assert.equal(cover().get(boss),0);
+  boss.x=0;boss.y=6.8;
+  assert.equal(cover().has(boss),false);
+  b.enemies.pop();
+  for(const mode of ['fade','tint','off'])for(const range of [5,18])for(const charged of [false,true]){
+    settings.visibility=mode;
+    events.length=0;
+    b.swarm.personal=charged?{readyUntil:3}:null;
+    g.surveyEye=[0,-range,1+range*Math.tan(g.tilt)];
+    surface.render(ctx,p,g,false,[],new Set(),{remote:true,x:0,y:0},0,1280,720);
+    const base=events.filter(e=>typeof e==='string');
+    const suit=charged?'charged':'suit';
+    if(range===5||mode==='off'){
+      assert.deepEqual(base,['enemy',...(charged?['present','colour']:[]),suit,'present','impact','exit']);
+      assert.equal(events.at(-2),'impact');
+    }else if(mode==='fade'){
+      assert.deepEqual(base,[...(charged?['present','colour']:[]),suit,'present','colour','fade','enemy','present','impact','exit']);
+      assert.equal(events.at(-2)[0],'relief');
+    }else{
+      assert.deepEqual(base,['present','colour',suit,'present','colour','enemy','intersect','present','impact','exit']);
+      assert.equal(events.at(-2)[0],'relief');
+      assert.ok(events.at(-2)[1]>.5&&events.at(-2)[1]<1);
+    }
+  }
+  settings.visibility='fade';
+  boss.y=-2;
+  b.enemies.push(boss);
+  for(const final of [true,false]){
+    boss.chief.final=final;
+    events.length=0;
+    maskPasses.length=0;
+    b.swarm.personal=null;
+    surface.render(ctx,p,g,false,[],new Set(),{remote:true,x:0,y:0},0,1280,720);
+    assert.deepEqual(maskPasses,['#022337','#92fff3','gradient','clip']);
+    assert.deepEqual(events,['present','colour','suit','present','colour',
+      'opaque guardian','intersect','fade','enemy','present','impact',['relief',.96],'exit']);
+  }
+});
+
 test('the ship sprite and native mesh switch at the same camera pose and restore in-place',()=>{
   let drawFaces;
   const gpu={available:true,build:(faces,handle={})=>Object.assign(handle,{faces}),start(){},draw(mesh){drawFaces=mesh.faces}};

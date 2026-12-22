@@ -42,18 +42,23 @@ const BankSignals=(()=>{
   }
   // A signed clearance below zero means the pilot is inside the telegraphed floor.
   const patterns={
+    trail:{label:'퇴로 절단 · 옆으로',guardable:false,windup:1.12,radius:1.55,reach:5.6,power:14,source:'퇴로 절단'},
     cross:{label:'결정 균열 · 대각선 이탈',guardable:false,windup:1.12,radius:1.12,reach:5.6,power:14,source:'결정 균열'},
     mark:{label:'수압 분출 · 원 밖으로',guardable:false,windup:1.22,radius:2.5,power:14,source:'수압 분출'},
+    burst:{label:'근접 폭발 · 바깥으로',guardable:false,windup:1.22,radius:4.4,power:24,source:'근접 폭발'},
+    siege:{label:'원거리 봉쇄 · 고리 이탈',guardable:false,windup:1.14,power:24,source:'원거리 봉쇄'},
     tide:{label:'역류 · 안쪽 또는 바깥으로',guardable:false,windup:1.14,inner:4.55,radius:8.7,power:18,source:'왕관 역류'}
   };
   function clearance(field,x,y){
     const rule=patterns[field.id],dx=x-field.x,dy=y-field.y;
-    if(field.id==='cross'){
+    if(field.id==='cross'||field.id==='trail'){
       const a=Math.abs(dx*field.dx+dy*field.dy),b=Math.abs(dy*field.dx-dx*field.dy);
+      if(field.id==='trail')return Math.max(b-rule.radius,a-rule.reach);
       return Math.max(Math.min(a,b)-rule.radius,Math.max(a,b)-rule.reach);
     }
     const d=Math.hypot(dx,dy);
-    return rule.inner?Math.max(rule.inner-d,d-rule.radius):d-rule.radius;
+    const inner=field.inner??rule.inner,r=field.radius??rule.radius;
+    return inner?Math.max(inner-d,d-r):d-r;
   }
   const kind=e=>e.slam?slam:e.small?contact:e.rush||(!e.chief?.final&&e.type==='quartz')?(e.chief?chiefCharge:charge):surge;
   function guard(b){
@@ -61,6 +66,7 @@ const BankSignals=(()=>{
     if(b.stage<3||b.mode!=='combat'||b.time<s.readyAt)return false;
     if(s.personal)s.personal.parryUntil=b.time+.18;
     s.guardUntil=b.time+.9;s.readyAt=b.time+2.6;
+    if(b.slo?.difficulty==='hard')s.manualGuardUntil=s.guardUntil;
     b.onGear?.('guard');return true;
   }
   const active=b=>b.time<(b.swarm||b).guardUntil;
@@ -68,8 +74,13 @@ const BankSignals=(()=>{
     if(!attack?.guardable||!active(b))return false;
     const s=b.swarm||b;
     s.blockAt=b.time;
-    if(s.crew&&FieldCrew.has(s.crew,'wall')&&s.crew.block!==s.guardUntil){
-      s.crew.block=s.guardUntil;b.kit.shield=Math.min(100,b.kit.shield+1);
+    // Shield attacks can extend the block past a manual guard. Only the
+    // original input window can earn Teo's Hunter recovery, once per press.
+    const hunterWall=b.slo?.difficulty==='hard'&&s.crew?.major==='wall';
+    const windowEnd=hunterWall?s.manualGuardUntil:s.guardUntil;
+    if(hunterWall)s.manualCatch=windowEnd>b.time;
+    if(s.crew&&FieldCrew.has(s.crew,'wall')&&windowEnd>b.time&&s.crew.block!==windowEnd){
+      s.crew.block=windowEnd;b.kit.shield=Math.min(100,b.kit.shield+1);
     }
     if(s.run?.picks.includes('ward')&&s.run.lastGuard!==s.guardUntil){
       s.run.lastGuard=s.guardUntil;
@@ -106,6 +117,7 @@ const BankSignals=(()=>{
         threats.push({track,radius,start});
       }
     }
+    if(e.flanks?.intercept)threats.push({track:e.flanks.lines[0],radius:surge.radius,start:0});
     for(const track of b.surges||[])if(!track.hit)threats.push({track,radius:surge.radius,start:track.u*track.length});
     function unsafe(x,y){
       return threats.some(({track:l,radius,start})=>{
@@ -264,6 +276,15 @@ const BankSignals=(()=>{
         ctx.lineDashOffset=-t*36*k;
         path(rail,color,2*k);ctx.setLineDash([]);
       }
+      if(line.intercept){
+        // Repeated inward chevrons mark the learned flank. Retain the
+        // normal lead-time colours and dashed guardable edges.
+        for(let m=1;m<line.length;m+=1.12){
+          if(m<start*line.length+.45)continue;
+          const v=[sample(m-.43,-.65),sample(m),sample(m-.43,.65)];
+          path(v,ink,5*k);path(v,color,3*k);
+        }
+      }
       // One tracking chevron per lane, even in a five-way volley.
       if((1-start)*line.length>.55){
         const m=progress<1 ? .48+(line.length-.48)*progress : start*line.length+.5;
@@ -289,12 +310,12 @@ const BankSignals=(()=>{
       const rim=points=>{
         path(points,ink,4.8*k,true);path(points,color,2.5*k,true);
       };
-      if(field.id==='cross'){
-        const r=rule.radius,d=rule.reach;
-        const border=[[r,r],[d,r],[d,-r],[r,-r],[r,-d],[-r,-d],[-r,-r],[-d,-r],[-d,r],[-r,r],[-r,d],[r,d]];
+      if(field.id==='cross'||field.id==='trail'){
+        const r=rule.radius,d=rule.reach,strip=field.id==='trail';
+        const border=strip?[[d,r],[d,-r],[-d,-r],[-d,r]]:[[r,r],[d,r],[d,-r],[r,-r],[r,-d],[-r,-d],[-r,-r],[-d,-r],[-d,r],[-r,r],[-r,d],[r,d]];
         const edge=border.map(([f,w])=>point(f,w));
         fill(edge,face);rim(edge);
-        for(let j=0;j<4;j++){
+        for(let j=0;j<4;j+=strip?2:1){
           const along=(n,w,h)=>j===0?point(n,w,h):j===1?point(w,-n,h):j===2?point(-n,w,h):point(w,n,h);
           if(impact)for(let i=0;i<7;i++){
             const n=d*i/7,w=(i%2?1:-1)*.29;
@@ -305,7 +326,7 @@ const BankSignals=(()=>{
           path([along(d*(1-u),-r),along(d*(1-u),r)],'#fff7d4',k*2.6);
         }
       }else{
-        const inner=rule.inner||0,r=rule.radius;
+        const inner=field.inner??rule.inner??0,r=field.radius??rule.radius;
         const polar=(a,d,h)=>point(Math.cos(a)*d,Math.sin(a)*d,h);
         const ring=d=>Array.from({length:72},(_,i)=>polar(i*Math.PI/36,d));
         const edge=ring(r);
@@ -319,7 +340,8 @@ const BankSignals=(()=>{
           rim(hole);
         }else fill(edge,face);
         rim(edge);
-        const front=impact?inner+(r-inner)*u:r-(r-inner)*u;
+        const front=impact||field.id==='burst'?inner+(r-inner)*u:r-(r-inner)*u;
+        if(!impact&&field.id==='siege')path(ring(inner+(r-inner)*u),color,1.6*k,true);
         path(ring(front),color,2.5*k,true);
         if(impact)for(let i=0;i<24;i++){
           const a=i*Math.PI/12;
@@ -352,7 +374,9 @@ const BankSignals=(()=>{
         fill(rim,locked?'#ff002844':'#ffe00022');
         path(rim,ink,5*k,true);path(rim,color,2.6*k,true);
         path(ring(slam.radius*u),color,1.6*k,true);
+        // Keep the warning to one side of the rising claws.
         const p=pt(e.x,e.y,4.95);
+        if(p)p[0]+=(p[0]>ctx.canvas.width*.56?-1:1)*Math.min(ctx.canvas.width*.29,239*k);
         if(p&&!b.hideGuide)labels.push([p,false,locked?'강타 · 이동 시간 부족':'강타 · 원 밖으로',color]);
         continue;
       }
@@ -411,7 +435,11 @@ const BankSignals=(()=>{
         ctx.strokeStyle=hit?'#ffffff':aqua;ctx.lineWidth=k*3;ctx.stroke();
       }
     }
-    if(t-s.blockAt<.5)badge(pt(b.p.x,b.p.y,2.5),true,'방어 성공',aqua);
+    if(t-s.blockAt<.5){
+      const label=b.slo?.difficulty==='hard'&&s.crew?.major==='wall'
+        ?(s.manualCatch?'순간 방어':'자동 방어'):'방어 성공';
+      badge(pt(b.p.x,b.p.y,2.5),true,label,aqua);
+    }
     ctx.restore();
   }
   return {escape,drawExit,kind,contact,surge,charge,chiefCharge,slam,patterns,clearance,guard,active,blocked,status,draw,

@@ -1,5 +1,7 @@
 /* A tab keeps its brokerage ledger when the pilot changes playtest scenes. */
-const BrokerDesk=(()=>{
+// The title can open a fresh passage without reloading the document.
+let BrokerDesk=typeof Origin!=='undefined'&&Origin.title?null:createBrokerDesk();
+function createBrokerDesk(){
   const $=id=>document.getElementById(id);
   const practice=typeof location!=='undefined'&&new URLSearchParams(location.search).get('scene')==='slo-run';
   const surveyRun=typeof location!=='undefined'&&new URLSearchParams(location.search).get('scene')==='slo-survey';
@@ -431,4 +433,4 @@ const BrokerDesk=(()=>{
     state.signatureReader=true;store();return true;
   }
   return {init,open,close,reset,checkpoint:store,greetResident,radioTick,recordFlight,recordSpecial,specialTitle,recordAssay,installReader,readerCost,receiveRelay,buyDrive,fieldReport,recordSite,recordCoil(){state.coil=true;store()},surveyRoute,credits,get routeReady(){return routeReady()},get hasStock(){return available().length>0},get state(){return state},get visitingResident(){return atCounter==='resident'},get talking(){return Boolean(atCounter)},get active(){return Boolean(atCounter)||!desk.hidden}};
-})();
+}

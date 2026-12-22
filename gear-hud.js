@@ -17,7 +17,7 @@ const GearHud=(()=>{
   const seconds=t=>(Math.ceil(t*10)/10).toFixed(1)+'초';
   function read(k,b){
     // The collector already has an interactive gauge in this corner.
-    if(!k||k.tool===3)return null;
+    if(!k||k.tool===3||b?.g?.trike?.riding)return null;
     const slot=b?.swarm?.meleeMain?0:b?1:k.tool,tool=FieldKit.equipped(k,slot),id=tool.assetId;
     const wait=b?.swarm?.meleeMain?b.swarm.melee:b?b.reload:k.cooldown;
     const personal=b?.swarm?.personal;
@@ -174,16 +174,20 @@ const GearHud=(()=>{
     root.classList.toggle('guide-off',hideGuide);
     if(!live)return;
     const sec=Math.floor(s.clock),duration=BankEvents.duration(s);
-    write('waveIndex',String(s.wave+1).padStart(2,'0'));
+    const zone=b.slo;
+    const wave=zone?zone.round:s.wave;
+    write('waveIndex',zone&&!zone.active?'—':String(wave+1).padStart(2,'0'));
     write('waveTime',String(Math.floor(sec/60)).padStart(2,'0')+':'+String(sec%60).padStart(2,'0'));
     write('waveKills',String(s.total));
-    write('waveThreats','접근 '+b.enemies.length);
-    write('waveNext',b.mode==='won'?'방어 성공':b.mode==='lost'?'방어 실패':b.mode==='intermission'?'정비 '+Math.ceil(b.wait)+'초':
+    write('waveThreats',zone&&b.mode!=='combat'?'필수 '+zone.completed+' / '+SloPatrol.required:'접근 '+b.enemies.length);
+    write('waveNext',b.mode==='roam'?'선택 '+zone.zones.filter(z=>z.bonus&&z.done).length+' / '+(zone.zones.length-SloPatrol.required):b.mode==='reward'?'보상 대기':b.mode==='regroup'?'재정비':b.mode==='won'?'방어 성공':b.mode==='lost'?'방어 실패':b.mode==='intermission'?'정비 '+Math.ceil(b.wait)+'초':
       s.age>=duration?'증원 종료':'증원 '+Math.ceil(duration-s.age)+'초');
     const steps=el('waveClock').querySelector('.wave-steps').children;
     for(let i=0;i<steps.length;i++){
-      progress(steps[i],i<s.wave?1:i>s.wave?0:s.age/duration);
-      steps[i].classList.toggle('current',i===s.wave);
+      const stage=zone&&!zone.active?-1:wave;
+      steps[i].hidden=!!zone&&i>=(zone.rounds||2);
+      progress(steps[i],i<stage?1:i>stage?0:s.age/duration);
+      steps[i].classList.toggle('current',i===stage);
     }
     if(chief){
       const hp=Math.max(0,chief.hp/chief.chief.hp),bar=el('bankLeader');

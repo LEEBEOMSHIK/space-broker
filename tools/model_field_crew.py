@@ -41,14 +41,14 @@ dyeRose=dye('Rose satin',[176,79,118],8.2)
 # Shoulder, natural waist, hip half-widths, depth at sternum, leg socket,
 # thigh, calf, boot half width, palette
 cuts={
- 'rush':(198,118,177,127,119,113,78,64,[155,57,40]),
- 'gun':(207,146,171,134,111,101,73,74,[51,46,52]),
- 'bot':(250,215,247,206,161,174,145,121,[63,106,151]),
- 'matter':(238,157,198,151,127,132,97,91,[48,89,91]),
- 'well':(180,125,173,134,101,99,69,66,[79,44,92]),
- 'life':(251,220,263,212,168,147,111,99,[230,208,167]),
- 'wall':(350,237,288,241,191,181,146,145,[83,76,67]),
- 'time':(177,119,171,129,105,98,73,70,[121,51,90])}
+ 'rush':(198,107,165,116,119,113,78,64,[155,57,40]),
+ 'gun':(207,137,159,122,111,87,63,62,[51,46,52]),
+ 'bot':(250,208,253,213,161,174,145,118,[61,105,149]),
+ 'matter':(238,146,187,143,127,140,88,78,[43,76,74]),
+ 'well':(180,103,167,125,101,103,60,56,[79,44,92]),
+ 'life':(251,232,272,222,168,147,111,89,[230,208,167]),
+ 'wall':(350,260,309,279,191,193,166,152,[83,76,67]),
+ 'time':(177,102,169,121,105,102,61,55,[121,51,90])}
 
 def slot(part,y=0,z=0,pair=False):
     global anchor
@@ -194,7 +194,7 @@ def sprint_leg(trouser):
     def panel(a,t,h=0):
         front=max(0,cos(a))
         z=mix(-295-60*front+45*sin(a),-34+50*sin(a)-24*front,t)
-        return trouser(a+.12*t,z,10+h+9*sin(t*pi)+7*front)
+        return trouser(a+.12*t,z,7+h+8*sin(t*pi)+6*front)
     for lo,hi,mat in [(-1.27,1.72,suit),(1.78,3.79,wine)]:
         patch('Sprint shell',[[panel(mix(lo,hi,k/22),j/18) for k in range(23)] for j in range(19)],mat,thick=6,bevel=1.8)
         for a in [lo,hi]:
@@ -203,8 +203,14 @@ def sprint_leg(trouser):
             cord('Hem',[panel(mix(lo,hi,k/24),t,1) for k in range(25)],2.5,leather)
     # Swept ivory stripe, tapering into the lateralis seam.
     def flash(u,t):
-        return panel(-.73+2.42*u,.79-.675*u+t*(.138-.078*u)+.062*sin(pi*u),2.5)
+        return panel(-.79+2.46*u,.115+.746*u+t*(.107+.108*sin(pi*u)-.062*u)+.041*sin(2*pi*u),3)
     patch('Ivory slash',[[flash(j/26,t) for j in range(27)] for t in [-1,0,1]],ivory)
+    def fin(u,v,h):
+        return (u,115+h-.0016*u*u-.0007*v*v,v-127)
+    plate('Swept hip skid',fin,[(-148,67),(-14,116),(74,34),(93,-117),(1,-58)],wine,13,3)
+    for u,v in [(33,17),(-69,57)]:disc(fin,u,v,6,16,steel)
+    plate('Ankle vane',lambda u,v,h:(u,77+h-.0018*u*u,v-595),
+          [(-193,-67),(-44,104),(25,81),(34,-102),(-63,-10)],wine,11,3)
     for a in [1.25,2.21]:
         for t in [.094,.86]:
             at=lambda u,v,d:panel(a+u/133,t+v/280,1+d)
@@ -218,7 +224,7 @@ def sprint_leg(trouser):
         disc(lambda u,v,d:(u,84+d,v-403),0,0,a,b,m)
     def tibia(a,t,h=0):
         z=-755+35*abs(sin(a))+t*(305-115*abs(a/2.42)**2+60*max(0,cos(a))**3)
-        return trouser(a,z,8+h+10*sin(t*pi)+19*max(0,cos(a))**8)
+        return trouser(a,z,6+h+7*sin(t*pi)+14*max(0,cos(a))**8)
     for lo,hi,m in [(-1.05,.91,suit),(.96,2.23,wine)]:
         patch('Carved shin guard',[[tibia(mix(lo,hi,k/15),j/16) for k in range(16)] for j in range(17)],m,thick=6,bevel=1.7)
         for a in [lo,hi]:
@@ -229,7 +235,7 @@ def sprint_leg(trouser):
     for i in range(3):
         cord('Calf channel',[tibia(1.16+.18*i,.33+.058*i+.3*j/10,3) for j in range(11)],2.4,steel)
     def patella(u,v,h):
-        return (108+h-.007*u*u-.002*v*v,u,v-395)
+        return (91+h-.007*u*u-.002*v*v,u,v-395)
     plate('Patella',patella,[(0,-92),(67,-19),(67,32),(42,62),(-42,62),(-67,32),(-67,-19)],suit,24,5)
     for s in [-1,1]:
         cord('Knee rim',[patella(u*s,v,25) for u,v in [(0,-78),(58,-14),(55,26),(39,51)]],2,steel)
@@ -270,9 +276,9 @@ def torso():
         (1426,C*1.05,D*.99,D*.94),(1465,C,D*.81,D*.82),
         (1510,C*.65,D*.65,D*.7),(1542,103,103,107),(1562,92,93,97)]
     if rush:
-        profile=[(790,40,48,73),(830,123,78,108),(900,183,121,149),(944,182,125,147),
-          (995,156,111,119),(1051,129,106,97),(1105,118,103,88),(1166,128,114,98),
-          (1255,164,136,113),(1347,192,143,128),(1430,198,123,123),
+        profile=[(790,40,48,73),(830,109,73,100),(900,171,106,144),(944,169,111,134),
+          (995,147,104,110),(1051,117,94,92),(1105,107,91,84),(1166,119,102,91),
+          (1255,161,131,109),(1347,193,145,126),(1430,198,123,123),
           (1487,157,103,103),(1540,97,87,86),(1562,89,85,83)]
     def point(a,z,lift=0):
         y,f,b=curve(profile,z)
@@ -303,12 +309,30 @@ def torso():
         buckle=lambda x,y,h:(s*(D*.96+h),x,1024+y)
         plate('Belt buckle',buckle,pad(49 if not wall else 78,29),steel,11)
         for i in (-1,0,1):cord('Lock',[buckle(19*i,j,13) for j in (-17,17)],3,edge)
-    if rush:return sprint_waist(point)
+    if rush:
+        for s in (-1,1):
+            # The shoulder harness comes over the armoured chest down to
+            # the floating ribs. Keep the latches clear of the shoulder joint.
+            def belt(t,u):
+                a=s*(.9-.31*t+.099*u)
+                return point(a,1148+330*t,44+12*sin(pi*t))
+            patch('Flight harness',[[belt(i/18,u) for u in [-1,0,1]] for i in range(19)],leather,thick=7)
+            for u in [-1,1]:cord('Harness welt',[belt(i/18,u) for i in range(19)],3,nickel)
+            at=lambda u,v,h:point(s*(.68+u/191),1384+v,53+h)
+            plate('Buckle housing',at,pad(24,27),steel,8)
+            plate('Buckle catch',at,pad(16,13),brass,11)
+        return sprint_waist(point)
     if not armor:
         for s in [-1,1]:
             at=lambda u,v,d:point(s*(2.63+u/H),1026+v,26+d)
             plate('Belt keeper',at,pad(15,36),leather if bot else edge,8)
             disc(at,0,14,6,10,brass)
+    if wall:
+        for h,w,m in [(1150,182,steel),(1271,225,steel),(1388,288,suit)]:
+            at=lambda u,v,d:(D*1.04+d-.00145*u*u+.16*v,u,h+v)
+            plate('Overlapping breastplate',at,[(-w,-16),(-.46*w,-76),(.46*w,-76),(w,-16),(.86*w,55),(0,85),(-.86*w,55)],m,28,7)
+            for s in [-1,1]:
+                disc(at,s*w*.42,-36,8,33,brass)
     if armor:
         for s in [-1,1]:
             for back in [False,True]:
@@ -337,6 +361,12 @@ def torso():
                 plate('Webbing return',lambda u,v,d:point(s*(a+.124+u/220),1345+v,16+d),pad(25,16),leather,6)
         for i in range(3):
             lathe('Sash',[(980+i*21,199,238),(992+i*21,213,251),(1014+i*21,211,247)],indigo,n=32)
+        lathe('Overall knot',[(950,21,28,225),(980,48,62,228),(1030,57,64,224),(1066,17,38,216)],suit,.68,18,sub=1)
+        for s in [-1,1]:
+            def loose(t,u):
+                return (247+17*sin(7*t)-11*u*u,s*(25+53*t+39*u),992-188*t+22*u+31*s*t)
+            patch('Denim tie',[[loose(i/13,k/5) for k in range(-5,6)] for i in range(14)],suit,thick=5)
+            cord('Folded return',[loose(.94,i/5) for i in range(-5,6)],4,indigo)
 
     if matter or well or time:
         for s in [-1,1]:
@@ -363,6 +393,13 @@ def leg():
            (-437,A*.73,A*.665,1),(-397,A*.77,A*.732,9),(-355,A*.79,A*.786,6),
            (-290,A*.9,A*.86,10),(-185,A*1.02,A*.94,7),(-102,A*1.085,A*.98,-7),
            (-29,A*.94,A*.905,-8),(32,A*.81,A*.77,-15),(69,A*.46,A*.4,-9),(91,6,8,0)]
+    if rush:
+        # Narrow Achilles and knee, swept calf and forward-biased upper thigh.
+        shape=[(-821,42,43,0),(-748,43,41,-1),(-680,55,49,-10),
+               (-607,76,65,-24),(-556,81,71,-24),(-482,66,61,-9),
+               (-423,66,63,1),(-394,71,67,7),(-348,80,71,10),
+               (-291,98,83,15),(-198,116,100,14),(-123,121,104,4),
+               (-58,111,98,-11),(11,94,80,-19),(63,55,43,-12),(91,6,8,0)]
     if bot:
         shape=[(-820,83,83,0),(-722,97,104,0),(-685,105,114,-12),(-650,170,165,-23),
             (-577,186,171,-13),(-522,151,145,-11),(-465,131,140,3),(-418,170,166,5),
@@ -406,6 +443,15 @@ def leg():
             for k in [-1,1]:cord('Flush edge',[shell(i/14,k) for i in range(15)],5,steel)
             patch('Swept thigh marking',[[shell(.48+j*.25+u,j,4) for j in [k/10 for k in range(-10,11)]] for u in [-.1,.11]],ochre if wall else ivory)
         if wall:
+            for z,r in [(-698,171),(-625,183)]:
+                lathe('Locking band',[(z-21,r-8,r-9),(z-16,r,r),(z+13,r,r),(z+20,r-7,r-8)],steel,.69,20)
+            def shin(u,v,h):
+                return (176+h-.0024*u*u-.0018*v*v,u,v-569)
+            plate('Siege cuirass',shin,[(-148,51),(-87,121),(96,96),(146,32),(102,-103),(-94,-124)],ochre,21,6)
+            plate('Inspection cover',shin,pad(69,64),steel,26,4)
+            for j in [-1,1]:
+                for k in [-1,1]:disc(shin,j*92,k*56,8,25,seal)
+                cord('Shin grille',[shin(x,15*j,28) for x in [-44,0,44]],6,seal)
             for i in range(6):
                 z=-397+i*12
                 lathe('Knee bellows',[(z,A*.81,A*.78),(z+6,A*.88,A*.83),(z+11,A*.81,A*.79)],seal,n=16)
@@ -436,7 +482,7 @@ def sleeve():
     # bend line at -326. The raglan cap wraps back onto the collarbone.
     slot('sleeve',C*1.083,1395,True)
     anchor.location.x+=.035
-    w=dict(rush=81,gun=76,bot=112,matter=94,well=82,life=127,wall=137,time=71)[id]
+    w=dict(rush=81,gun=68,bot=124,matter=90,well=92,life=136,wall=168,time=63)[id]
     mat=linen if life else base
     fullness=1.4 if well else 1.04 if heavy else .9
     shape=[(-659,52,51,0),(-597,63,62,0),(-558,68,68,0),
@@ -473,23 +519,28 @@ def sleeve():
                 z=mix(-166+66*abs(u)**1.6+58*tier,102+6*tier,t)
                 x,y,h=cut(a,z,15+14*tier+lift+6*sin(pi*t))
                 return (x,y,h+(14+11*tier)*t)
-            paint=(ochre if tier else steel) if wall else ivory if bot else celadon if matter else wine if not tier else suit
+            paint=steel if wall else ivory if bot else celadon if matter else wine if not tier else suit
             patch('Lapped shoulder guard',[[shell(i/10,j/11) for j in range(-11,12)] for i in range(11)],paint,thick=10,bevel=2)
             for t in [0,.12]:
                 cord('Guard rolled edge',[shell(t,j/12,3) for j in range(-12,13)],4.3,steel if wall else edge)
             for u in [-.67,.67]:
                 cord('Guard stay',[shell(i/10,u,3) for i in range(1,11)],3.6,steel)
             if wall or rush:
-                patch('Livery inset',[[shell(i/10,j/20,4) for j in range(-4,5)] for i in range(2,10)],steel if wall else ivory)
+                patch('Livery inset',[[shell(i/10,j/20,4) for j in range(-4,5)] for i in range(2,10)],ochre if wall else ivory)
+            if wall:
+                for sign in (-1,1):
+                    at=lambda x,v,d:shell(.43+v/252,sign*.55+x/225,d)
+                    plate('Bolted breakwater',at,pad(52,66),ochre if tier else steel,23,6)
+                    for y in [-42,42]:disc(at,0,y,10,26,ink)
     if well:
         def bell_cuff(a,t):
             q=sin(5*a+t)*11+9*cos(8*a-3*t)
-            radius=mix(87,175,t)+q*t
-            return (radius*cos(a)-35*t*t,radius*sin(a),-179-272*t+32*cos(3*a)*t)
+            radius=87+63*t*t+q*t
+            return (radius*cos(a)-47*t*t,radius*sin(a),-168-282*t+24*cos(3*a)*t)
         patch('Flared gathered cuff',[[bell_cuff(i*tau/36,j/13) for i in range(36)] for j in range(13,-1,-1)],suit,True,thick=6)
         for t in [.93,1]:cord('Gilt sleeve hem',[bell_cuff(i*tau/36,t) for i in range(37)],4,brass)
     if armor or bot or life:
-        radius=152 if wall else 123 if bot or life else 89
+        radius=181 if wall else 131 if bot or life else 89
         lathe('Tapered vambrace',[(-596,72,72),(-583,83,83),(-526,radius*.9,radius*.91),
             (-440,radius,radius),(-398,radius*.96,radius*.98),(-384,radius*.86,radius*.88)],
             ochre if wall else ivory if heavy else suit,.68 if wall else .93,24)
@@ -535,8 +586,8 @@ def coat():
             def leaf(t,u):
                 a=(i+u*1.12)*tau/7+t*1.17
                 q=sin(pi*u)**.7
-                z=351+t*850-51*(1-t)*q+23*sin(3*a)*(1-t)
-                w=237+147*(1-t**1.46)+83*sin(pi*t)
+                z=446+t*705-26*(1-t)*q+17*sin(3*a)*(1-t)
+                w=250+128*(1-t**1.46)+59*sin(pi*t)
                 puff=q*(27+10*cos(t*22+u*4))+7*cos(a*5+2*t)+6*sin(11*a)
                 return ((w*.91+puff)*cos(a),(w+puff)*sin(a),z)
             patch('Padded leaf',[[leaf(j/25,k/10) for k in range(11)] for j in range(26)],green if i in [1,4,6] else linen,thick=9)
@@ -549,19 +600,20 @@ def coat():
                 hem=1-t
                 # Open riding slit, wrapped tunic, scalloped peplum or short
                 # swept tails. Stack on the same cone at a given height.
-                start=.07+.48*hem if gun else .26*hem if well else -.29*hem if matter else .53*hem
+                start=.07+.48*hem if gun else (.14-.34*s)*hem-.17*s if well else -.29*hem if matter else .53*hem
                 end=pi-((.34 if gun else .38 if well else .18)*hem**1.65)
                 angle=s*mix(start,end,u)
-                if gun:h=316+19*sin(angle*4)
-                elif matter:h=592+109*layer+96*sin(2.4*angle+layer)+88*abs(sin(3*angle))
-                elif well:h=602+105*layer+115*cos(angle)+65*sin(3*angle)
+                if gun:h=286+14*sin(angle*4)
+                elif matter:h=562+98*layer+125*sin(angle+.55)+57*cos(2*angle)
+                elif well:h=574+92*layer+143*cos(angle-.59)+51*cos(2*angle+.65)
                 else:h=639+84*layer+145*cos(angle-.3)
                 z=mix(h,1023,t)
                 a=angle+.08*layer+.035*sin(t*3)*s
+                if well:a+=.35*hem-.18*layer*t
                 drop=max(0,1023-z)
                 ease=min(1,drop/226)
                 fold=(16*sin(8*a+.8*t)+7*cos(13*a+t*2)+8*sin(4*a-1.7*t))*ease
-                w=W+12+fold+drop*(.286 if gun else .34 if matter else .305)+(80 if matter else 54)*(1-exp(-drop/66))+layer*(11+21*ease)
+                w=W+12+fold+drop*(.189 if gun else .28 if matter else .26)+(80 if matter else 54)*(1-exp(-drop/66))+layer*(11+21*ease)
                 depth=(D*.94+12+fold+drop*(.24 if gun else .31)+48*(1-exp(-drop/100))+layer*(14+15*ease))
                 return (depth*cos(a)-drop*.085,w*sin(a),z)
             facing=jade if matter else dyeRose if time else accent
@@ -569,7 +621,19 @@ def coat():
             for u in ([0,.176,.68,.921,1] if gun else [0,.8,1]):
                 cord('Piping',[panel(j/20,u) for j in range(21)],3 if u in [.176,.68] else 5,edge)
             cord('Panel hem',[panel(0,k/30) for k in range(31)],5,edge)
+            if well:
+                cord('Bias binding',[panel(.038,k/30) for k in range(31)],2.3,brass)
+    if well:
+        # Narrow pointed stole falling across the overlapping front petals.
+        def stole(t,u):
+            a=-.26+.45*t+.145*u
+            r=176+131*(1-exp(-4*t))+29*t
+            return (r*cos(a),r*sin(a),1041-476*t+48*t*u+6*sin(7*t+u))
+        patch('Observatory stole',[[stole(j/24,k/5) for k in range(-5,6)] for j in range(25)],suit,thick=4)
+        for u in [-1,-.85,.85,1]:
+            cord('Stole embroidery',[stole(j/24,u) for j in range(25)],3 if abs(u)==1 else 1.6,brass)
 
+make_helmet=runpy.run_path(str(root/'tools/field_helmets.py'),init_globals=globals())['helmet']
 for idx,(id,cut) in enumerate(cuts.items()):
     C,W,H,D,socket,A,K,B,color=cut
     rush,gun,bot,matter,well,life,wall,time=[id==key for key in cuts]
@@ -584,6 +648,7 @@ for idx,(id,cut) in enumerate(cuts.items()):
     group=bpy.data.collections.new(id+' • field pattern')
     scene.collection.children.link(group)
     torso()
+    make_helmet(id,suit)
     sleeve()
     leg()
     boot()

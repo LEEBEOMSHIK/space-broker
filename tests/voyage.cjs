@@ -86,3 +86,14 @@ test('combat save reattaches live actors, shared effects and callbacks without c
   assert.ok(resumed.swarm.bolts[0].pierced.has(resumed.enemies[0]));
   assert.equal(resumed.swarm.bolts[0].volley,resumed.swarm.bolts[1].volley);
 });
+test('patrol saves retain the difficulty and resume the same sealed site and draft',()=>{
+  for(const difficulty of ['easy','normal','hard']){
+    const site={id:'mixed',done:false},slo={difficulty,zones:[site],active:site};
+    const b={mode:'reward',slo,g:{},kit:{},enemies:[],swarm:{leg:0,bolts:[],run:{options:['fork','flux','sync']}}};
+    const restored={kit:{}};
+    Voyage.resumeBattle(restored,Voyage.battleSnapshot(b));
+    assert.equal(restored.slo.difficulty,difficulty);
+    assert.equal(restored.slo.active,restored.slo.zones[0]);
+    assert.deepEqual(restored.swarm.run.options,b.swarm.run.options);
+  }
+});

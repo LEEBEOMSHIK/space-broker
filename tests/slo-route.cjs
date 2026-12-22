@@ -33,7 +33,12 @@ function fixture(random=()=>0){
           assert.equal(e.design,r.boss);assert.equal(e.hp,210);
           b.damageRock(e,e.hp,1,0,silent);
           assert.ok(e.hp>0);assert.equal(R.grant(r,b,p),false);
-          for(let i=0;i<30&&e.hp>0;i++){e.age++;b.damageRock(e,20,1,0,silent)}
+          // Resolve the opening volley before the route fixture clears the hull.
+          b.damageRock(e,10000,1,0,silent);
+          assert.ok(e.hp>0);
+          for(let tick=0;tick<120&&!e.openerFired;tick++)H.update(b.sortie,p,false,1/60,silent,b);
+          assert.ok(e.openerFired);
+          b.damageRock(e,10000,1,0,silent);
         }else b.damageRock(e,e.hp,1,0,silent);
       }
       step();

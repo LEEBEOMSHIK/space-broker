@@ -19,6 +19,14 @@ const Voyage=(()=>{
     [{key:'tal/vent',label:'고압 분출구',count:24,wave:2}],
     []
   ];
+  function scanUnlocked(b,goal){
+    const s=b.swarm;
+    // A patrol's first site has no guardian. Accepting its reward releases
+    // the seal, while s.wave stays at zero until the next site is entered.
+    if(b.slo)return b.slo.completed>goal.wave;
+    return s.wave>goal.wave||s.wave===goal.wave&&
+      (b.mode==='intermission'||s.chiefWave===goal.wave&&!s.chief);
+  }
   function survey(b,dt){
     const s=b.swarm;
     const plan=scans[s.leg];
@@ -27,8 +35,7 @@ const Voyage=(()=>{
     const goal=plan[log.keys.length];
     if(!goal)return;
     const count=b.bag.brine+b.bag.quartz;
-    if(count<goal.count||s.wave<goal.wave||
-       (s.wave===goal.wave&&b.mode!=='intermission'&&(s.chiefWave!==goal.wave||s.chief)))return;
+    if(count<goal.count||!scanUnlocked(b,goal))return;
     log.elapsed+=dt;
     if(log.elapsed>=10){
       log.keys.push(goal.key);log.elapsed=0;
@@ -47,8 +54,10 @@ const Voyage=(()=>{
     const goal=plan[log?.keys.length||0];
     if(!goal)return plan.map(g=>FieldEnvironment.materials[FieldEnvironment.byKey.get(g.key).id].name).join(' · ')+' 좌표 확보';
     const count=b.bag.brine+b.bag.quartz;
-    return goal.label+'  /  '+(count<goal.count?'시료 회수 '+count+'/'+goal.count:
-      log.elapsed?'성분 분석 '+Math.floor(log.elapsed*10)+'%':(goal.wave+1)+'차 중보스 격파 필요');
+    const label=goal.label+'  /  ';
+    if(count<goal.count)return label+'시료 회수 '+count+'/'+goal.count;
+    if(!scanUnlocked(b,goal))return label+(b.slo?'첫 필수 구역 보상 필요':(goal.wave+1)+'차 중보스 격파 필요');
+    return label+'성분 분석 '+Math.floor((log?.elapsed||0)*10)+'%';
   }
   function reports(b){
     if(!reportReady(b))return [];
@@ -117,6 +126,8 @@ const Voyage=(()=>{
     Object.assign(b.kit,kit); // b.hp closes over the original kit
     Object.assign(b,data);
     const s=b.swarm;
+    // JSON loses the shared site identity used to release a patrol seal.
+    if(b.slo?.active)b.slo.active=b.slo.zones.find(z=>z.id===b.slo.active.id);
     s.chief=b.enemies.find(e=>e.chief)||null;
     const actors=ref=>new Set(ref.actors.map(i=>b.enemies[i]));
     if(s.sweep)s.sweep.hits=actors(s.sweep.hits);
