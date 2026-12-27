@@ -1,4 +1,11 @@
 /* Compact planetary atlas and temporary field modifications. */
+#game .entry-hud :is(.readout,.attitude){
+  left:14px;max-width:calc(100% - 28px);box-sizing:border-box;
+  background:#071623e8;border-left:2px solid var(--rim-gold);border-radius:0;
+  color:#d7f5f2;font-variant-numeric:tabular-nums;
+}
+#game .entry-hud .readout{bottom:14px;padding:5px 10px;height:48px}
+#game .entry-hud .attitude{bottom:64px;padding:6px 10px;text-wrap:balance}
 #game .touchdown :is(.attitude,.screen-label,.readout,#gearStatus,#hullStatus,.scale),
 #game .field-view .screen-label,#game #gasHUD .gas-mission:has(#wavePlanet:not([hidden]))>small{display:none!important}
 #game #planetPlate,#game .wave-view #gasHUD .gas-mission{

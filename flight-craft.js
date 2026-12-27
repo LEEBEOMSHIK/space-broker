@@ -69,6 +69,12 @@ const FlightCraft=(()=>{
   }
   // The pilot retains steering, boosts and the H skill in every fire mode.
   function frame(b){
+    const base=baseFrame(b),fit=b.stationFit;
+    if(!base||!fit||fit.craft!==b.craft)return base;
+    return {...base,armor:base.armor+fit.plate,slots:base.slots+fit.rack,
+      speed:base.speed*(1+fit.drive/100),accel:base.accel*(1+fit.drive/100)};
+  }
+  function baseFrame(b){
     const f=frames[b.craft];
     if(f&&b.sortie?.overhead)return plans[b.craft][b.maxFit?1:0];
     if(!b.maxFit||!f)return f;
@@ -176,11 +182,13 @@ const FlightCraft=(()=>{
   }
   function drive(b,base){
     const f=frame(b);
+    if(b.sprintDrive>1)base={...base,limit:base.limit*b.sprintDrive};
+    if(b.coilBoost)base={...base,accel:base.accel*1.18};
     if(b.routeDrive)base={...base,limit:base.limit*1.2,accel:base.accel*1.2};
     return f?{...base,limit:base.limit*f.speed,accel:base.accel*f.accel,turn:f.turn}:base;
   }
   function damage(b,raw){
-    return raw>0?Math.max(1,Math.round(raw*(1-(b.routeGuard||0))*(b.routeArmor?75:100)/frame(b).armor)):0;
+    return raw>0?Math.max(1,Math.round(raw*(b.shellGuard||1)*(1-(b.blackBox||0)*.025)*(1-(b.routeGuard||0))*(b.routeArmor?75:100)/frame(b).armor)):0;
   }
   const slots=b=>Object.values(b.cargo).reduce((n,count)=>n+Math.ceil(count/4),0);
   function fits(b,resource){
@@ -223,8 +231,9 @@ const FlightCraft=(()=>{
     const hull=typeof BrokerArt!=='undefined'&&BrokerArt.contact(b,p);
     let soonest=1,rock=null;
     for(const o of b.rocks){
-      const x=o.x-p.x,y=o.y-p.y,z=(o.z||0)-p.z;
-      const u=p.vx-(o.vx||0),v=p.vy-(o.vy||0),w=p.vz-(o.vz||0);
+      const flat=b.sortie?.overhead;
+      const x=o.x-p.x,y=o.y-p.y,z=flat?0:(o.z||0)-p.z;
+      const u=p.vx-(o.vx||0),v=p.vy-(o.vy||0),w=flat?0:p.vz-(o.vz||0);
       const speed2=u*u+v*v+w*w,closing=x*u+y*v+z*w;
       if(closing<=0||speed2<225)continue;
       if(hull){

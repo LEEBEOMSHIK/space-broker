@@ -10,6 +10,42 @@ function load(files,result,context={}){
 }
 const marker=[{p:[[0,0,0],[1,0,0],[0,0,1]],color:[220,130,60],mat:3}];
 
+test('frontier GLB preserves the camp contacts, animated pivots and replacement precedence',async()=>{
+  const bytes=readFileSync(join(__dirname,'../assets/frontier/frontier.glb'));
+  let loads=0;
+  const fetch=async url=>{
+    assert.equal(url,'assets/frontier/frontier.glb');loads++;
+    return {ok:true,arrayBuffer:async()=>bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.length)};
+  };
+  const {assets,village,camp}=load(['slo-carrier-model.js','slo-settlement.js','river-village.js'],
+    '({assets:WorldAssets,village:RiverVillage,camp:SloSettlement})',
+    {fetch,location:{search:''},URLSearchParams,TextDecoder});
+  const original=village.model('pail');
+  await Promise.all([assets.prepareFrontier(),assets.prepareFrontier()]);
+  assert.equal(loads,1);
+  const part=name=>assets.get('props',name);
+  assert.notEqual(village.model('pail'),original);
+  assert.equal(village.model('pail'),part('pail'));
+  const max=(name,measure)=>part(name).reduce((best,f)=>Math.max(best,...f.p.map(measure)),-Infinity);
+  const radius=([x,y])=>Math.hypot(x,y);
+  assert.ok(max('pail',radius)<=.29);
+  assert.ok(max('intake',radius)<=camp.pump.r);
+  assert.ok(max('westOn',radius)<=camp.west.r);
+  assert.ok(max('shelter',radius)<=camp.shelters[0].r);
+  assert.ok(max('westOff',p=>p[2])<1.31);
+  assert.ok(max('filterHead',p=>p[2])>.2);
+  assert.ok(max('tapBarrel',p=>p[0])>.98);
+  assert.ok(part('dataLive').some(f=>f.mat===6));
+  assert.ok(!part('dataRead').some(f=>f.mat===6));
+  const local=[];
+  assert.equal(assets.placeProp(local,'rawStone',7,9,0,1,.23),true);
+  assert.ok(local.every(f=>f.p.every(([x,y])=>Math.hypot(x-7,y-9)<.27)));
+  assets.registerAssets({props:{pail:marker}});
+  assert.equal(village.model('pail'),marker);
+  assets.registerAssets();
+  assert.notEqual(village.model('pail'),marker);
+});
+
 test('Ruan portrait meshes use the resident rig and stay inside their texture sheet',()=>{
   const {assets,actor,village}=load(['river-village.js','assets/ruan/merchant.js'],
     '({assets:WorldAssets,actor:RuanModel,village:RiverVillage})');

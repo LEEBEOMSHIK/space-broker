@@ -55,6 +55,15 @@ const FieldKit=(()=>{
     Object.assign(k,{health:100,shield:100,durability:100,stamina:100,air:airCapacity,
       pressure:normalPressure,airRate:1,leaking:false,winded:false,exposure:0});
   }
+  // Field and wave loadouts use separate objects. Transfer damage only, never
+  // wave-specific weapons, temporary perks, or spare-ammo counters.
+  function suitCondition(k){
+    const condition={};
+    for(const key of ['health','durability','shield']){
+      if(Number.isFinite(k[key]))condition[key]=Math.max(0,Math.min(100,k[key]));
+    }
+    return condition;
+  }
   function damageSuit(k,damage){
     const absorbed=Math.min(k.shield,damage);
     k.shield-=absorbed;
@@ -120,6 +129,20 @@ const FieldKit=(()=>{
     return {kind:'water',name:'수로 · 액체 채취 지점',x,y:mid+Math.max(-.85,Math.min(.85,p.y-mid))};
   }
   function collect(k,p,yaw,held,selected,dt,jump=0){
+    const auto=k.autoTarget;
+    const result=sampleSource(k,p,yaw,held||!!auto,auto||selected,dt,jump);
+    if(auto&&!k.flow)stopGather(k);
+    // Trigger release and mechanical run-down continue after the valve closes.
+    const active=!!k.flow;
+    k.valve=Math.max(0,Math.min(1,(k.valve||0)+dt*(active?4.9:-3.9)));
+    const gas=k.module==='gas';
+    const speed=active?(gas?17+10*k.gasFill:10.6):0;
+    k.motor=(k.motor||0)+(speed-(k.motor||0))*(1-Math.exp(-dt*(active?15:gas?5:10)));
+    if(k.motor<.025)k.motor=0;
+    k.rotor=((k.rotor||0)+k.motor*dt)%(Math.PI*2);
+    return result;
+  }
+  function sampleSource(k,p,yaw,held,selected,dt,jump){
     const water=waterSource(p,yaw);
     const distance=t=>Math.hypot(t.x-p.x,t.y-p.y,
       (t.kind==='water'?-1.7:PlanetSurface.height(t.x,t.y)+.32)-PlanetSurface.height(p.x,p.y)-jump);
@@ -293,7 +316,27 @@ const FieldKit=(()=>{
     }
     return best;
   }
-  function select(k,index){if(k.tool!==index){k.fx=null;k.intake=null;k.flow=0}k.tool=index;k.focus=null;k.noticeTime=0}
+  function stopGather(k){
+    if(!k?.autoTarget)return;
+    k.autoTarget=null;
+    k.flow=0;
+    releaseDrill(k);
+  }
+  function toggleGather(k,p,g,home,target){
+    if(k.autoTarget){stopGather(k);return}
+    if(target?.kind==='ore')select(k,2);
+    else if(target?.kind==='water'||target?.kind==='gas')select(k,3);
+    if(k.tool===2){
+      const vein=target||focus(k,p,g,home);
+      if(vein?.kind==='ore'&&usable(k,p,g,vein,home))k.autoTarget=vein;
+    }else if(k.tool===3){
+      // Resolve once, before pumping. Looking around must not change the
+      // recorded source or start sampling the atmosphere after a full tank.
+      sampleSource(k,p,g.yaw,false,target,0,g.jump);
+      if(k.intake&&!k.block&&(k.module==='water'?k.liquidLitres<4:k.gasFill<1))k.autoTarget=k.intake;
+    }
+  }
+  function select(k,index){stopGather(k);if(k.tool!==index){k.fx=null;k.intake=null;k.flow=0;k.motor=k.valve=0}k.tool=index;k.focus=null;k.noticeTime=0}
   function refill(k){
     if(k.ore===0){notify(k,'채광한 광석 1개가 필요합니다');return false}
     k.ore--;k.ammo+=4;notify(k,'전지 4개 충전');return true;
@@ -311,8 +354,9 @@ const FieldKit=(()=>{
   }
   function cutOre(k,p,g,t,effect,onOre){
     const yaw=Math.atan2(t.y-p.y,t.x-p.x),c=Math.cos(yaw),s=Math.sin(yaw);
-    const ground=PlanetSurface.height(t.x,t.y),eye=[p.x+.25*c-.20*s,p.y+.25*s+.20*c,PlanetSurface.height(p.x,p.y)+g.jump+1.16];
-    const aim=[t.x,t.y,ground+.42],end=PlanetSurface.oreContact(t,eye,aim);
+    // Drill the exposed central spire above the smaller surrounding crystals.
+    const ground=PlanetSurface.height(t.x,t.y),eye=[p.x+.39*c-.29*s,p.y+.39*s+.29*c,PlanetSurface.height(p.x,p.y)+g.jump+1.14];
+    const aim=[t.x,t.y,ground+(typeof SloGeology==='undefined'?.42:.81)],end=PlanetSurface.oreContact(t,eye,aim);
     const previous=k.fx,continuing=previous?.vein===t&&!previous.released&&previous.life>0;
     t.hp--;
     const bites=t.max-t.hp;
@@ -330,6 +374,7 @@ const FieldKit=(()=>{
     t.flash=.16;
     if(t.hp){notify(k,'채굴 '+Math.round(100*bites/t.max)+'%');return}
     effect('fracture','auger');
+    stopGather(k);
     k.ore+=3;onOre();notify(k,'광맥 채굴 완료 · 전도성 광석 +3');
   }
   function use(k,p,g,home,effect,onOre,selected,aim){
@@ -409,8 +454,18 @@ const FieldKit=(()=>{
     k.fx.end=strikeDrone(t,p,1,tool,effect);notify(k,t.hp?'드론 피격 · '+t.hp+' / '+t.max:'드론 정지');
   }
   function advance(k,p,g,home,dt,time,effect,retreat){
+    if(k.autoTarget?.kind==='ore'&&!usable(k,p,g,k.autoTarget,home))stopGather(k);
     k.cooldown=Math.max(0,k.cooldown-dt);k.noticeTime=Math.max(0,k.noticeTime-dt);k.danger=Math.max(0,k.danger-dt);
     const fx=k.fx;
+    if(k.tool===2||k.drillSpeed){
+      // Integrate rotor inertia independently from the repeated cutting hits.
+      const drive=fx?.vein&&!fx.released&&!fx.broken&&fx.life>.08;
+      const target=drive?20.6:0,tau=drive?.055:.105;
+      const delta=(k.drillSpeed||0)-target,decay=Math.exp(-dt/tau);
+      k.drillAngle=((k.drillAngle||0)+target*dt+delta*tau*(1-decay))%(2*Math.PI);
+      k.drillSpeed=target+delta*decay;
+      if(k.drillSpeed<.02)k.drillSpeed=0;
+    }
     if(fx?.vein){
       if(!fx.broken&&!usable(k,p,g,fx.vein,home))releaseDrill(k);
       fx.runTime+=dt;
@@ -501,5 +556,5 @@ const FieldKit=(()=>{
     return closest;
   }
   return {tools,equipped,availableShots,spendShot,upgradeBaton,upgradeCost,salvageLauncher,start,startRange,selectRanged,top,distance,advance,refill,select,use,pick,batonPose,
-    airCapacity,serviceSuit,damageSuit,hitSuit,advanceSuit,releaseDrill,collect,waterSource,vent};
+    airCapacity,serviceSuit,suitCondition,damageSuit,hitSuit,advanceSuit,releaseDrill,collect,waterSource,vent,stopGather,toggleGather};
 })();

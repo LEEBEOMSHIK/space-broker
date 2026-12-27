@@ -44,17 +44,17 @@ html.in-title, .in-title body { background:#02090e;overflow:hidden }
   transition:color .15s,background-color .15s; color:#d7e3e7;
 }
 #origin button:focus-visible{outline:1px solid #ffba83;outline-offset:4px}
-#originMenu,#training,#options{display:grid;gap:clamp(3px,.7vh,14px);width:clamp(285px,26vw,500px)}
-#originMenu button,#training button,#options button,#options label{
+#originMenu,#training{display:grid;gap:clamp(3px,.7vh,14px);width:clamp(285px,26vw,500px)}
+#originMenu button,#training button{
   display:flex;align-items:center;position:relative;text-align:left;
   font-size:clamp(17px,min(1.62vw,2.95vh),32px);letter-spacing:.015em;font-weight:500;
   padding:.45em 1em .45em 1.42em;line-height:1.42;
 }
-#originMenu button[aria-current],#training button:is(:hover,:focus),#options button:is(:focus,:hover),#options label:focus-within{
+#originMenu button[aria-current],#training button:is(:hover,:focus){
   color:var(--white);background:linear-gradient(90deg,#ff9f542d,#ff854908 80%,transparent);
   box-shadow:inset 3px 0 var(--sun);font-weight:700;
 }
-#originMenu button:focus-visible,#training button:focus-visible,#options button:focus-visible{outline:none}
+#originMenu button:focus-visible,#training button:focus-visible{outline:none}
 #originMenu button[aria-current]::before{
   content:"";width:.4em;height:.4em;position:absolute;left:.6em;
   background:var(--sun);clip-path:polygon(0 0,100% 50%,0 100%);
@@ -70,11 +70,6 @@ html.in-title, .in-title body { background:#02090e;overflow:hidden }
 #panelName{font-size:clamp(31px,3.1vw,54px);margin:0 0 5vh;letter-spacing:-.04em}
 #origin #toOrigin{margin:4vh 0 0;font-size:15px;padding:.5em .3em}
 #origin #toOrigin:hover,#originFilm button:hover{color:var(--sun)}
-#options{width:min(420px,85vw)}
-#options button,#options label{font-size:clamp(15px,1.3vw,21px);justify-content:space-between;gap:.5em;padding:1em}
-#options b,#options output{color:var(--sun);font-size:.95em}
-#options input{accent-color:var(--sun);width:35%;margin-left:auto;cursor:pointer}
-#options output{width:2em;text-align:right}
 #originFilm{position:absolute;inset:0;background:#01090e;isolation:isolate;overflow:auto;min-height:320px}
 #originFilm::before{
   z-index:-1;background:linear-gradient(0deg,#010509e8,transparent 48%),url(assets/slo-cockpit.png) center/cover no-repeat;
@@ -171,7 +166,7 @@ html:is(:lang(ja),:lang(zh)) .cycle-start .pause-console{word-break:normal}
 @media(max-width:550px){html:lang(en) #cycleSteps li{grid-template-columns:24px 1fr}}
 @media(max-height:540px){
   .wordmark{width:min(35vw,48vh);margin-bottom:4vh}
-  #originMenu button,#training button,#options button,#options label{font-size:15px;padding-block:5px}
+  #originMenu button,#training button{font-size:15px;padding-block:5px}
   #originHint{margin-top:2vh}
   .transmission{top:20%;width:48%}
   #transcript{margin:.5em 0;font-size:16px}

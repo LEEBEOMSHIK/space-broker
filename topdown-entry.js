@@ -194,20 +194,10 @@ const TopDownEntry=(()=>{
       c.save();c.translate(x,y);c.rotate(flow);c.strokeStyle='#bcffea';c.lineWidth=2;
       const d=56+Math.min(40,horizontal);c.beginPath();c.moveTo(d-6,-4);c.lineTo(d,0);c.lineTo(d-6,4);c.stroke();c.restore();
     }
-    readout(c,h,alt,g.pitch,g.landingSpeed*Lander.timeScale(g.alt),g.contact?g.feet:null);
-  }
-  function readout(c,h,alt,pitch,speed,feet){
-    c.save();
-    c.fillStyle='#0d1b25d9';c.fillRect(14,h-53,236,40);c.fillStyle='#bdede3';
-    c.font='600 14px "Malgun Gothic",sans-serif';c.textAlign='left';
-    const elevation=alt>=1000?(alt/1000).toFixed(1)+' km':alt.toFixed(1)+' m';
-    c.fillText('고도 '+elevation+'    기수 '+Math.round(pitch*180/Math.PI)+'°',24,h-36);
-    c.fillStyle='#e4edef';c.fillText(feet!==null?'접지 '+feet+' / 4':(speed<=0?'하강 ':'상승 ')+Math.abs(speed).toFixed(1)+' m/s',24,h-19);
-    c.restore();
   }
   function prepare(village){
     if(!satellite)makeSheets();
     siteMap(village);
   }
-  return {planet,projection,render,smooth,prepare,readout};
+  return {planet,projection,render,smooth,prepare};
 })();

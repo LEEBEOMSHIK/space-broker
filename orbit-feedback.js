@@ -1,4 +1,4 @@
-// Cosmetic chips use a separate, deterministic field. They never enter the collision or loot lists.
+// Only light streaks belong here. Solid fragments are part of DebrisField.
 const OrbitFeedback=(()=>{
   const clamp=x=>Math.max(0,Math.min(1,x));
   function hash(x,y,z){
@@ -17,7 +17,7 @@ const OrbitFeedback=(()=>{
     const origin=project(p.x,p.y,p.z);
     if(!origin)return;
     c.save();c.lineCap='round';
-    function chip(x,y,dx,dy,size,seed,opacity){
+    function glint(x,y,dx,dy,size,seed,opacity){
       const u=(x-500)/w,v=(y-300)/h;
       if(Math.abs(u)>1.15||Math.abs(v)>1.15)return;
       const edge=clamp((Math.hypot(x-origin.x,y-origin.y)-94)/175);
@@ -27,23 +27,10 @@ const OrbitFeedback=(()=>{
       if(len>1){
         const g=c.createLinearGradient(x,y,x+dx,y+dy);
         g.addColorStop(0,seed<.36?'#ffcf95':'#acdeff');g.addColorStop(1,'#75baff00');
-        c.globalAlpha=alpha*(size<3?.46:.74)*(.32+.68*power);c.lineWidth=Math.min(4.5,size*.58);
+        c.globalAlpha=alpha*.46*(.32+.68*power);c.lineWidth=size*.58;
         c.strokeStyle=g;c.beginPath();c.moveTo(x,y);c.lineTo(x+dx,y+dy);c.stroke();
       }
-      if(size<3){
-        c.globalAlpha=alpha;c.fillStyle='#d5eaff';c.fillRect(x-size*.6,y-size*.5,size*1.2,size);
-        return;
-      }
-      c.save();c.translate(x,y);c.rotate(seed*23+t*(seed-.5)*2);
-      c.scale(size,size*(.43+.39*seed));
-      c.globalAlpha=alpha;
-      c.beginPath();c.moveTo(-1,-.1);c.lineTo(-.53,-.85);c.lineTo(.47,-.74);
-      c.lineTo(1,.15);c.lineTo(.21,.8);c.lineTo(-.65,.55);c.closePath();
-      c.fillStyle=seed<.36?'#af7852':'#596b87';c.fill();
-      c.beginPath();c.moveTo(-1,-.1);c.lineTo(-.53,-.85);c.lineTo(.47,-.74);c.lineTo(.03,-.2);
-      c.fillStyle=seed<.36?'#ffc688':'#9cbedd';c.fill();
-      c.beginPath();c.moveTo(.03,-.2);c.lineTo(1,.15);c.lineTo(.21,.8);c.lineTo(-.65,.55);
-      c.fillStyle='#151b2c';c.fill();c.restore();
+      c.globalAlpha=alpha;c.fillStyle='#d5eaff';c.fillRect(x-size*.6,y-size*.5,size*1.2,size);
     }
     if(cam?.chase){
       // Fixed 3D cells: turning rotates the whole field, thrust generates true optical flow.
@@ -58,7 +45,7 @@ const OrbitFeedback=(()=>{
         if(!q||q.k>9)continue;
         const a=project(x+p.vx*.041,y+p.vy*.041,z+p.vz*.041);
         if(!a)continue;
-        chip(q.x,q.y,a.x-q.x,a.y-q.y,Math.min(17,q.k*(seed>.83?2.7:.66)),seed,
+        glint(q.x,q.y,a.x-q.x,a.y-q.y,Math.min(2,q.k*.66),seed,
           clamp((315-d)/95)*clamp((9-q.k)/3)*(.16+.75*power));
       }
     }else{
@@ -76,10 +63,8 @@ const OrbitFeedback=(()=>{
             const seed=hash(i,j,layer);
             const x=origin.x+(i+hash(i,j,layer+11)-sx)*step;
             const y=origin.y-(j+hash(i,j,layer+17)-sy)*step;
-            const stone=hash(i,j,layer+21);
-            const size=stone>.84?(5+12*hash(i,j,layer+23))*layer*.76:.8+seed*1.35;
-            const trail=(.42+.58*seed)*(stone>.84?.45:1);
-            chip(x,y,dx*trail,dy*trail,size,seed,(.19+power*.8)*(stone>.84?1:.56+.44*seed));
+            const trail=.42+.58*seed;
+            glint(x,y,dx*trail,dy*trail,.8+seed*1.35,seed,(.19+power*.8)*(.56+.44*seed));
           }
       }
     }
@@ -153,8 +138,8 @@ const OrbitFeedback=(()=>{
     c.restore();
   }
   // Independent from world zoom. Leave a central lane for boss and counter cues.
-  function layout(width,height){
-    const scale=Math.min(1.24,Math.max(.94,height/930),width/906,height/668);
+  function layout(width,height,uiScale=1){
+    const scale=Math.min(1.24*uiScale,Math.max(.94,height/930)*uiScale,width/906,height/668);
     const w=width/scale,h=height/scale;
     return {scale,width:w,height:h,left:500-w/2,top:300-h/2};
   }
@@ -291,7 +276,7 @@ const OrbitFeedback=(()=>{
       }
     }else for(let i=0;i<3;i++){
       const e=s.enemies.find(o=>o.id===i);
-      bar(right-139+25*i,top+73,24,6,e?e.hp/e.maxHp:0,e?.maxHp||8,
+      bar(right-122+24*i,top+73,22,6,e?e.hp/e.maxHp:0,e?.maxHp||8,
         e?.flash>.15?white:['#ff775c','#ffb955','#d998ff'][i]);
     }
     const hot=lit?white:recharge?amber:cyan;
@@ -319,7 +304,7 @@ const OrbitFeedback=(()=>{
     if(!b.laserInstalled){
       if(id==='G')signal=speed>=spec.threshold?'◆  × 2   + '+(b.systemTime>0?(b.maxFit?4:3):(b.maxFit?2:1)):b.systemTime>0?'◆  × 2   + 1':'◇  ≥ '+OrbitNav.velocity(spec.threshold).toFixed(2)+' km/s';
       if(id==='K')signal=b.train?'● '.repeat(3-b.train)+'○ '.repeat(b.train):
-        b.cooldown>0?'● ● ●   '+b.cooldown.toFixed(1)+' s':'SPACE   ○ ○ ○';
+        b.cooldown>0?'● ● ●   '+b.cooldown.toFixed(1)+' s':'○ ○ ○';
       if(id==='H'){
         const hit=b.aim(p);
         const d=HybridFlight.distance(p,{x:hit.endX,y:hit.endY,z:hit.endZ});
@@ -329,18 +314,27 @@ const OrbitFeedback=(()=>{
     }
     const state=signal?signal:tags.length?tr('cutCount',{n:tags.length}):b.lance?tr('surging'):
       surge&&b.cap===spec.capacity?tr('surgeKey'):charging?tr('linked',{n:b.locks.length,limit:FlightCraft.lockLimit(b)}):b.pull>0?tr('pulling'):
-      surge?'SPACE   '+b.cap+' / '+spec.capacity:b.cooldown>.06?b.cooldown.toFixed(1)+' s':'SPACE';
+      surge?b.cap+' / '+spec.capacity:b.cooldown>.06?b.cooldown.toFixed(1)+' s':tr('hudReady');
     const fill=tags.length?Math.min(...tags.map(e=>e.cut.time))/spec.window:b.lance?b.lance.life/spec.duration:
       surge?b.cap/spec.capacity:charging?b.charge:1-b.cooldown/(b.laserInstalled?.25:spec.delay);
     const wind=swift&&b.wind>.14,charged=wind||b.pulse?.charged,accent=charged?'#e2bcff':tint;
     panel(right,base-67,223,67,accent,-1);
     text(tr(charged?'chargePulse':ability),right-141,base-49,16,white,'center',136);
     bar(right-209,base-37,134,6,wind?b.wind:blade?heat:fill,surge&&!b.lance?3:1,accent);
-    const status=wind?(b.wind===1?tr('releasePulse'):Math.floor(b.wind*100)+'%'):blade?'Shift':state.replace('SPACE','Space');
-    text(PilotInput.pad?PilotInput.flightHint(status):status,right-141,base-16,12,white,'center',137);
+    const status=wind?(b.wind===1?tr('releasePulse'):Math.floor(b.wind*100)+'%'):blade?'Shift':state;
+    text(PilotInput.format('flight',status),right-141,base-16,12,white,'center',137);
     ring(c,right-36,base-34,29,brass);ring(c,right-36,base-34,25,'#846648');
-    for(let i=-1;i<=1;i++)line(c,right-48+i*4,base-28+i*6,right-24+i*4,base-40+i*6,i?accent:paper,2.5);
-    let statusY=base-83;
+    // The socket always shows the assigned trigger, even during charge and reload.
+    const trigger=key('Space');
+    c.save();
+    c.beginPath();c.arc(right-36,base-34,23,0,tau);
+    c.fillStyle=held?accent:'#08182b';c.fill();
+    c.beginPath();c.arc(right-36,base-34,26,-Math.PI/2,tau*clamp(fill)-Math.PI/2);
+    c.strokeStyle=accent;c.lineWidth=2;c.stroke();c.restore();
+    text(trigger,right-36,base-35,trigger.length>2?13:18,held?'#061322':white,'center',41);
+    if(b.fireModes?.main)star(c,right-36,base-60,5);
+    const rackY=base-87;
+    let statusY=s.encounter==='live'?rackY-28:rackY;
     if(s.guard||s.block){
       text(tr(s.block?'blockA':'guardA'),right-10,statusY,14,cyan,'right');
       statusY-=23;
@@ -372,11 +366,13 @@ const OrbitFeedback=(()=>{
     receiver(c,right-182,top+18,clamp((samples||0)/total),!!b.intel);
     text(b.fullAlert?tr('cargoFull'):b.intel?tr('intelReady'):tr('intel'+id)+amount,
       right-13,top+18,13,b.fullAlert?amber:b.intel?cyan:white,'right',149);
-    if(s.encounter==='live'&&b.fireModes&&(b.auxLaser||b.maxFit||b.fireModes.main||b.fireModes.missile)){
-      const modes=b.fireModes;
-      const slot=(k,id,t)=>key(k)+(modes[id]?' ◆':'')+(t>0?' '+t.toFixed(1):'');
-      const labels=[slot('SP','main',0),b.auxLaser&&slot('L','laser',b.laserWait),slot('Q','missile',b.missileReload),b.maxFit&&slot('Y','drone',b.droneWait)];
-      text(labels.filter(Boolean).join('   '),right-10,statusY,12,cyan,'right',215);
+    if(s.encounter==='live'){
+      const modes=b.fireModes||{};
+      const slot=(k,id,t)=>key(k)+(modes[id]?' ◆':'')+' '+(t>0?t.toFixed(1)+'s':tr('bind_'+k.toLowerCase()));
+      const labels=[slot('Q','missile',b.missileReload),b.auxLaser&&slot('L','laser',b.laserWait),b.maxFit&&slot('Y','drone',b.droneWait)].filter(Boolean);
+      const w=labels.length===1?116:223;
+      panel(right,rackY-12,w,24,cyan,-1);
+      text(labels.join('   '),right-w/2,rackY,12,cyan,'center',w-16);
     }
     if(s.overhead&&s.encounter==='live'&&!b.laserInstalled){
       const m=s.move,ink=m?.used&&m.glow?cyan:m?.left?amber:white;
@@ -391,7 +387,7 @@ const OrbitFeedback=(()=>{
       c.save();c.globalAlpha=Math.min(1,(1.25-age)*4);
       panel(500-w/2,y,w,48,cyan);
       text(tr('perfectDodge'),500,y+18,18,cyan,'center',w-18);
-      text(tr('perfectBonus'),500,y+37,12,white,'center',w-18);
+      text(PilotInput.format('flight',tr('perfectBonus')),500,y+37,12,white,'center',w-18);
       c.restore();
     }
     if(s.reply||b.returnArc){
@@ -402,7 +398,7 @@ const OrbitFeedback=(()=>{
       const w=Math.min(frame.width-470,264);
       c.fillStyle='#031421ec';c.fillRect(500-w/2,base-55,w,38);
       const feedback=quick?tr('quickReply'):msg;
-      text(PilotInput.pad?PilotInput.flightHint(feedback):feedback,500,base-37,16,col,'center',w-14);
+      text(PilotInput.format('flight',feedback),500,base-37,16,col,'center',w-14);
       if(!s.perfect&&!s.reply&&b.returnArc?.chained)text(tr('moveReset'),500,base-69,13,cyan,'center',w-14);
       c.fillStyle=col;c.fillRect(500-w/2,base-19,w*(s.reply?s.reply.left/(s.reply.duration||.8):1),3);
     }

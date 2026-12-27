@@ -1,0 +1,23 @@
+#game #sloMeter{font-size:12px;line-height:1.2;padding:5px 9px;color:var(--signal);border:1px solid color-mix(in srgb,var(--signal) 54%,transparent);background:#0b1724;font-variant-numeric:tabular-nums;white-space:nowrap}
+#game #sloMeter[hidden],#game #sloFeed[hidden]{display:none}
+#game .viewport #sloFeed:not([hidden]){display:block}
+#game .viewport:has(#sloFeed:not([hidden])) #radioCaption{left:auto;right:328px;transform:none;width:min(520px,calc(100% - 525px));box-sizing:border-box}
+@container play-area (width < 800px){
+  #game .viewport:has(#sloFeed:not([hidden])) #radioCaption{right:12px;top:12px;width:calc(100% - 24px);line-height:1.35}
+  #game .viewport:not(.intercept-hud):has(#radioCaption:not([hidden])) #sloFeed{top:120px;max-height:calc(100% - 132px)}
+}
+#sloFeed{position:absolute;top:12px;right:12px;z-index:18;width:min(304px,calc(100% - 24px));box-sizing:border-box;max-height:calc(100% - 24px);overflow:auto;color:#edf5ff;text-align:left;line-height:1.4;background:linear-gradient(0deg,#06101efa 70%,#08112655),linear-gradient(90deg,#081426eb,transparent),url(assets/orbit/waterline.png) center -34px/100% auto no-repeat #081426;box-shadow:0 16px 34px #02061266;border:1px solid #d7b47996;border-top:2px solid var(--signal);padding:18px;border-radius:2px 2px 13px 2px;font-variant-numeric:tabular-nums}
+#game #sloFeed button{position:absolute;right:10px;top:10px;font:20px/1 sans-serif;color:white;padding:3px 7px;background:#071120b3;min-height:25px}
+#sloFeed small{letter-spacing:.18em;font:700 12px monospace;color:#ffd89d}
+#sloFeed nav{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;margin:16px 0 12px}
+#game #sloFeed nav button{position:static;font-family:inherit;font-weight:600;font-size:12px;line-height:1.3;padding:7px 2px;color:#b7c8d6;border:1px solid #485969;border-radius:2px}
+#game #sloFeed nav button[aria-pressed=true]{border-color:var(--signal);color:var(--signal);background:#102437}
+#sloFeed:has(nav) small{display:block;letter-spacing:.04em;margin-right:24px}
+#sloFeed h2{font-size:22px;letter-spacing:-.03em;color:white;margin:5px 0 15px}
+#sloFeed div{display:flex;align-items:center;justify-content:space-between;font-size:14px}
+#sloFeed strong{font:bold 25px monospace;color:var(--signal)}
+#sloFeed i{display:block;height:7px;background:linear-gradient(90deg,var(--signal) var(--level),#324456 var(--level));mask:repeating-linear-gradient(90deg,#000 0 calc(5% - 2px),transparent calc(5% - 2px) 5%);margin:5px 0 12px}
+#sloFeed b{color:var(--signal)}
+#sloFeed p{font-size:14px;line-height:1.65;color:#cedae6;word-break:keep-all;margin:12px 0}
+#sloFeed footer{border-top:1px solid #98b3d048;padding-top:12px;color:#ffdc9a;font-size:14px;font-weight:bold}
+@media(max-width:640px){#game #sloMeter{font-size:10px;padding:4px}#game .bridge-header:has(#sloMeter:not([hidden])) .brand{display:none}}

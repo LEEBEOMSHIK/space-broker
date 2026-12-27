@@ -1,9 +1,12 @@
 'use strict';
 // From the repository root, run node tools/slo-patrol-balance.cjs > playtest/slo.ndjson
 // --easy selects Navigator, --hard selects Hunter. --one runs one case. Default = 8 crew x 6 site orders x 3 input policies.
+// --dodge uses instant reactions. --delay adds defensive latency, --reaction also
+// misses inputs. --alert starts reacting earlier with the same errors as --reaction.
 // These deterministic pilots know the map, pick the first card, and use the
 // simulation's visible windup timers. They measure tuning, not human win rates.
 const fs=require('node:fs');
+const createResponse=require('./slo-response.cjs');
 const modules=['voyage','world-assets','field-environment','surveyor','field-kit','planet','crawler','battlefields','gas-forms','bank-signals','bank-events','bank-swarm','field-crew','personal-arms','field-run','cabin-finish','bank-cabin','slo-patrol','gas-defense'];
 const math=Object.create(Math);
 const {arts,game,crew,arms,run,patrol,cabin,events,kit,signals}=new Function('Image','SceneGraphics','Math',modules.map(x=>fs.readFileSync(x+'.js','utf8')).join('\n')+'\nreturn {arts:CrewArts,game:GasDefense,crew:FieldCrew,arms:PersonalArms,run:FieldRun,patrol:SloPatrol,cabin:BankCabin,events:BankEvents,kit:FieldKit,signals:BankSignals}')(class{},null,math);
@@ -12,10 +15,17 @@ const sidesteps=process.argv.includes('--sidesteps');
 const responses=process.argv.includes('--responses');
 const difficulty=responses||sidesteps||process.argv.includes('--hard')?'hard':process.argv.includes('--easy')?'easy':'normal';
 const orders=['012','021','102','120','201','210'];
+// --rank=3 equips both of the pilot's station weapons. Crate mods stay separate.
+const rank=Number(process.argv.find(a=>a.startsWith('--rank='))?.slice(7)??0);
+if(!Number.isInteger(rank)||rank<0||rank>3)throw Error('Invalid station weapon rank');
+// Each series keeps the same six orders and input policy for all eight pilots.
+const series=Number(process.argv.find(a=>a.startsWith('--series='))?.slice(9)??0);
+if(!Number.isSafeInteger(series)||series<0||series>65535)throw Error('Invalid series');
 function trial(major,order,style){
-  let seed=12358+orders.indexOf(order);
+  let seed=12358+series*65536+orders.indexOf(order);
   math.random=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296);
   const b=game.start(6),s=b.swarm,p=b.p,dt=1/60;
+  if(rank)b.stationWeapons={[major]:[rank,rank]};
   const trait={rush:'exposedUntil',gun:'slideReady',life:'sproutReady',time:'stepReady'}[major];
   let lastTrait=0;
   const empty={side:0,forward:0,fire:false,melee:false,run:false,holdAim:false};
@@ -27,7 +37,8 @@ function trial(major,order,style){
   if(!b.cabin.outside)throw Error('boarding');
   if(process.argv.includes('--voyage'))s.leg=0;
   patrol.start(b,difficulty);
-  const f=b.slo,zones=[],rec={difficulty,major,order,style,zones},d=q=>Math.hypot(p.x-q.x,p.y-q.y);
+  if([0,1].some(i=>arms.tune(b,i).rank!==rank))throw Error('Unexpected weapon level');
+  const f=b.slo,zones=[],rec={difficulty,major,order,style,rank,series,zones},d=q=>Math.hypot(p.x-q.x,p.y-q.y);
   const dir=q=>{const a=Math.atan2(q.y-p.y,q.x-p.x);return {...empty,side:-Math.round(Math.cos(a)),forward:Math.round(Math.sin(a))}};
   function walk(q,r){
     let last={...p},turn=0;
@@ -65,7 +76,12 @@ function trial(major,order,style){
     zones.push(row);
     let input=empty,last=s.total,switched=0,escape=0,detours=0;row.elites=0;row.maxAge=0;const guardSeen=new Set();
     const cadence=style==='basic'?22:6;
-    let runTo=null,until=0,aim,goal,response;
+    const alert=style==='alert';
+    const delayed=style==='reaction'||style==='delay'||alert;
+    const controls=delayed&&createResponse(0x76da419b+series*7919+orders.indexOf(order)*97+Number(id),style==='delay'?0:.16,row.inputs=[]);
+    const guards=new WeakSet();
+    let slamTell;
+    let runTo=null,until=0,holdUntil=0,aim,goal,response;
     for(let i=0;i<260*60&&['regroup','combat'].includes(b.mode);i++){
       if(last!==s.total){switched=i;last=s.total}
       if(i-switched>390&&b.enemies.length&&b.enemies.some(e=>e.age>5)){
@@ -83,12 +99,32 @@ function trial(major,order,style){
           input.fire=!input.melee;
           if(style!=='basic'){
             if(arms.finishReady(b))arms.castFinish(b);
-            if(!(responses&&s.chief)&&b.enemies.some(e=>e.attack>0&&e.attack<.32&&d(e)<3.5)&&signals.guard(b))arms.cancel(b);
+            if(controls){
+              for(const e of b.enemies){
+                if(!(e.attack>0)){guards.delete(e);continue}
+                if(e.attack>=(alert?.8:.32)||d(e)>=3.5||guards.has(e))continue;
+                guards.add(e);
+                if(b.time>=(s.readyAt??0))controls.notice(i,'guard',{},()=>{
+                  if(!signals.guard(b))return false;
+                  arms.cancel(b);return true;
+                });
+              }
+            }else if(!(responses&&s.chief)&&b.enemies.some(e=>e.attack>0&&e.attack<.32&&d(e)<3.5)&&signals.guard(b))arms.cancel(b);
             const step=(x,y)=>game.escapeStep(x,y,b);
             if(s.chief&&i%30===0&&arts.data(b).meter>=100)arts.castUlt(b,step);
             if(dist<3.2&&i%30===0)crew.cast(b,step);
             if(dist<4&&i%90===0)arts.castSecond(b,step);
-            if(s.chief?.slam&&d(s.chief)<5){input=dir(s.chief);input.forward*=-1;input.side*=-1;input.run=true}
+            if(!s.chief?.slam)slamTell=undefined;
+            if(s.chief?.slam&&d(s.chief)<5){
+              if(controls){
+                const a=Math.atan2(p.y-s.chief.y,p.x-s.chief.x);
+                const retreat={x:p.x+4*Math.cos(a),y:p.y+4*Math.sin(a)};
+                const clearAt=i+Math.ceil(60*s.chief.slam);
+                controls.notice(i,'slam',slamTell??={},tick=>{
+                  runTo=retreat;until=tick+40;if(alert)holdUntil=clearAt;return true;
+                });
+              }else{input=dir(s.chief);input.forward*=-1;input.side*=-1;input.run=true}
+            }
           }
           if(i%(cadence*36)>=cadence*32){
             input.side=p.x>z.x?1:-1;
@@ -96,17 +132,23 @@ function trial(major,order,style){
           }
         }
       }
-      if((style==='dodge'||sidesteps)&&i%cadence===0&&i>=until){
-        const target=b.enemies.find(e=>!e.small&&e.attack>0&&e.attack<.55&&e.line&&(e.rush||!e.chief&&e.type==='quartz'));
+      if((style==='dodge'||sidesteps||controls)&&i%cadence===0&&i>=until&&i>=holdUntil){
+        const target=b.enemies.find(e=>!e.small&&e.attack>0&&(alert||e.attack<.55)&&e.line&&(e.rush||!e.chief&&e.type==='quartz'));
         if(target){
           const line=target.line;
           const side=(p.x-target.x)*line.dy-(p.y-target.y)*line.dx>0?1:-1;
           const to=sign=>({x:p.x+sign*line.dy*3.4,y:p.y-sign*line.dx*3.4});
-          runTo=game.escapeStep(to(side).x,to(side).y,b)?to(side):to(-side);
-          until=i+40;
+          const destination=game.escapeStep(to(side).x,to(side).y,b)?to(side):to(-side);
+          const clearAt=i+Math.ceil(60*target.attack);
+          if(controls)controls.notice(i,'step',line,tick=>{
+            runTo=destination;until=tick+40;if(alert)holdUntil=clearAt;return true;
+          });
+          else{runTo=destination;until=i+40}
         }
       }
+      if(controls)controls.apply(i);
       if(i<until&&d(runTo)>.5) input={...dir(runTo),run:true};
+      else if(i<holdUntil)input=empty;
       if(sidesteps&&s.chief?.attack>0&&s.chief.line){
         const e=s.chief,line=e.line;
         if(aim!==line){
@@ -167,6 +209,7 @@ function trial(major,order,style){
             if(e.pursuit==='closing')row.closing=true;
             if(e.pursuit==='closing'&&e.floor)row.mark=true;
             if(e.lastStand)row.stand=true;
+            if(e.floor?.reflected)row.reflected=true;
             if(e.floor?.combo)(row.combos??={})[e.floor.combo]=true;
             if(e.floor?.counter)(row.counters??={})[e.floor.counter]=true;
           }
@@ -208,6 +251,7 @@ function trial(major,order,style){
     if(patrol.interact(b)!=='draft')return {...rec,fail:'pickup',pos:[p.x,p.y]};
     if(!run.select(b,0))throw Error('no card');
     patrol.release(b);
+    row.afterReward={armor:b.hp,shield:b.kit.shield};
     if(b.mode!=='roam')throw Error('still locked');
     prev=id;
   }
@@ -219,8 +263,9 @@ function trial(major,order,style){
   rec.picks=s.run.picks;return rec;
 }
 const only=process.argv.find(a=>a.startsWith('--crew='))?.slice(7);
+const profile=process.argv.find(a=>['--delay','--reaction','--dodge','--alert'].includes(a))?.slice(2);
 if(only&&!crew.ids.includes(only))throw Error('Unknown crew: '+only);
-for(const style of responses?['guard','retreat','range']:sidesteps?['repeat','switch']:['basic','active','dodge'])for(const order of responses?['012','102']:orders)for(const m of crew.ids){
+for(const style of profile?[profile]:responses?['guard','retreat','range']:sidesteps?['repeat','switch']:['basic','active','dodge'])for(const order of responses?['012','102']:orders)for(const m of crew.ids){
   if(only&&m!==only)continue;
   const r=trial(m,order,style);
   if(r.fail&&r.fail!=='lost'||r.zones.some(z=>z.stuck))process.exitCode=1;

@@ -2,7 +2,7 @@
 const http=require('node:http'),fs=require('node:fs'),path=require('node:path');
 const root=path.join(__dirname,'..');
 const types={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8',
-  '.css':'text/css; charset=utf-8','.jpg':'image/jpeg','.png':'image/png',
+  '.css':'text/css; charset=utf-8','.jpg':'image/jpeg','.png':'image/png','.webp':'image/webp',
   '.glb':'model/gltf-binary','.ogg':'audio/ogg','.mp4':'video/mp4'};
 const port=Number(process.argv[2]||4178);
 http.createServer((req,res)=>{
@@ -16,4 +16,4 @@ http.createServer((req,res)=>{
     res.writeHead(200,{'Content-Type':type,'Cache-Control':'no-cache'});
     res.end(data);
   });
-}).listen(port,'127.0.0.1',()=>console.log('http://127.0.0.1:'+port+'/?scene=voyage'));
+}).listen(port,'127.0.0.1',()=>console.log('http://127.0.0.1:'+port+'/'));

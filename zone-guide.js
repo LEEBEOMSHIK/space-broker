@@ -147,7 +147,7 @@ const ZoneGuide=(()=>{
       };
       // Between UI changes only the video rectangle moves. Avoid copying the
       // entire high-DPI battle canvas and typesetting the lesson every tick.
-      const ui=lesson&&[w,h,l.scale,page,hover,PilotInput.pad,PilotInput.buttons?.[0]].join('/');
+      const ui=lesson&&[w,h,l.scale,page,hover,PilotInput.pad,PilotInput.revision,PilotInput.buttons?.[0]].join('/');
       const videoOnly=lesson&&dt>0&&lesson.ui===ui;
       if(lesson){
         const frame=Math.floor(lesson.video.currentTime*36);
@@ -180,6 +180,7 @@ const ZoneGuide=(()=>{
       let fraction=t/3.4;
       const hint=s=>{
         if(!lesson)return PilotInput.hint(s);
+        if(PilotInput.format)return PilotInput.format('wave',s);
         if(!PilotInput.pad)return s;
         return s.split(/\bQ\b/).map(PilotInput.waveHint).join(tr('tutorPadLeft'));
       };

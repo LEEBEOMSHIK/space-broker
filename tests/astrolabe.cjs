@@ -36,6 +36,7 @@ test('pad left stick strafes before the maneuver, right stick turns independentl
 test('tutorial and interaction remap by context',()=>{
   const p={axes:[0,0,0,0],buttons:[{pressed:true}]};
   assert.deepEqual([...PilotInput.actions(p,'guide')],['Enter']);
+  assert.deepEqual([...PilotInput.actions(p,'story')],['Enter']);
   assert.deepEqual([...PilotInput.actions(p,'field')],['e']);
   p.buttons[0].pressed=false;p.buttons[7]={pressed:true};
   for(const [mode,key] of [['field','f'],['land','r'],['wave',' '],['flight',' ']])
@@ -55,6 +56,8 @@ test('Link guide controls follow wave mappings and use separate navigation while
   assert.equal(PilotInput.waveHint('Space → F / Q / H'),'RT → X / ← / RS');
 });
 test('controller hints distinguish flight and on-foot controls',()=>{
+  assert.equal(PilotInput.landHint('X 감속　 V 하강　 Shift 정밀 제어'),'B 감속　 LT 하강　 LB 정밀 제어');
+  assert.equal(PilotInput.waveHint('E 채집　 R → Space　 Q 연계기'),'A 채집　 Y → RT　 ← 연계기');
   assert.equal(PilotInput.flightHint('T 항로 복귀 · Space 반격'),'→ 항로 복귀 · RT 반격');
   assert.equal(PilotInput.fieldHint('Space 점프 · F 사용'),'B 점프 · RT 사용');
   assert.equal(PilotInput.waveHint('Space 공격 · G 방어'),'RT 공격 · B 방어');

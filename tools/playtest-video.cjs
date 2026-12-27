@@ -143,7 +143,7 @@ function createRecording(stem, options = {}) {
     fs.copyFileSync(encoded, output, fs.constants.COPYFILE_EXCL);
     const published = stamp(output);
     if (sha256(output) !== digest) throw Error('Published MP4 mismatch');
-    const receipt = { id, output, sha256: digest, ...verified, firstFrame: 0, lastFrame: frames - 1,
+    const receipt = { id, output, sha256: digest, retention: 'review', ...verified, firstFrame: 0, lastFrame: frames - 1,
       scratch: dir, rawBytes: video.bytes + (audio?.bytes || 0), keepRaw: preserve };
     fs.writeFileSync(base + '.json', JSON.stringify(receipt, null, 2), { flag: 'wx' });
     checkAll();
@@ -206,4 +206,4 @@ function readStereo(start, total) {
   return btoa(result);
 }
 
-module.exports = { createRecording, binary };
+module.exports = { createRecording, binary, sha256 };

@@ -16,6 +16,18 @@ const PersonalArms=(()=>{
   const angle=(p,q)=>atan2(q.y-p.y,q.x-p.x);
   const visible=(b,p,q)=>BankSwarm.linked(b,p,q);
   const slot=(b,i)=>specs[b.swarm.crew.major][i];
+  // Station upgrades are frozen at launch. Field crates still use personal.mods.
+  const tuning={
+    rush:[['arc',4],['spread',10]],gun:[['stab',.18],['pierce',1]],
+    bot:[['hook',.35],['drone',3]],matter:[['reach',.16],['cone',2]],
+    well:[['slam',.2],['well',.2]],life:[['reach',.25],['pod',.18]],
+    wall:[['guard',.04],['spread',12]],time:[['echo',.25],['return',3]]
+  };
+  function tune(b,i){
+    const id=b.swarm.crew.major,rank=b.stationWeapons?.[id]?.[i]||0;
+    const [key,step]=tuning[id][i];
+    return {rank,[key]:step*rank};
+  }
   // Both pistols converge on the pilot's heading at the same point as the meshes.
   const crossAngle=g=>g.speed>2?-.096:-.067;
   // Relative carried mass, leverage about the grip, lateral load (+right).
@@ -86,6 +98,12 @@ const PersonalArms=(()=>{
     const w=b.swarm.personal;
     return w.open?.melee!==melee&&w.open?.until>b.time&&
       !(w.lockout?.[melee?0:1]>b.time);
+  }
+  function nextLinkInput(b){
+    const s=b.swarm,w=s.personal;
+    if(!w.open||w.open.pressed||w.finish||w.coolUntil>b.time||w.readyUntil>b.time||!linkReady(b,!w.open.melee))return;
+    if(!w.open.melee)return 'F';
+    if(b.kit.ammo)return s.meleeMain?'R → Space':'Space';
   }
   const techniques={
     rush:['교차 돌파','도약 난사'],gun:['약점 관통','반동 이탈'],
@@ -676,6 +694,14 @@ const PersonalArms=(()=>{
     const seen=a.seen??=[];
     if(seen.includes(e.weaponKey))return;
     seen.push(e.weaponKey);
+    // Closed cores filter twin shots on Hunter and the Broker final guardian.
+    // Keep both trajectories live for the rest of the pack and exposed cores.
+    const dronePair=a.kind==='drone'&&e.chief&&s.crew.major==='bot'&&
+      (b.slo?.difficulty==='hard'||b.slo?.difficulty==='normal'&&e.chief.final);
+    if(dronePair&&!(e.recover>0)&&e.lastDroneVolley===a.time){
+      api.contact(b,e,a,yaw,null,0,true);
+      return;
+    }
     const hp=e.hp,entry=m?null:[e.x,e.y,PlanetSurface.height(e.x,e.y)+.7];
     // The tether, blade echoes and ranged projectiles have no swing handle.
     prepareLink(b,a,e,m);
@@ -699,10 +725,12 @@ const PersonalArms=(()=>{
       a.proc=!!swing.proc;
     }
     if(e.hp<hp){
+      if(dronePair)e.lastDroneVolley=a.time;
       w.hits[m?0:1]++;
       if(s.crew.major==='time'&&(a.hits||a.kind==='disc'))FieldCrew.syncBlade(b,e);
-      if(b.slo&&s.crew.major==='time'&&(a.kind==='echo'||a.kind==='disc'&&a.returning)){
-        FieldCrew.refraction(b,4);
+      if((b.slo||s.leg>0)&&s.crew.major==='time'&&(a.kind==='echo'||a.kind==='disc'&&a.returning)){
+        // Ordinary echoes return less shield than a timed blade release.
+        FieldCrew.refraction(b,2);
       }
       // A multi-host spore pod can restore a little shield after Nari
       // breaks contact. Count actual damage, not objects inside the cloud.
@@ -855,15 +883,19 @@ const PersonalArms=(()=>{
       }
       seconds*=counter?.74:id==='wall'?.86:.94;
     }
+    const mod=tune(b,0);
+    if(mod.arc&&arc<PI/2)arc=Math.min(PI/2,arc+mod.arc*PI/180);
+    reach+=(mod.reach||0)+(stage===1?mod.hook||0:mod.stab||0);
     const last=stage===chains[id].length-1,turn=arc===PI&&!(id==='well'&&last);
-    const duration=seconds*FieldCrew.tempo(s.crew,true);
+    const duration=seconds*FieldCrew.tempo(s.crew,true)*(1-.03*mod.rank);
     s.melee=s.meleeCycle=duration+(s.run?.picks.includes('edge')?.025:.135);
     s.sweep={counter,turnId:beginTurn(s.personal,true),id:'gravity',stroke:id,stage,name,last,link,distance,reach,arc,turn,main:s.meleeMain,
       hits:new Set(),duration,yaw,time:b.time,started:b.time,kills:0};
     k.tool=0;
     k.fx={stroke:id,stage,from,turn,retimed:true,variant:'gravity',tool:0,duration,life:duration,yaw};
+    if(b.slo?.difficulty==='normal'&&s.chief)BankEvents.brokerAttack(b,'sweep');
     if(id==='wall'&&!(s.guardUntil>b.time)&&!(w.braceReady>b.time)){
-      s.guardUntil=b.time+.51;w.braceReady=b.time+2.6;
+      s.guardUntil=b.time+.51+(mod.guard||0);w.braceReady=b.time+2.6;
     }
     b.onMelee?.({id,stage,last,turn,wind:duration*(turn?.62:beats[id][2][0])},'personal');
   }
@@ -902,6 +934,7 @@ const PersonalArms=(()=>{
   // stable target ids and check cover again as the cutting edge reaches them.
   function sweepFront(b,a,shape,origin,impact,yaw,n,api){
     const span=shape==='spin'?PI:Math.min(PI/2,a.arc);
+    const blastRadius=shape==='slam'?2.75+(tune(b,0).slam||0):2.32;
     const sign=a.stage%2?1:-1;
     const pass=effect(b,'swing',origin,impact,a.last?.4:.275,a.reach,yaw);
     Object.assign(pass,{shape,span,sign,last:a.last,stage:a.stage});
@@ -913,12 +946,12 @@ const PersonalArms=(()=>{
       const angleOff=atan2(sin(delta),cos(delta));
       const local=dist(impact,e);
       const burst=shape==='slam'||shape==='spore';
-      const inside=burst?local<(shape==='slam'?2.75:2.32)&&visible(b,impact,e):
+      const inside=burst?local<blastRadius&&visible(b,impact,e):
         shape==='stab'?line(origin,impact,e)<.79&&cos(delta)>0:
         d<=a.reach&&Math.abs(angleOff)<=span;
       if(!inside)continue;
       const straight=shape==='stab'||shape==='ram';
-      const phase=burst?local/2.75:straight?d/a.reach:
+      const phase=burst?local/Math.max(2.75,blastRadius):straight?d/a.reach:
         .67*(.5+.5*sign*angleOff/span)+.33*d/a.reach;
       const dir=burst?angle(impact,e):straight?yaw+angleOff*.5:angle(origin,e)+sign*.43;
       e.weaponKey??=++w.serial;
@@ -945,6 +978,173 @@ const PersonalArms=(()=>{
       e.shove={dir:gather?angle(e,b.p):dir,length,time:b.time};
     }
   }
+  // These follow-ups own a fixed launch point. They neither spend another
+  // cell nor arm links, stack mastery, or turn with the player after firing.
+  function evolve(b,slot,origin,yaw,length,rank,stage=0){
+    if(rank<2)return;
+    const s=b.swarm,w=s.personal,id=s.crew.major,max=rank>=3;
+    const q=w.followUps??=[];
+    const end=(p,dir,len)=>towards(p,dir,clip(b,p,dir,len));
+    const tip=(len,dir=0)=>end(origin,yaw+dir,len);
+    const event=++w.serial;
+    const emit=(type,p,z,r,delay,travel,mode='hit',power=1)=>{
+      if(p!==z&&dist(p,z)<.001)return;
+      const v={event,id,slot,type,p,z,r,delay,travel,mode,power,rank,time:b.time,dir:angle(p,z),seen:[]};
+      q.push(v);
+    };
+    const ray=(type,start,dir,len,width,delay,travel,mode,power)=>
+      emit(type,start,end(start,dir,len),width,delay,travel,mode,power);
+    const burst=(type,p,r,delay,mode,power)=>emit(type,p,p,r,delay,.26,mode,power);
+    const sides=[-1,1],side=stage%2?1:-1;
+    if(!slot){
+      switch(id){
+        case 'rush':
+          ray('blade',tip(1.3,-side*1.14),yaw+side*.42,4.2,.69,.04,.14);
+          if(max)ray('blade',tip(1.3,side*1.14),yaw-side*.42,4.2,.76,.16,.14);
+          break;
+        case 'gun':
+          ray('needle',origin,yaw,4.65,.42,.06,.09);
+          if(max)burst('cut',tip(3.4),1.52,.22,'hit',2);
+          break;
+        case 'bot':
+          for(const j of sides)ray('clamp',tip(2.65,j*.86),yaw-j*1.55,2.05,.8,.06,.18,'pull');
+          if(max)burst('crush',tip(1.9),2.1,.31,'push',2);
+          break;
+        case 'matter':
+          ray('ice',tip(3,-side*.83),yaw+side*1.57,4.4,.92,.06,.23,'frost');
+          if(max)for(const j of [-1,0,1])burst('shard',tip(3,j*.63),1.14,.32+.08*j,'frost');
+          break;
+        case 'well':
+          ray('fault',origin,yaw,5.75,1.04,.025,.32,'push');
+          if(max){
+            const center=tip(3.3);
+            for(const j of sides)ray('fault',tip(3.9,j*.76),yaw-j*1.4,2.75,.94,.11,.24,'pull');
+            burst('crush',center,2.85,.39,'push',2);
+          }
+          break;
+        case 'life':
+          ray('vine',origin,yaw+side*.41,4.8,.87,.06,.2,'pull');
+          if(max)for(const j of sides)burst('seed',tip(3.4,j*.46),1.8,.38,'pull');
+          break;
+        case 'wall':
+          ray('shield',origin,yaw,3.85,1.48,.05,.21,'push');
+          if(max)for(const j of sides)ray('shield',tip(2),yaw+j*.79,3,1,.29,.19,'push');
+          break;
+        case 'time':
+          ray('blade',origin,yaw,4.2,1.22,.24,.14);
+          if(max)ray('blade',tip(4.2),yaw+PI,4.2,1.36,.48,.19,'pull');
+          break;
+      }
+      return;
+    }
+    switch(id){
+      case 'rush':
+        ray('round',origin,yaw-side*.16,length,.4,.07,.25);
+        if(max)ray('round',origin,yaw+side*.16,length,.42,.12,.24);
+        break;
+      case 'gun':
+        for(const j of sides)ray('needle',tip(.62,j*1.52),yaw,length,.32,.07,.11);
+        if(max)ray('needle',tip(length),yaw+PI,length,.62,.28,.16,'return');
+        break;
+      case 'bot':
+        ray('round',tip(2,side*1.54),yaw-side*.22,length,.55,.14,.25);
+        if(max)burst('crush',tip(length),2.23,.41,'push');
+        break;
+      case 'matter':
+        ray('ice',origin,yaw,length+.84,.68,.09,.24,'frost');
+        if(max)burst('shard',tip(length*.7),2.07,.36,'frost',2);
+        break;
+      case 'life':
+        for(const j of sides)burst('seed',tip(2.04,j*1.44),1.63,.15,'pull');
+        if(max)burst('seed',origin,3.22,.65,'push',2);
+        break;
+      case 'well':
+        for(const j of sides)burst('orbit',tip(2.7,j*1.57),2.2,.14,'pull');
+        if(max)burst('collapse',origin,4.35,.67,'push',2);
+        break;
+      case 'wall':
+        ray('round',origin,yaw+side*.12,length,.47,.04,.2);
+        if(max&&stage%4===0)ray('shield',origin,yaw,length*.8,1,.11,.24,'push',2);
+        break;
+      case 'time':
+        for(const j of sides)ray('disc',origin,yaw+j*.31,length,.65,.06,.45);
+        if(max)for(const j of sides)ray('disc',tip(length,j*.31),yaw+j*.31+PI,length,.72,.54,.43,'pull');
+        break;
+    }
+  }
+  // Closed guardian plating sheds repeated secondary impacts. The exposed
+  // core still rewards a timed volley. Direct weapon hits are independent.
+  function deflectFollowUp(b,e){
+    if(!b.slo||!e.chief||e.recover>0)return false;
+    if(e.chief.final&&b.slo.difficulty!=='easy'&&!(e.returnReady>b.time)){
+      e.platingLoad=(e.platingLoad||0)+1;
+    }
+    if(e.platingUntil>b.time)return true;
+    const hard=b.slo.difficulty==='hard',easy=b.slo.difficulty==='easy';
+    e.platingUntil=b.time+(easy?.68:hard?1.35:1.05);
+    return false;
+  }
+  function recoverFollowUp(b,v,e){
+    const w=b.swarm.personal;
+    if(!b.slo||v.rank!==3||w.recoveryUntil>b.time)return;
+    const rail=v.id==='gun'&&(v.type==='cut'||v.mode==='return');
+    const gravity=v.id==='well'&&v.type!=='orbit';
+    const barrier=v.id==='wall'&&v.type==='shield'&&v.mode==='push';
+    if(!rail&&!gravity&&!barrier)return;
+    const gained=FieldCrew.heal(b,gravity?8:rail?5:2);
+    if(gained){
+      w.recoveryUntil=b.time+3.5;
+      effect(b,'reclaim',e,b.p,.43,1,v.dir);
+    }
+  }
+  function advanceFollowUps(b,api){
+    const w=b.swarm.personal;
+    if(!w.followUps?.length)return;
+    w.followUps=w.followUps.filter(v=>{
+      const dt=b.time-v.time-v.delay;
+      if(dt<0)return true;
+      const u=Math.min(1,dt/v.travel),last=v.u||0;
+      const point=t=>({x:v.p.x+(v.z.x-v.p.x)*t,y:v.p.y+(v.z.y-v.p.y)*t});
+      const old=point(last),head=point(u),circle=dist(v.p,v.z)<.001;
+      if(v.u==null){
+        const fx=effect(b,'evolution',v.p,v.z,v.travel+.22,v.r,v.dir);
+        Object.assign(fx,{form:v.type,travel:v.travel,rank:v.rank,circle});
+      }
+      v.u=u;
+      let kills=0;
+      for(const e of b.enemies){
+        if(e.hp<=0||v.seen.includes(e.weaponKey))continue;
+        if(circle?dist(v.p,e)>v.r*u:line(old,head,e)>v.r||
+          (e.x-v.p.x)*cos(v.dir)+(e.y-v.p.y)*sin(v.dir)<0)continue;
+        if(!visible(b,v.p,e)||!visible(b,head,e))continue;
+        e.weaponKey??=++w.serial;
+        v.seen.push(e.weaponKey);
+        // Multiple branches can catch different targets. A single cast only
+        // hits a boss once, including its delayed return.
+        const dir=circle?angle(v.p,e):v.dir,armored=api.armored(e);
+        if(!armored&&e.chief)for(const other of w.followUps){
+          if(other.event===v.event&&!other.seen.includes(e.weaponKey))other.seen.push(e.weaponKey);
+        }
+        if(!armored&&deflectFollowUp(b,e)){
+          e.hit=.18;
+          b.onGear?.('plateHit');
+          continue;
+        }
+        if(!armored&&!e.chief){
+          if(v.mode==='frost')e.frostUntil=b.time+1.55;
+          if(e.small&&v.mode==='pull')move(b,e,angle(e,v.z),Math.min(1.3,dist(e,v.z)*.72));
+          if(e.small&&v.mode==='push')e.shove={dir,length:.96,time:b.time};
+        }
+        const hp=e.hp;
+        kills+=api.strike(b,e,v.slot?'beam':'sweep',dir,v.power,v.slot?'pulse':'personal',true);
+        if(e.hp<hp)recoverFollowUp(b,v,e);
+        const jet=effect(b,'strikeJet',e,e,.24,.86,dir);
+        Object.assign(jet,{height:e.small?.53:.88,seed:e.weaponKey,liquid:e.type==='brine'});
+      }
+      if(kills)api.tally(b,kills);
+      return u<1;
+    });
+  }
   function melee(b,a,dt,api){
     const s=b.swarm,w=s.personal,id=a.stroke,y=a.yaw,p=b.p,t=progress(id,(b.time-a.time)/a.duration,a);
     const h=contact(id),power=1+Math.min(2,w.mods[0])+Number(a.last),fx=b.kit.fx;
@@ -968,6 +1168,7 @@ const PersonalArms=(()=>{
       const end=towards(p,y,clip(b,p,y,r));
       const blast=(id==='well'||id==='bot')&&a.last;
       const center=blast?towards(p,y,clip(b,p,y,1.8)):inArc?pos(target):end;
+      evolve(b,0,pos(p),y,r,tune(b,0).rank,a.stage);
       if(id==='bot'&&a.stage===1){
         effect(b,'claw',p,center,.34,r,y);
         if(inArc){
@@ -1005,15 +1206,17 @@ const PersonalArms=(()=>{
     const range=spec[6]+(w.mods[1]?1:0);
     // Short rail bursts cycle sooner, trading penetration for a flank response.
     const gap=b.slo&&id==='rush'?.23:id==='wall'?.29-.18*w.rpm:id==='gun'?spec[5]-.23*Math.max(0,1-2*charged):spec[5];
-    b.reload=b.cycle=gap*FieldCrew.tempo(s.crew,false)*(s.run?.picks.includes('pulse')?.85:1);
+    const mod=tune(b,1);
+    b.reload=b.cycle=gap*FieldCrew.tempo(s.crew,false)*(s.run?.picks.includes('pulse')?.85:1)*(1-.03*mod.rank);
     const life=Math.min(.5,gap+.045);
     k.fx={tool:1,pattern:id,variant:'pulse',yaw,pitch:k.aimPitch,duration:life,life};
     w.side=-(w.side||1);
     w.lastShot=b.time;
+    if(b.slo?.difficulty==='normal'&&s.chief)BankEvents.brokerAttack(b,'beam');
     w.kicks=[...(w.kicks||[]).filter(t=>b.time-t<.69),b.time];
     if(id==='gun')w.railLoad=charged;
     if(id==='rush')(w.firedAt??={})[w.side]=b.time;
-    const spread=id==='rush'?w.side*crossAngle(b.g):id==='wall'?sin(b.time*89)*.12:0;
+    const spread=(id==='rush'?w.side*crossAngle(b.g):id==='wall'?sin(b.time*89)*.12:0)*(1-(mod.spread||0)/100);
     if(id==='rush'||id==='wall')steerBarrel(w,b.time,w.side,spread);
     const hand=api.gunLine(b);
     const origin={x:hand.origin[0],y:hand.origin[1]};
@@ -1037,6 +1240,10 @@ const PersonalArms=(()=>{
     const far=Math.max(.2,range-hand.f);
     const aim=target?Math.min(far,dist(origin,target)):far;
     const path=towards(origin,yaw,clip(b,origin,yaw,far));
+    if(id!=='life'&&id!=='well'){
+      w.volleyCount=(w.volleyCount||0)+1;
+      evolve(b,1,pos(origin),yaw,id==='bot'&&target?dist(origin,target):far,mod.rank,w.volleyCount);
+    }
     if(id==='gun'){
       effect(b,'rail',origin,path,.21,1,yaw).height=muzzleH;
       FieldCrew.railKick(b,yaw);
@@ -1048,27 +1255,28 @@ const PersonalArms=(()=>{
       for(const side of [-1,1]){
         const dir=yaw+side*1.84;
         const drone=towards(p,dir,clip(b,p,dir,1.65));
-        shot('drone',drone,angle(drone,mark),dist(drone,mark)+.3,27,.78,{height:2.12});
+        shot('drone',drone,angle(drone,mark),dist(drone,mark)+.3,27+mod.drone,.78,{height:2.12});
       }
     }else if(id==='matter'){
       const stream=effect(b,'frost',origin,path,.37,far,yaw);
       stream.rays=[];
+      const step=.084+mod.cone*PI/900;
       for(let j=-5;j<=5;j++){
-          const a=yaw+.084*j;
+          const a=yaw+step*j;
         stream.rays.push(towards(origin,a,clip(b,origin,a,far)));
       }
       const blast={turnId,kills:0,style:'prism'};
-      for(const e of b.enemies)if(e.hp>0&&dist(p,e)<=range&&cos(angle(p,e)-yaw)>cos(.084*5)&&visible(b,origin,e)){
+      for(const e of b.enemies)if(e.hp>0&&dist(p,e)<=range&&cos(angle(p,e)-yaw)>cos(step*5)&&visible(b,origin,e)){
         if(!e.chief)e.frostUntil=b.time+1.4;
         hit(b,blast,e,power,yaw,api);
       }
       api.tally(b,blast.kills);
-    }else if(id==='life')shot('pod',origin,yaw,Math.max(.4,aim),13,2.65);
-    else if(id==='well')shot('void',origin,yaw,far,6.5,3.15);
+    }else if(id==='life')shot('pod',origin,yaw,Math.max(.4,aim),13,2.65+mod.pod);
+    else if(id==='well')shot('void',origin,yaw,far,6.5,3.15+mod.well);
     else if(id==='time')shot('disc',origin,yaw,far,18,.75);
     else{
       shot(id,origin,yaw+spread,far,id==='gun'?79:id==='wall'?36:29,id==='gun'?.89+.25*charged:.76,
-        {power:power+(id==='gun'?1+Math.floor(charged*2):0),limit:id==='gun'?3+Math.floor(7*charged):tier?5:b.slo&&id==='rush'?1:2});
+        {power:power+(id==='gun'?1+Math.floor(charged*2):0),limit:id==='gun'?3+mod.pierce+Math.floor(7*charged):tier?5:b.slo&&id==='rush'?1:2});
       if(id==='rush'){
         const brass=effect(b,'brass',origin,origin,.68,1,yaw);
         Object.assign(brass,{side:w.side,height:muzzleH,back:1.29+.34*sin(77*b.time)});
@@ -1080,8 +1288,9 @@ const PersonalArms=(()=>{
     const {p,z,yaw,kind,power}=a,t=b.time-a.time;
     if(kind==='echo'){
       if(b.time<a.end)return true;
-      effect(b,'cut',p,z,.29,3.5,yaw).flip=1;
-      for(const e of b.enemies)if(dist(p,e)<3.5&&cos(angle(p,e)-yaw)>.47&&visible(b,p,e))
+      const radius=3.5+(tune(b,0).echo||0);
+      effect(b,'cut',p,z,.29,radius,yaw).flip=1;
+      for(const e of b.enemies)if(dist(p,e)<radius&&cos(angle(p,e)-yaw)>.47&&visible(b,p,e))
         hit(b,a,e,power,angle(p,e),api);
       // The delayed cut has its own impact. Only play a faint pass on a miss.
       if(!a.seen?.length)b.onGear?.('echo');
@@ -1099,7 +1308,7 @@ const PersonalArms=(()=>{
     const old=pos(a.q),back=a.returning;
     const age=t*a.speed;
     if(back){
-      const dir=angle(old,b.p),len=Math.min(dist(old,b.p),dt*23);
+      const dir=angle(old,b.p),len=Math.min(dist(old,b.p),dt*(23+(tune(b,1).return||0)));
       a.q=towards(old,dir,clip(b,old,dir,len));
       if(dist(old,a.q)+.001<len||t>1.65)return false;
     }else a.q=towards(p,yaw,Math.min(age,a.len));
@@ -1107,6 +1316,7 @@ const PersonalArms=(()=>{
       const well=kind==='void';
       if(!a.landed&&(age>=a.len||a.stop)){
         a.landed=b.time;a.z=pos(a.q);a.len=dist(p,a.q);
+        evolve(b,1,pos(a.z),yaw,0,tune(b,1).rank);
         b.onGear?.(well?'resonate':'bloom');
       }
       if(!a.landed)return true;
@@ -1230,6 +1440,7 @@ const PersonalArms=(()=>{
       if(!live)api.tally(b,a.kills);
       return live;
     });
+    advanceFollowUps(b,api);
     if(w.finish){updateFinish(b,dt,api);return}
     if(s.crew.arts?.step||s.crew.arts?.snapUntil>b.time){
       k.tool=1;api.step?.();return;
@@ -1264,5 +1475,5 @@ const PersonalArms=(()=>{
       }
     }else if(fire&&!orb)launch(b,id,yaw,0,api);
   }
-  return {finishName,finishReady,castFinish,title,balance,parry,carry,interruptible,linkReady,chains,cancel,specs,slot,equip,update,clear,crossAngle,progress,handling};
+  return {finishName,finishReady,castFinish,title,balance,parry,carry,interruptible,linkReady,nextLinkInput,chains,cancel,specs,slot,equip,update,clear,crossAngle,progress,handling,tuning,tune};
 })();

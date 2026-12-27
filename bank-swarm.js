@@ -25,18 +25,20 @@ const BankSwarm=(()=>{
     if(elite){
       const local=b.slo?(b.slo.round%2?(s.form==='quartz'?'brine':'quartz'):s.form):s.leg===1&&pack%8===3?'brine':
         (s.leg===2||s.leg===0&&s.wave>0)&&pack%8===7?'quartz':s.form;
-      spawn(b,local||(s.wave>0&&(Math.floor(pack/4)+s.wave)%2?'quartz':'brine'),pack);
+      const gas=b.front?.port==='tal'&&pack%8===3?'co2':
+        b.front?.port==='slo'&&b.slo?.round===1?'steam':null;
+      spawn(b,gas||local||(s.wave>0&&(Math.floor(pack/4)+s.wave)%2?'quartz':'brine'),pack);
       b.enemies.at(-1).wait=1.2;
     }
     const count=Math.min(pack%3===2?w.cap:w.group,free-Number(elite));
     for(let j=0;j<count;j++){
-      const split=b.rules?.flank ? .5 : b.slo ? .70 : ([.8,.72,.62,.52][s.leg]??.70);
+      const split=b.front?.storm||b.rules?.flank ? .5 : b.slo ? .70 : ([.8,.72,.62,.52][s.leg]??.70);
       const flank=j>=Math.ceil(count*split)?-side:side;
       const rank=Math.floor(j/3),lane=j%3-1;
       const range=14.2+rank*1.60+(j%3)*.42,offset=lane*1.68+.36*(rank%2);
       const {x,y}=b.slo?SloPatrol.entrance(b,pack,flank,offset):PlanetSurface.arena?.entrance(b.p,pack,flank,range,offset)||
         {x:b.p.x+flank*range,y:Math.max(9.6,Math.min(18.5,b.p.y+2.5*Math.sin(pack*2.4)))+offset};
-      b.enemies.push({x,y,type:s.form&&(j+pack)%4?s.form:(j+pack)%3?'brine':'quartz',small:true,hp:1,seed:pack*3.31+j*.98,
+      b.enemies.push({x,y,type:b.front?.storm&&(j+pack)%5===0?(s.form==='brine'?'quartz':'brine'):s.form&&(j+pack)%4?s.form:(j+pack)%3?'brine':'quartz',small:true,hp:1,seed:pack*3.31+j*.98,
         lane,side:flank,yaw:flank===1?Math.PI:0,age:0,stride:0,hit:0,wait:.6,attack:0,recover:0,dash:0,wet:0});
     }
     s.next=s.age+w.gap;
@@ -167,13 +169,13 @@ const BankSwarm=(()=>{
     const mid=heights[1]??(nearest[0]<nearest[2]?heights[0]:heights[2]);
     return [heights[0]??mid,mid,heights[2]??mid];
   }
-  function contact(b,e,attack,yaw,entry,power=1){
+  function contact(b,e,attack,yaw,entry,power=1,deflected=false){
     if(b.practice)BankPractice.hit(b,attack,e,power);
-    if(e.struckAt===b.time)return;
+    if(!deflected&&e.struckAt===b.time)return;
     const s=b.swarm,dx=Math.cos(yaw),dy=Math.sin(yaw);
-    const armor=armored(e);
+    const armor=deflected||armored(e);
     const strength=armor?.56:!entry?1.25:attack.scatter?1.16:1;
-    e.struckAt=b.time;e.struckYaw=yaw;
+    if(!deflected){e.struckAt=b.time;e.struckYaw=yaw}
     const final=e.chief?.final,exposed=!!e.chief&&e.recover>0;
     const inset=final?(exposed?.52:1.2):e.small?.18:.48;
     let height=contactHeight(e);
@@ -186,6 +188,8 @@ const BankSwarm=(()=>{
       // Finishers already place a material spark at each target. Avoid a second white flash.
       struck:true,personal:!!(attack.name||attack.personalWeapon)&&!armor,style:attack.id||attack.style,back:attack.back,yaw,height,
       strength,armor,entry,chief:!!e.chief,final,exposed,melee:!!attack.hits});
+    // A ricochet gets a spark, never a second hit reaction or combo credit.
+    if(deflected)return;
     // Every target reacts, but one volley or swing only moves the camera once.
     if(!attack.connected){
       attack.connected=true;
@@ -231,6 +235,22 @@ const BankSwarm=(()=>{
     }
     if(b.slo?.difficulty==='hard'&&e.chief&&!extra&&(kind==='beam'||kind==='sweep'))BankEvents.weaponHit(b,e,kind);
     power=damage(e,power,style);
+    // A heavy gravity strike takes about a second. A direct hit by the
+    // fully upgraded head or singularity can crack a closed guardian core.
+    // Never grant this to the secondary faults or an automatic effect.
+    if(b.slo&&e.chief&&!extra&&b.swarm.personal&&b.swarm.crew?.major==='well'&&
+       (style==='personal'&&kind==='sweep'||style==='pulse'&&kind==='beam')&&
+       b.stationWeapons?.well?.[Number(kind==='beam')]===3&&!(e.gravityCrackUntil>b.time)){
+      power+=2;
+      e.gravityCrackUntil=b.time+1.25;
+    }
+    // Let both drones connect during an opening, but award the exposed
+    // core bonus once per firing window, including a rapid follow-up pair.
+    if(b.slo?.difficulty==='hard'&&b.swarm.personal&&b.swarm.crew?.major==='bot'&&
+       e.chief&&e.recover>0&&!extra&&kind==='beam'&&style==='pulse'){
+      if(e.droneCoreUntil>b.time)power=1;
+      else e.droneCoreUntil=b.time+.72;
+    }
     // The paired pistols and blades share one weak-point bonus per burst.
     // Keep every normal hit and let finishers and skills deal full damage.
     if(b.slo&&e.chief?.final&&e.recover>0&&b.swarm.crew?.major==='rush'&&

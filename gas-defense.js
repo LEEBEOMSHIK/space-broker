@@ -55,6 +55,22 @@ const GasDefense=(()=>{
   const magnetRadii=[3.35,6];
   // Landing pack only. Field exploration still uses its own ore-based refill.
   const supply={capacity:60,cacheCells:16,perCharge:2,between:20,backup:8,delay:3};
+  function breakShield(b){
+    const leg=b.swarm.leg;
+    if(leg===undefined)return 0;
+    const limit=leg===3&&b.rules?.tier==='hard'?22:10;
+    return Math.max(0,Math.min(limit,45-b.kit.shield));
+  }
+  function breakHint(b){
+    const s=b.swarm,parts=[],lang=language();
+    const air=s.airRefillWave===s.wave?Math.round(s.airAdded||0):0;
+    const shield=Number(breakShield(b).toFixed(1)),secs=Math.ceil(b.wait);
+    if(air>0)parts.push(['산소 +'+air+'초','O₂ +'+air+'s','酸素 +'+air+'秒','氧气 +'+air+'秒'][lang]);
+    if(shield>0)parts.push(['보호막 +'+shield+' 예정','Shield +'+shield+' next','シールド +'+shield+' 予定','护盾即将 +'+shield][lang]);
+    if(!parts.length)parts.push(['정비 완료','Serviced','整備完了','整备完成'][lang]);
+    parts.push(['다음 무리 '+secs+'초','Next wave in '+secs+'s','次の群れまで '+secs+'秒','下一波 '+secs+'秒'][lang]);
+    return parts.join(' · ');
+  }
   function recharge(b,count,source){
     // Accumulate partial cells across small pickups instead of rounding every
     // one-cell recovery back to one. Never carry overflow past a full battery.
@@ -74,13 +90,52 @@ const GasDefense=(()=>{
     recharge(b,supply.backup,'비상');
     b.backupTime=0;
   }
+  // Cost per pulse, shield gain by tier and max pulses held during contact.
+  const defaultSalvage={cost:12,broker:3,hunter:2,capacity:0};
+  const salvageProfiles={
+    well:{cost:5,broker:7,hunter:6,capacity:2},
+    wall:{cost:9,broker:5,hunter:5,capacity:2},
+    life:{cost:9,broker:5,hunter:5,capacity:2},
+    time:{cost:9,broker:7,hunter:4,capacity:1},
+    gun:{cost:10,broker:4,hunter:3,capacity:1}
+  };
+  // Only a depleted suit in the current seal can recycle samples.
+  function salvagePulse(b,amount){
+    const c=b.swarm?.crew,k=b.kit;
+    if(!c||b.mode!=='combat'||!b.slo.active||b.rules?.drain||k.shield>=35||
+       !b.impact)return;
+    const z=b.slo.active;
+    // Gravity gathers the most exposed samples. Spore and echo pilots
+    // also need to break contact before their next close-range pass.
+    if(c.major==='rush'&&(c.exposedUntil>b.time||c.driveReady>b.time))return;
+    const profile=salvageProfiles[c.major]||defaultSalvage;
+    const {cost,capacity}=profile;
+    const strength=b.slo.difficulty==='hard'?profile.hunter:profile.broker;
+    if(b.time-b.impact.time<1.4){
+      // Compression, spores and barrier cells can hold two pulses under
+      // pressure. Collect again after escaping to actually release them.
+      if(capacity)z.recycled=Math.min(cost*capacity,(z.recycled||0)+amount);
+      return;
+    }
+    z.recycled=(z.recycled||0)+amount;
+    if(z.recycled<cost)return;
+    const pulse=Math.floor(z.recycled/cost);z.recycled%=cost;
+    const gain=FieldCrew.heal(b,Math.min(35-k.shield,pulse*strength));
+    if(gain>0)b.swarm.recovery={time:b.time,gain};
+  }
   function collectNearby(b,dt){
+    if(!b.drops.length)return;
+    const bonus=b.swarm?.crew&&FieldCrew.has(b.swarm.crew,'well')?1.5:0;
+    const radius=magnetRadii[b.magnetLevel]+(b.stationPull||0)+(b.front?FieldWeather.pull(b.front):0)+
+      bonus+(b.slo?.magnetBonus||0)+(b.swarm?.run?.picks.includes('pull')?2:0);
     for(let i=b.drops.length-1;i>=0;i--){
       const d=b.drops[i];
+      if(!d.pull){
+        d.lift=Math.max(0,(d.lift||0)-3*dt);
+        if(Math.abs(b.p.x-d.x)>radius||Math.abs(b.p.y-d.y)>radius)continue;
+      }
       const range=dist(b.p,d);
-      if(!d.pull)d.lift=Math.max(0,(d.lift||0)-3*dt);
-      const bonus=b.swarm?.crew&&FieldCrew.has(b.swarm.crew,'well')?1.5:0;
-      if(!d.pull&&range>magnetRadii[b.magnetLevel]+bonus+(b.slo?.magnetBonus||0)+(b.swarm?.run?.picks.includes('pull')?2:0))continue;
+      if(!d.pull&&range>radius)continue;
       const to=[b.p.x,b.p.y,ground(b.p.x,b.p.y)+.72];
       const from=[d.x,d.y,ground(d.x,d.y)+.31+(d.lift||0)];
       if(coverEnd(from,to,b.cabin)!==to){
@@ -100,9 +155,16 @@ const GasDefense=(()=>{
       b.bag[d.type]+=d.amount;b.drops.splice(i,1);
       if(b.mode!=='won'){
         b.recovered+=d.amount;
+        if(b.front)FieldWeather.collect(b,d.amount);
         if(b.swarm?.crew)FieldCrew.pickup(b,d.amount);
         if(!b.rules?.drain&&b.swarm?.run?.picks.includes('flux'))b.kit.shield=Math.min(100,b.kit.shield+2);
-        if(!b.slo&&b.swarm?.leg!==undefined)Voyage.recover(b,d.amount);
+        // Only the sample's emergency charge is shared. The two recovery
+        // meters keep fractional progress, including single-unit pickups.
+        const charge=b.swarm?.crew?.major==='bot'?d.amount*FieldCrew.sampleCharge(b):d.amount;
+        if(charge>0){
+          if(b.slo&&b.slo.difficulty!=='easy')salvagePulse(b,charge);
+          else if(!b.slo&&b.swarm?.leg!==undefined)Voyage.recover(b,charge);
+        }
         if(b.swarm&&['heavy','nova','echo'].includes(BankEvents.primary(b.kit))){
           b.swarm.reclaim=(b.swarm.reclaim||0)+d.amount;
           if(b.swarm.reclaim>=6){recharge(b,Math.floor(b.swarm.reclaim/6),'전지 재생');b.swarm.reclaim%=6}
@@ -154,20 +216,40 @@ const GasDefense=(()=>{
   }
   function hurt(b,n,source,attacker,attack){
     const defended=BankSignals.blocked(b,attack);
+    if(defended&&b.slo?.difficulty==='normal'&&b.swarm?.chief)BankEvents.guarded(b);
     if(defended&&b.swarm?.personal)PersonalArms.parry(b,attacker);
     if(b.swarm?.crew&&typeof CrewArts!=='undefined'&&CrewArts.block(b,attack,attacker,defended))return;
     if(defended)return;
     if(b.hurt>0)return;
     if(b.slo&&!attacker?.small)n=Math.max(1,Math.round(n*.52));
+    // Navigator gives the strongest protection to a depleted suit. The
+    // extra load on a charged shield must never spill into durability.
+    const outer=!b.slo&&b.swarm?.leg>0&&b.rules?.tier==='easy';
+    const shieldHit=b.slo&&b.rules?.shieldDamage?Math.round(n*b.rules.shieldDamage):outer?Math.round(n*.96):0;
+    if(outer)n*=1.14;
+    // Ease the spike on the return escort without changing tells, spawn
+    // budgets, contact pressure or the relative cost of lethal contracts.
+    if(!b.slo&&b.swarm?.leg===3&&b.rules?.tier==='hard'&&attacker&&!attacker.small){
+      n*=b.swarm.wave===3 ? .82 : .88;
+    }
     if(b.rules)n=Math.max(1,Math.round(n*b.rules.damage));
+    const shieldLoad=Math.max(0,shieldHit-n);
     const crew=b.swarm?.crew;
     let breachBonus=0;
-    if(b.slo&&crew?.major==='rush'&&crew.exposedUntil>b.time&&attacker){
-      const repeat=b.slo.difficulty==='hard'&&crew.overextended;
+    if(crew?.major==='rush'&&crew.exposedUntil>b.time&&attacker){
+      const repeat=(b.slo?.difficulty??b.rules?.tier)==='hard'&&crew.overextended;
       breachBonus=Math.round(n*(repeat?.75:.4));
       n+=breachBonus;
       crew.exposedUntil=0;
       b.swarm.notice={trait:true,text:repeat?'연속 돌파 피격 · 피해 +75%':'돌파 중 피격 · 피해 +40%',until:b.time+1};
+    }
+    let braced=0;
+    if(crew?.major==='well'&&crew.arts?.braceUntil>b.time&&attacker&&!attacker.small&&n>1){
+      braced=Math.min(9,Math.floor(n/2));
+      n-=braced;
+      crew.arts.braceUntil=0;
+      b.swarm.notice={trait:true,text:'중력 완충 · 피해 −'+braced,until:b.time+1};
+      b.onGear?.('plateHit');
     }
     // Teo's stored charge buffers one floor hit, never a successful dodge or a charge.
     if(crew?.major==='wall'&&crew.charge>=6&&attacker?.floor){
@@ -177,6 +259,9 @@ const GasDefense=(()=>{
       b.swarm.notice={text:'장벽 완충 · 충전 6 소모 · 피해 −'+reduction,until:b.time+1.1};
       b.onGear?.('plateHit');
     }
+    // Consecutive heavy hits in a guardian fight overload the shield. A
+    // clean six-second window resets the chain. Never amplify knockback.
+    const pressure=guardianLoad(b,attacker,n);
     // Phase equipment draws two extra shield units per unguarded hit.
     // The surcharge can never overflow into suit wear.
     if(b.slo&&crew?.major==='matter')n+=Math.min(2,Math.max(0,b.kit.shield-n));
@@ -184,7 +269,8 @@ const GasDefense=(()=>{
     // unblocked attacks, and keep the physical impulse at its original size.
     const drain=crew?.major==='bot'&&attacker
       ?Math.min(FieldCrew.droneLoad(b),Math.max(0,b.kit.shield-n)):0;
-    const {absorbed,wear}=FieldKit.damageSuit(b.kit,n+drain);
+    const load=n>0?Math.min(shieldLoad+pressure,Math.max(0,b.kit.shield-n-drain)):0;
+    const {absorbed,wear}=FieldKit.damageSuit(b.kit,n+drain+load);
     const broken=absorbed>0&&b.kit.shield===0;
     if(b.swarm?.crew?.major==='wall')b.swarm.crew.charge=Math.min(20,b.swarm.crew.charge+absorbed);
     // Only unshielded force from the final guardian injures the pilot.
@@ -203,9 +289,11 @@ const GasDefense=(()=>{
     b.hurt=attacker?.small ? .52 : .70;b.lastHit=source;
     const length=attacker?Math.hypot(attacker.dx,attacker.dy)||1:1;
     const dx=attacker?attacker.dx/length:0,dy=attacker?attacker.dy/length:0;
-    b.impact={time:b.time,dx,dy,damage:n,absorbed,wear,injury,kind:attacker?'strike':'exposure',
+    b.impact={time:b.time,dx,dy,damage:n+load,absorbed,wear,injury,kind:attacker?'strike':'exposure',
       material:attacker?.type,small:!!attacker?.small,broken};
+    if(load>shieldLoad)b.impact.overload=load-shieldLoad;
     if(breachBonus)b.impact.breachBonus=breachBonus;
+    if(braced)b.impact.braced=braced;
     if(drain){
       b.impact.droneDrain=drain;
       b.impact.damage+=drain;
@@ -218,10 +306,48 @@ const GasDefense=(()=>{
       Object.assign(b.impact,{force,foot,vx:dx*speed,vy:dy*speed,travel:0,x:b.p.x-.31*dx,y:b.p.y-.31*dy});
       b.g.vx+=dx*speed;b.g.vy+=dy*speed;
     }
-    if(b.swarm)b.swarm.stats[b.swarm.wave].damage+=n+drain;
+    if(b.swarm)b.swarm.stats[b.swarm.wave].damage+=n+drain+load;
     if(b.onCue)b.onCue(b.impact.broken?'shieldCrack':wear?'suitHit':'shieldHit',-dx*.65);
     else b.onImpact?.(Boolean(attacker));
-    if(!b.hp||!b.kit.health)b.mode='lost';
+    if(!b.hp||!b.kit.health){
+      b.loss={cause:!b.hp?'suit':'injury',source};
+      b.mode='lost';
+    }
+  }
+  const losses={
+    air:['산소 고갈','Oxygen depleted','酸素切れ','氧气耗尽'],
+    pressure:['우주복 감압','Suit pressure lost','スーツ減圧','宇航服失压'],
+    exposure:['환경 노출','Exposure','環境ダメージ','环境伤害'],
+    suit:['우주복 파손','Suit disabled','スーツ破損','宇航服损坏'],
+    injury:['치명상','Fatal injury','致命傷','致命伤'],
+    zone:['완료 구역 유지','Cleared areas saved','制圧済み区域を維持','保留已完成区域'],
+    wave:['이전 보상 유지','Prior rewards saved','前の報酬を維持','保留先前奖励'],
+    roam:['마지막 보상부터','Last reward','直前の報酬から','从上次奖励处继续'],
+    cabin:['선내 복귀','Back to cabin','船内へ','返回船舱'],
+    retry:['재도전','Retry','再挑戦','重试'],
+    resume:['탐사 재개','Resume survey','探索再開','继续探索']
+  };
+  const language=()=>typeof Origin==='undefined'?0:Math.max(0,['ko','en','ja','zh-Hans'].indexOf(Origin.settings?.language));
+  const lossLabel=key=>losses[key][language()];
+  function lossText(b){
+    const cause=b.loss?.cause||(!b.kit.air?'air':!b.hp?'suit':'injury');
+    const detail=!language()&&b.loss?.source?' · '+b.loss.source:'';
+    const saved=!b.zoneEntry?'cabin':b.zoneEntry.mode==='roam'?'roam':b.slo?'zone':'wave';
+    return lossLabel(cause)+detail+' · '+lossLabel(saved);
+  }
+  function guardianLoad(b,attacker,n){
+    const boss=b.swarm?.chief;
+    if(!boss||!attacker||attacker.small||n<=0)return 0;
+    if(!b.slo){
+      if(!(b.swarm.leg>0)||b.rules?.tier!=='easy')return 0;
+      // Two large hits in a short window tax only the remaining shield.
+      const repeated=b.time<boss.overloadUntil;
+      boss.overloadUntil=b.time+6;
+      return repeated?8:0;
+    }
+    boss.overload=b.time<boss.overloadUntil?Math.min(24,boss.overload+12):0;
+    boss.overloadUntil=b.time+6;
+    return boss.overload;
   }
   // A brine front detaches from the body. The route is fixed at wind-up, including
   // a shallow bend in the bank. Its foam crest and contact check use the same curve.
@@ -275,6 +401,7 @@ const GasDefense=(()=>{
       return;
     }
     const attackRange=b.swarm?(brine?(b.swarm.wave?12.0:8.2):9.2):(brine?6.7:6);
+    if(d<attackRange&&PlanetSurface.arena?.flankCover?.(e,b.p,dt,move,()=>BankSwarm.linked(b,e,b.p)))return;
     if(e.wait<=0&&d<attackRange){
       e.yaw=Math.atan2(b.p.y-e.y,b.p.x-e.x);
       e.line={x:e.x,y:e.y,dx:Math.cos(e.yaw),dy:Math.sin(e.yaw),length:d+1.8,bend:brine?.72*e.side:0};
@@ -335,8 +462,8 @@ const GasDefense=(()=>{
         }
         return;
       }
-      const choke=clamp(p.x+e.side*3.6,12,35);
-      const lane=17.6+.45*Math.sin(e.seed+e.x*.25);
+      const choke=b.front?.port==='tal'?p.x+e.side*2.8:clamp(p.x+e.side*3.6,12,35);
+      const lane=b.front?.port==='tal'?p.y+.65*Math.sin(e.seed):17.6+.45*Math.sin(e.seed+e.x*.25);
       move(e,choke,lane,dist(e,{x:choke,y:lane})>6?2.25:1.7,dt);
       if(e.wait<=0&&Math.abs(e.x-choke)<1.1){
         e.attack=gatherTime;b.onCue?.('carbonDraw',e.side*.56);
@@ -352,7 +479,7 @@ const GasDefense=(()=>{
       e.evap=Math.max(0,e.evap-dt);
       e.wet=Math.max(0,e.wet-dt*2.3);
     }else{
-      e.wet=clamp(e.wet+(nearIntake(e)?1.18:-1.6)*dt,0,1);
+      e.wet=clamp(e.wet+(nearIntake(e)?1.18:b.front?.port==='slo'&&e.recover>0?2.2:-1.6)*dt,0,1);
       if(e.wet>=1){
         e.drop=dropTime;e.dash=0;e.attack=0;e.recover=0;e.wait=.8;
         return;
@@ -387,7 +514,9 @@ const GasDefense=(()=>{
     for(let i=0;i<enemies.length;i++)for(let j=i+1;j<enemies.length;j++){
       const a=enemies[i],b=enemies[j];
       if(a.small&&b.small){
-        const dx=a.x-b.x,dy=a.y-b.y,d=Math.hypot(dx,dy);
+        const dx=a.x-b.x,dy=a.y-b.y;
+        if(Math.abs(dx)>1.75||Math.abs(dy)>1.75)continue;
+        const d=Math.hypot(dx,dy);
         const space=1.50+.24*Math.abs(dx)/(d||1);
         if(d<space){
           const force=(space-d)*Math.min(.5,dt*11);
@@ -475,13 +604,29 @@ const GasDefense=(()=>{
     if(b.swarm)BankSwarm.animateFalls(b);
     if(b.kit.fx&&(b.kit.fx.life-=dt)<=0)b.kit.fx=null;
     if(b.practice){BankPractice.step(b,input,dt);return}
+    // Refill before walking, so a player who clears a wave on their last
+    // breath survives the break. Saving mid-break cannot grant it twice.
+    if(b.mode==='intermission'&&!b.slo&&b.swarm?.leg>0&&b.onZoneEntry&&
+        b.swarm.airRefillWave!==b.swarm.wave){
+      b.swarm.airRefillWave=b.swarm.wave;
+      b.swarm.airAdded=Math.min(60,FieldKit.airCapacity-b.kit.air);
+      b.kit.air+=b.swarm.airAdded;
+    }
     if(['combat','intermission','won','roam','regroup','reward'].includes(b.mode)){
       if(b.slo&&b.g.trike?.riding){
         previousPosition={...b.p};
         SloPatrol.drive(b,input,dt);
       }else previousPosition=walkBank(b,input,dt);
+      if(b.mode==='lost'){
+        b.loss={cause:!b.kit.air?'air':b.kit.pressure<18?'pressure':'exposure'};
+        return;
+      }
       if(b.slo){SloPatrol.contain(b,previousPosition);SloPatrol.walk(b,begin)}
       if(b.swarm?.search)BankEvents.discover(b);
+      if(b.front){
+        if(b.mode==='combat')FieldWeather.tick(b,dt,escapeStep);
+        else delete b.front.band;
+      }
       collectNearby(b,dt);
       if(b.swarm?.leg!==undefined)Voyage.survey(b,dt);
     }
@@ -493,8 +638,11 @@ const GasDefense=(()=>{
         if(!b.swarm?.search)recharge(b,supply.between,'보급');
         b.backupTime=0;
         if(b.swarm){
-          if(b.swarm.leg!==undefined&&b.kit.shield<45)b.kit.shield=Math.min(45,b.kit.shield+10);
+          b.kit.shield+=breakShield(b);
           BankSwarm.next(b);
+          // The draft and intermission recharge are already resolved. Never
+          // carry a failed wave's loot into another attempt.
+          if(!b.slo&&b.swarm.leg>0)b.onZoneEntry?.(b);
         }else{b.stage++;begin(b)}
       }
       return;
@@ -558,7 +706,7 @@ const GasDefense=(()=>{
       const limit=running?3.24/8:2.25/4.8;
       footing=1-(1-limit)*lateral**4;
     }
-    if(b.slo&&b.swarm?.crew){
+    if(b.swarm?.crew&&(b.slo||b.swarm.leg>0&&b.swarm.crew.major==='time')){
       const boost=FieldCrew.escapeCombo(b,input);
       // A fired rail shot can power a lateral step even under aim lock.
       if(b.swarm.crew.slideUntil>b.time&&boost>1)footing=1;
@@ -768,7 +916,7 @@ const GasDefense=(()=>{
       for(const [id,name,xyz] of [['locker','장비함',[28.65,1.5,5.55]],['door','후방 출입문',[26,4.6,6.28]]]){
         if(current!==id)continue;
         const q=project(xyz);if(!q)continue;
-        const title=current===id?'E  '+name:name,width=ctx.measureText(title).width+16;
+        const title=current===id?(globalThis.PilotInput?.binding?.('wave','E')??'E')+'  '+name:name,width=ctx.measureText(title).width+16;
         ctx.fillStyle='#102124df';ctx.fillRect(q[0]-width/2,q[1]-16*scale,width,20*scale);
         ctx.fillStyle=current===id?'#ffce88':'#c3e2d9';ctx.fillText(title,q[0],q[1]-scale);
       }
@@ -821,6 +969,7 @@ const GasDefense=(()=>{
       ctx.fillStyle='#132120d9';ctx.fillRect(p[0]-width/2,p[1]-15*scale,width,19*scale);
       ctx.fillStyle=color;ctx.fillText(text,p[0],p[1]);
     }
+    if(b.front)FieldWeather.draw(ctx,b,pt,path,label,scale);
     if(b.swarm?.leg!==undefined){
       for(const z of Voyage.zones[b.swarm.leg]){
         const center=pt(z.x,z.y,.09);
@@ -863,7 +1012,7 @@ const GasDefense=(()=>{
       if(marker){
         bloom(marker[0],marker[1],9*scale,29*scale,hue,.52);
         if(!breaking&&(c===focusCase||dist(b.p,c)<3.3))
-          label(c.x,c.y,1.62,(c===focusCase?'E  ':'')+(b.swarm.personal?'전용 무기 개조':BankEvents.names[c.item])+' · 전지','rgb('+hue+')');
+          label(c.x,c.y,1.62,(c===focusCase?(globalThis.PilotInput?.binding?.('wave','E')??'E')+'  ':'')+(b.swarm.personal?'전용 무기 개조':BankEvents.names[c.item])+' · 전지','rgb('+hue+')');
       }
     }
     let nearest=null,near=3.6;
@@ -1353,7 +1502,7 @@ const GasDefense=(()=>{
           ctx.globalAlpha=alpha;
         }
         ctx.textAlign='center';ctx.font='bold '+Math.round(15*scale)+'px system-ui';
-        const msg=[hit.absorbed&&'보호막 −'+hit.absorbed,hit.wear&&(hit.injury?'체력·내구도 −':'내구도 −')+hit.wear].filter(Boolean).join('  ·  ');
+        const msg=[hit.absorbed&&(hit.overload?'보호막 과부하 −':'보호막 −')+hit.absorbed,hit.wear&&(hit.injury?'체력·내구도 −':'내구도 −')+hit.wear].filter(Boolean).join('  ·  ');
         const w=ctx.measureText(msg).width+12*scale;
         const x=breaking?clamp(at[0]-152*scale,w/2+6,ctx.canvas.width-w/2-6):
           b.swarm?.personal?Math.min(at[0]+86*scale+w/2,ctx.canvas.width-w/2-6):at[0];
@@ -1391,9 +1540,11 @@ const GasDefense=(()=>{
       b.magnetLevel=saved?.magnetLevel===1?1:0;
       for(const id of Object.keys(hold))if(Number.isSafeInteger(saved?.[id])&&saved[id]>0)hold[id]=saved[id];
     }catch{}
+    // Refinery deliveries during combat must reach the same hold as the cabin.
+    if(mission)mission.v.hold=Object.assign(hold,{equipment:owned,magnetLevel:b.magnetLevel});
     function saveEquipment(){
       if(mission){
-        mission.v.hold={...hold,equipment:owned,magnetLevel:b.magnetLevel};
+        Object.assign(hold,{equipment:owned,magnetLevel:b.magnetLevel});
         mission.save();return;
       }
       if(hammerTrial||wave==='arsenal'||wave==='practice')return;
@@ -1419,10 +1570,18 @@ const GasDefense=(()=>{
     $('crewCall').onclick=openCrew;
     function board(){
       BankCabin.board(b);b.onCue=onCue;
-      if(roam)b.patrol=true;
+      if(roam){b.patrol=true;b.patrolLevel=patrolLevel}
+      const fit=mission?.v.journey?.fit;
+      if(fit){b.stationRoster=fit.roster;b.stationWeapons=fit.weapons}
       FieldCrew.equip(b,pairing);
       if(mission){
         b.rules=mission.rules;b.cellFraction=0;
+        const f=mission.v.journey?.frontier;
+        if(f){
+          const p=Voyage.port(mission.v);
+          b.front=Frontier.field(mission.v,p);
+        }
+        b.stationPull=mission.v.journey?.fit?.collector||0;
         b.kit.region=mission.region;
         Object.assign(b.kit.mods,mission.v.mods);
         b.swarm.leg=mission.v.leg;
@@ -1451,6 +1610,8 @@ const GasDefense=(()=>{
       b.kit.echo=false;FieldKit.selectRanged(b.kit,value);b.cabin.primary=b.kit.ranged;
     }
     function deploy(resuming=false){
+      if(!resuming&&b.cabin?.outside)b.g.tilt=.72;
+      if(mission&&(roam||mission.v.journey&&mission.v.leg>0))b.onZoneEntry=Voyage.checkpointZone;
       b.onCue=onCue;b.onGear=onCabin;b.onImpact=onImpact;b.onPulse=onPulse;b.onMelee=onMelee;
       b.onPickup=()=>onCabin?.('collect');
       b.onTargetHit=(type,armor,impact)=>onCabin?.(armor?'plateHit':type==='quartz'?'crystalHit':'brineHit',impact);
@@ -1480,7 +1641,10 @@ const GasDefense=(()=>{
       if(b.slo&&b.mode!=='lost'){
         const action=SloPatrol.interact(b);
         if(action==='ride'||action==='park')keys.clear();
-        if(action==='cache'||action==='salvage')mission?.save();
+        if(action==='cache'||action==='salvage'){
+          b.onZoneEntry?.(b);
+          mission?.save();
+        }
         if(action==='draft'){
           keys.clear();SurfaceHud.open(b,choose);return;
         }
@@ -1493,17 +1657,21 @@ const GasDefense=(()=>{
       if(b.mode==='won'||b.mode==='lost'){
         if(b.mode==='won'){
           if(b.swarm?.leg!==undefined&&!Voyage.reportReady(b))return;
-          for(const id of Object.keys(hold))hold[id]+=b.bag[id];
+          for(const id of Object.keys(materials))hold[id]+=b.bag[id];
           if(b.swarm)owned=b.swarm.reserve.slice();
-          if(mission)mission.v.hold={...hold,equipment:owned,magnetLevel:b.magnetLevel};else saveEquipment();
+          if(mission)Object.assign(hold,{equipment:owned,magnetLevel:b.magnetLevel});else saveEquipment();
         }
         if(mission){
           if(b.mode==='won'){mission.success(b);return}
           mission.v.attempts++;
         }
-        const primary=b.kit.ranged,level=b.magnetLevel;
+        const failed=b,primary=b.kit.ranged,level=b.magnetLevel;
         b=start(b.mode==='lost'?b.stage:firstStage);
         b.magnetLevel=level;
+        if(mission&&Voyage.retryZone(b,failed)){
+          keys.clear();BankEvents.restoreCaches(b);deploy(true);
+          mission.save();refresh();$('view').focus();return;
+        }
         if(b.swarm){keys.clear();board();if(mission)mission.save();if(!b.swarm.trial&&['pulse','scatter'].includes(primary)){FieldKit.selectRanged(b.kit,primary);b.cabin.primary=b.kit.ranged}refresh();$('view').focus();return}
       }
       if(b.mode==='ready'){if(b.cabin){const at=BankCabin.station(b);BankCabin.use(b);if(at)onCabin?.(at==='door'?'hatch':'locker')}else deploy()}
@@ -1511,9 +1679,9 @@ const GasDefense=(()=>{
     }
     function refresh(){
       showBattle();
-      if(!range&&globalThis.PilotInput?.pad){
+      if(!range&&globalThis.PilotInput?.format){
         for(const id of ['gasHint','gasControls','gasAction']){
-          const node=$(id),value=PilotInput.waveHint(node.textContent);
+          const node=$(id),value=PilotInput.format('wave',node.textContent);
           if(value!==node.textContent)node.textContent=value;
         }
       }
@@ -1561,7 +1729,8 @@ const GasDefense=(()=>{
         $('gasWave').textContent='착륙 완료 · 후방 장비실'+(b.swarm.buffer?' · 긴급 보호막 준비됨':'');
         $('gasCount').textContent='휴대 장비 · '+(b.swarm.personal?PersonalArms.specs[b.swarm.crew.major].slice(0,2).join(' / '):BankEvents.names[BankEvents.primary(b.kit)]+' / '+FieldKit.equipped(b.kit,0).name);
         $('gasHint').hidden=false;
-        $('gasHint').textContent=c.atLocker?(b.magnetLevel?'개량형 회수 자석 장착 · 반경 6 m':'회수 자석 개량 · 3.35 → 6 m · 석영 결정 '+hold.quartz+' / '+magnetCost):at==='locker'?'E · 장비함 열기':at==='door'?(c.opening?'E · 출입문 닫기':'E · 출입문 열기'):c.opening?'경사로로 하선 · '+(roam?'슬로 자유 탐사':PlanetSurface.arena?.name||'취수장'):'장비함에서 준비한 뒤 후방 출입문으로';
+        const [basic,enhanced]=magnetRadii.map(r=>r+(b.stationPull||0));
+        $('gasHint').textContent=c.atLocker?(b.magnetLevel?'개량형 회수 자석 장착 · 반경 '+enhanced+' m':'회수 자석 개량 · '+basic+' → '+enhanced+' m · 석영 결정 '+hold.quartz+' / '+magnetCost):at==='locker'?'E · 장비함 열기':at==='door'?(c.opening?'E · 출입문 닫기':'E · 출입문 열기'):c.opening?'경사로로 하선 · '+(roam?'슬로 자유 탐사':PlanetSurface.arena?.name||'취수장'):'장비함에서 준비한 뒤 후방 출입문으로';
         $('gasControls').textContent=b.swarm.personal?'V 대원 선택 · W 후방 문으로 · E 사용':c.atLocker?'1 관통 · 2 산탄'+(b.swarm.reserve.length?' · Q / T 장비 선택':'')+' · E 닫기':b.swarm.trial?'장비 체험 · 저장 안 됨 · W 후방 문으로':'WASD / 방향키 이동';
         action.hidden=!c.atLocker||!!b.magnetLevel;
         if(!action.hidden){action.disabled=hold.quartz<magnetCost;action.textContent='회수 자석 개량 · U'}
@@ -1584,14 +1753,14 @@ const GasDefense=(()=>{
         const chest=BankEvents.near(b);
         const waiting=s.leg!==undefined&&b.mode==='won'&&!Voyage.reportReady(b);
         const tip=b.mode==='won'&&!chest?(waiting?Voyage.surveyText(b):mission?'조사 완료 · E로 정보를 보관하고 마을로 이동':s.trial?'장비 체험 완료 · 전리품 저장 안 됨':'방어 완료 · 복귀하면 획득 장비와 시료 보관'):
-          b.mode==='lost'?'우주복 가동 중단 · 착륙전 재시도':
+          b.mode==='lost'?lossText(b):
           chief?.slam?'왕관 강타 · 방어 불가 · 원 밖으로 이동':
           chief?.dash||chief?.rush&&chief.attack?'돌진 · 방어 불가 · 경로 옆으로 이동':
           chief?.attack?'쇄파 · 도달 직전 G 또는 경로 이탈':
           chest&&s.personal?'E 개조 · '+PersonalArms.slot(b,BankEvents.isMelee(chest.item)?0:1):
           chest?'E 교체  ·  '+(BankEvents.isMelee(chest.item)?FieldKit.equipped(b.kit,0).name:BankEvents.names[BankEvents.primary(b.kit)])+' → '+BankEvents.names[chest.item]:
+          b.mode==='intermission'?breakHint(b):
           s.notice?.until>b.time?s.notice.text:
-          b.mode==='intermission'?(s.leg===undefined?'우주복 응급 수리':'우주복 수리 · 저전력 보호막 충전')+' · 다음 무리 '+Math.ceil(b.wait)+'초':
           chief?.repeatWave?'핵 노출 · 곧 후속 쇄파가 옵니다':
           chief?.recover?'핵 노출 · 집중 공격':
           s.age>=BankEvents.duration(s)?'마지막 무리를 정리하자.':
@@ -1600,8 +1769,14 @@ const GasDefense=(()=>{
           s.cases.some(c=>c.found&&c.opened===null)?'발견한 장비함은 지도에 표시 · 가까이서 E':'C 조준 고정 · Shift 달리기';
         $('gasHint').textContent=tip;$('gasHint').hidden=hideGuide&&!chest&&b.mode==='combat';
         $('gasControls').textContent=s.personal?(chest?'전용 부품 · 전지 보충':'F 근접 · Space 공격 · R 전환 · '+BankSignals.status(b)):chest?BankEvents.perks[chest.item]+' · 전지 +'+Math.round(supply.cacheCells*(b.rules?.supply??1))+' (초과분 예비 보관)':'Space 공격 · R '+(s.meleeMain?'원거리':'근접')+' · Q 원거리 교체 · T 근접 교체 · '+BankSignals.status(b);
+        if(b.mode==='lost'){
+          $('gasControls').textContent='';
+          action.hidden=false;
+          action.textContent=lossLabel(b.zoneEntry?.mode==='roam'?'resume':b.zoneEntry?'retry':'cabin')+' · '+(globalThis.PilotInput?.label('e')||'E');
+          return;
+        }
         action.hidden=waiting||!!chest||!['won','lost'].includes(b.mode);
-        action.textContent=b.mode==='won'?(mission?'정보 보관 후 마을로 · E':s.trial?'다시 체험 · E':'회수품 싣고 복귀 · E'):'선내 장비함으로 · E';
+        if(!action.hidden)action.textContent=mission?'정보 보관 후 마을로 · E':s.trial?'다시 체험 · E':'회수품 싣고 복귀 · E';
         return;
       }
       $('gasWave').textContent=(b.stage%3+1)+' / 3　'+(hideGuide?'강둑 방어':names[b.stage]);
@@ -1626,17 +1801,21 @@ const GasDefense=(()=>{
     action.onclick=()=>b.cabin?.atLocker&&b.mode==='ready'?installMagnet():use();
     function choose(i){
       if(!FieldRun.select(b,i))return;
-      if(b.slo)SloPatrol.release(b);
+      if(b.slo){
+        SloPatrol.release(b);
+        if(b.mode==='roam')b.onZoneEntry?.(b);
+      }
       keys.clear();onCabin?.('locker');
       SurfaceHud.close();refresh();mission?.save();$('view').focus();
     }
     function advance(dt){
-      if(b.slo&&b.swarm.run?.options)return;
+      if(b.swarm?.run?.options)return;
       if(range?.fitting.active){range.fitting.tick(dt);return}
       const on=(a,k)=>keys.has(a)||keys.has(k);
       const input={forward:Number(on('w','ArrowUp'))-Number(on('s','ArrowDown')),side:Number(on('d','ArrowRight'))-Number(on('a','ArrowLeft')),run:keys.has('Shift'),fire:keys.has(' ')};
       if(b.swarm){input.melee=keys.has('f');input.holdAim=keys.has('c')}
-      const n=Math.max(1,Math.ceil(dt*60));for(let i=0;i<n;i++){
+      // A restore draw must never resolve hits or spend a draft while paused.
+      const n=Math.ceil(dt*60);for(let i=0;i<n;i++){
         if(b.cabin&&b.mode==='ready'){
           if(BankCabin.step(b,input,dt/n))deploy();
           if(b.cabin.stepDistance>=.80){b.cabin.stepDistance-=.80;onCabin?.('deckStep')}
@@ -1649,8 +1828,9 @@ const GasDefense=(()=>{
       }
       const {p,g}=b;g.gasBattle=b;
       // A stable oblique view keeps both approaches and the cooling station in sight.
+      const shake=typeof Origin==='undefined'?1:(Origin.settings?.shake??100)/100;
       const impulse=b.impact,age=impulse?b.time-impulse.time:1;
-      const kick=impulse?.kind==='strike'&&age<.32?.14*impulse.force*Math.sin(Math.PI*age/.32)*Math.exp(-age*8):0;
+      const kick=impulse?.kind==='strike'&&age<.32?.14*shake*impulse.force*Math.sin(Math.PI*age/.32)*Math.exp(-age*8):0;
       if(b.slo){
         const target=g.trike?.riding?1:0;
         g.rideBlend=(g.rideBlend??target)+(target-(g.rideBlend??target))*(1-Math.exp(-dt*5));
@@ -1658,17 +1838,27 @@ const GasDefense=(()=>{
       const follow=b.cabin&&b.mode==='ready'?BankCabin.framing(b):b.swarm?
         13.7+(g.rideBlend||0)*(-4.6+.38*Math.abs(g.trike?.speed||0)):10.4;
       g.surveyEye=[p.x+kick*(impulse?.dx||0),p.y-follow+kick*(impulse?.dy||0),ground(p.x,p.y)+g.jump+(g.deckLift||0)+follow*(b.swarm?12.2/13.7:10/10.4)-(b.cabin?.outside===false?.60*(13.7-follow)/10.05:0)+kick*.30];
+      if(b.cabin&&b.swarm&&!range){
+        const lift=BankCabin.clearance(b);
+        if(b.mode!=='ready')g.tilt=.72;
+        if(lift>0){
+          g.tilt+=lift;
+          const dz=follow*12.2/13.7;
+          g.surveyEye[1]+=follow*(1-Math.cos(lift))+dz*Math.sin(lift);
+          g.surveyEye[2]+=follow*Math.sin(lift)-dz*(1-Math.cos(lift));
+        }
+      }
       if(range)range.camera();
       const launch=b.swarm?.launch;
       if(launch&&b.time-launch.time<.115){
         const u=(b.time-launch.time)/.115;
-        const recoil=(launch.scatter?.084:.045)*Math.sin(Math.PI*u)*(1-u);
+        const recoil=shake*(launch.scatter?.084:.045)*Math.sin(Math.PI*u)*(1-u);
         g.surveyEye[0]+=launch.dx*recoil;g.surveyEye[1]+=launch.dy*recoil;
       }
       const cue=b.swarm?.hitCue;
       if(cue){
         const u=clamp((b.time-cue.time)/.18,0,1);
-        const punch=cue.strength*Math.min(1,u*7)*(1-u*u)**3;
+        const punch=shake*cue.strength*Math.min(1,u*7)*(1-u*u)**3;
         const nudge=.154*punch;
         g.lensScale=1+.014*punch;
         g.surveyEye[0]-=cue.dx*nudge;g.surveyEye[1]-=cue.dy*nudge;
@@ -1712,7 +1902,7 @@ const GasDefense=(()=>{
         g.surveyEye[1]+=clamp(origin.y-p.y,-4,4)*.28*pull;
       }
       if(flash&&b.time-flash.t<.28){
-        const f=(b.time-flash.t)/.28,kick=flash.force*Math.sin(Math.PI*Math.sqrt(f))*Math.exp(-2.9*f);
+        const f=(b.time-flash.t)/.28,kick=shake*flash.force*Math.sin(Math.PI*Math.sqrt(f))*Math.exp(-2.9*f);
         g.lensScale*=1+.037*kick;
         g.surveyEye[2]+=.155*kick;
         g.surveyEye[0]-=.088*Math.cos(flash.dir)*kick;
@@ -1728,12 +1918,12 @@ const GasDefense=(()=>{
       }
       if(b.swarm?.slamHit){
         const age=b.time-b.swarm.slamHit.time;
-        if(age<.42)g.surveyEye[2]+=.31*Math.sin(27*age)*Math.exp(-age*7);
+        if(age<.42)g.surveyEye[2]+=shake*.31*Math.sin(27*age)*Math.exp(-age*7);
       }
       const quake=b.swarm?.rupture||b.swarm?.arrival;
       if(quake){
         const dt=b.time-quake.start-(b.swarm.rupture ? .22 : .47);
-        if(dt>=0&&dt<.65)g.surveyEye[2]+=.26*Math.sin(26*dt)*Math.exp(-dt*6);
+        if(dt>=0&&dt<.65)g.surveyEye[2]+=shake*.26*Math.sin(26*dt)*Math.exp(-dt*6);
       }
 
       refresh();
@@ -1741,6 +1931,7 @@ const GasDefense=(()=>{
     if(mission?.saved){
       const defaultCrew=b.swarm.crew;
       Voyage.resumeBattle(b,mission.saved);
+      if(mission.v.journey?.frontier&&!b.front?.gear)b.front=Frontier.field(mission.v,Voyage.port(mission.v));
       if(b.slo){
         SloPatrol.upgradeMap(b);
         b.rules=SloPatrol.rules(patrolLevel,mission.v.contracts?.[0]);
@@ -1749,7 +1940,7 @@ const GasDefense=(()=>{
       b.swarm.crew??=defaultCrew;
       BankEvents.restoreCaches(b);
       if(b.mode!=='ready')deploy(true);
-      if(b.slo&&b.swarm.run?.options)SurfaceHud.open(b,choose);
+      if(b.swarm.run?.options)SurfaceHud.open(b,choose);
     }
     advance(0);
     return {get battle(){return b},timed:!!b.swarm,advance,draw(ctx,w,h){ctx.setTransform(1,0,0,1,0,0);if(range?.fitting.active){range.fitting.draw(ctx,w,h);return}PlanetSurface.render(ctx,b.p,b.g,false,[],empty,home,b.time,w,h,b.kit)},
@@ -1803,5 +1994,5 @@ const GasDefense=(()=>{
         if(k==='h'&&!e.repeat){hideGuide=!hideGuide;refresh()}
         if(k==='e'&&!e.repeat)use()},clear(){keys.clear()}};
   }
-  return {init,start,begin,tick,spawn,pick,drawTerrain,drawIntake,coverEnd,overlay,shieldImpact,dropResource,escapeStep};
+  return {init,start,begin,tick,spawn,pick,drawTerrain,drawIntake,coverEnd,overlay,shieldImpact,dropResource,escapeStep,lossText,breakHint};
 })();

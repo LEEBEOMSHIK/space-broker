@@ -2,6 +2,25 @@
 const PlanetSurface = (() => {
   const tau=Math.PI*2,clamp=(v,lo,hi)=>Math.max(lo,Math.min(hi,v));
   const creek=x=>20+5*Math.sin(x*.065)+2*Math.cos(x*.14);
+  // Load the small geometry catalogue before any collision or GPU caches are built.
+  const geology=typeof SloGeology!=='undefined'?SloGeology:null;
+  function placeStrata(list,name,x,y,z,angle=0,r=1,h=1,fit=false){
+    const [points,tris]=geology[name],c=Math.cos(angle),s=Math.sin(angle);
+    const world=points.map(([a,b,d])=>{
+      const u=x+r*(a*c-b*s),v=y+r*(a*s+b*c);
+      return [u,v,(fit?villageHeight(u,v):z)+h*d];
+    });
+    for(const [id,a,b,c] of tris){
+      const [color,mat]=geology.materials[id];
+      list.push({p:[world[a],world[b],world[c]],color,mat});
+    }
+  }
+  function terrace(x,y){
+    const u=x/4,v=y/4,i=Math.floor(u),j=Math.floor(v),a=u-i,b=v-j;
+    const at=(p,q)=>geology.terrace[((p%12+12)%12)*12+(q%12+12)%12];
+    return (1-Math.max(a,b))*at(i,j)+Math.min(a,b)*at(i+1,j+1)+
+      (a>b?(a-b)*at(i+1,j):(b-a)*at(i,j+1));
+  }
   const fieldLabelRange=8;
   // Visor glyphs are drawn in a 20-unit coordinate space around each reading.
   const tagStyles={
@@ -63,7 +82,7 @@ const PlanetSurface = (() => {
       ctx.fillStyle=ink;ctx.font='11px Consolas,monospace';ctx.textAlign='right';ctx.fillText(distance,boxW-10,16);ctx.textAlign='left';
       if(item.action){
         ctx.fillStyle='#9bb5ad55';ctx.fillRect(37,29,boxW-47,1);
-        ctx.fillStyle=ink;ctx.font='11px "Malgun Gothic",sans-serif';ctx.fillText(item.action,37,39);
+        ctx.fillStyle=ink;ctx.font='11px "Malgun Gothic",sans-serif';ctx.fillText(globalThis.PilotInput?.format?.('field',item.action)??item.action,37,39);
       }
       if(item.fraction<1){ctx.fillStyle=ink;ctx.fillRect(7,boxH-2,(boxW-18)*item.fraction,2)}
       if(item.pick)item.pick.label=[left*unit,top*unit,(left+boxW)*unit,(top+boxH)*unit];
@@ -77,7 +96,8 @@ const PlanetSurface = (() => {
     if(arena)return arena.height(x,y);
     const base=1.5*Math.sin(x*.075)*Math.cos(y*.091)+.9*Math.sin(y*.13+x*.034);
     const side=Math.abs(y-creek(x)),bed=Math.exp(-side*side/12),pad=clamp((Math.hypot(x,y)-8)/13,0,1);
-    const ground=pad*(base*(1-bed)-2.5*bed);
+    const ripple=geology?terrace(x,y)*clamp((side-3)/3,0,1):0;
+    const ground=pad*((base+ripple)*(1-bed)-2.5*bed);
     if(side>4.2)return ground;
     // A low rim contains the water even where the surrounding plain dips below it.
     const rim=side-.17*Math.sin(x*.86)-.085*Math.sin(2.4*x+y);
@@ -86,6 +106,8 @@ const PlanetSurface = (() => {
   }
   const groundColors=[[153,93,81],[158,96,83],[165,105,90],[169,110,94],[175,116,98]];
   const faces=[],props=[],boulders=[];
+  // Keep the actual rock footprint for pedestrians, independent of combat cover.
+  const pedestrianRocks=[];
   const noise=(a,b)=>{const n=Math.sin(a*127.1+b*311.7)*43758.5453;return n-Math.floor(n)};
   const mix=(c,k)=>c.map(t=>Math.round(clamp(t*k,0,255)));
   const skyline=new Image(),soilImage=new Image();
@@ -100,12 +122,15 @@ const PlanetSurface = (() => {
   function bankPatch(a,b,c,emit,level=0){
     const dist=v=>v[1]-creek(v[0]);
     const da=dist(a),db=dist(b),dc=dist(c);
-    if(level===3||Math.min(da,db,dc)>4.2||Math.max(da,db,dc)<-4.2){
+    const low=Math.min(da,db,dc),high=Math.max(da,db,dc);
+    const rimDetail=geology&&level===3&&low<2.95&&high>-2.95&&(low< -1.2||high>1.2);
+    if((level>=3&&!rimDetail)||low>4.2||high< -4.2){
       emit(a,b,c);return;
     }
     function mid(p,q){
       const x=(p[0]+q[0])*.5,y=(p[1]+q[1])*.5;
-      const influence=clamp(4.2-Math.abs(y-creek(x)),0,1);
+      const dist=Math.abs(y-creek(x));
+      const influence=rimDetail?clamp(Math.min(2.95-dist,dist-1.2)*3,0,1):clamp(4.2-dist,0,1);
       return [x,y,(p[2]+q[2])*.5*(1-influence)+height(x,y)*influence];
     }
     const ab=mid(a,b),bc=mid(b,c),ca=mid(c,a);
@@ -196,8 +221,32 @@ const PlanetSurface = (() => {
   }
   for(let x=-74;x<124;x++)waterStrip(faces,x);
   function rock(target,x,y,z,r,h,color,seed){
-    // Preserve the exact cover triangles on the playable bank. Loose stones,
-    // ore beds and streamed terrain can use fractured shoulders and tilted caps.
+    // Fit the replacement to the surveyed footprint. The trace index reads
+    // exactly the triangles submitted here, including the recesses in each bed.
+    if(geology&&target===props&&r>.17){
+      const k=Math.abs(Math.floor(seed)),large=r>.7;
+      let extent=r;
+      if(r>.62){
+        extent=0;
+        for(let i=0;i<7;i++)extent=Math.max(extent,r*(.7+.35*noise(i,seed)));
+      }else if(r>.33){
+        // Smaller tilted stones count for villagers even below the cover cutoff.
+        // Preserve the surveyed envelope, including the offset of the upper ledges.
+        const n=8+Math.floor(noise(seed,16)*4),slope=noise(seed,53)-.5;
+        const beds=[[1,-.31],[.988,.18],[.87,.49],[.903,.54],[.73,.785],[.45,.932]];
+        extent=0;
+        for(let i=0;i<n;i++){
+          const a=i*tau/n+seed+.115*noise(i,seed);
+          beds.forEach(([size,level],row)=>{
+            const q=size*(.81+.183*noise(i,seed+51)+.071*noise(i+seed,row));
+            extent=Math.max(extent,r*Math.hypot(Math.cos(a)*q+level*slope*.54,Math.sin(a)*q+.107*level));
+          });
+        }
+      }
+      const name=large?'stack'+k%6:'chip'+k%3;
+      placeStrata(target,name,x,y,z,seed,extent,h);
+      return;
+    }
     const cover=target===props&&r>.62;
     if(!cover&&target!==outcrops&&r>.33){
       const count=8+Math.floor(noise(seed,16)*4),slope=noise(seed,53)-.5;
@@ -273,7 +322,14 @@ const PlanetSurface = (() => {
     if(Math.hypot(x,y)<12||Math.abs(y-creek(x))<2)continue;
     const size=.14+noise(i,18)**3*1.75;
     const h=size*(.45+noise(i,17));
+    const firstFace=props.length;
     rock(props,x,y,height(x,y),size,h,[109,79,77],i);
+    if(h>.21){
+      let radius=0;
+      for(let j=firstFace;j<props.length;j++)for(const [u,v] of props[j].p)
+        radius=Math.max(radius,Math.hypot(u-x,v-y));
+      pedestrianRocks.push({x,y,r:radius,h});
+    }
     if(size>.62)boulders.push({x,y,r:size*.78,h});
   }
   for(let i=0;i<94;i++){
@@ -284,6 +340,11 @@ const PlanetSurface = (() => {
       if(z< -1.7-r||z> -1.21)continue;
       rock(props,u,y,z,r,r*.75,[94,79,68],i+j);
     }
+  }
+  if(geology)for(let i=0;i<34;i++){
+    const x=-60+i*5.03,side=i%2?1:-1,y=creek(x)+side*(2.52+.91*noise(i,78));
+    const yaw=Math.atan(.325*Math.cos(.065*x)-.28*Math.sin(.14*x));
+    placeStrata(props,'scree'+i%3,x,y,0,yaw,.83+.32*noise(i,51),.85,true);
   }
   // A third-person surveyor assembled in local forward, right and up coordinates.
   function box(list,origin,yaw,x,y,z,l,w,h,color){
@@ -421,7 +482,13 @@ const PlanetSurface = (() => {
       const x=(i+noise(i*19+n,j))*tileSize,y=(j+noise(j*23+n,i+41))*tileSize;
       if((x>=-65&&x<=114&&y>=-63&&y<=63)||Math.abs(y-creek(x))<3)continue;
       const r=.25+noise(i+n,j+27)**3*2.2,h=r*(.6+noise(j,n));
-      rock(polygons,x,y,height(x,y),r,h,[118,88,79],n+j);
+      if(geology){
+        // The patrol keeps cover for every sector resident in memory. Pair
+        // lower-poly Blender slabs here and trace against those same faces.
+        const z=height(x,y),k=Math.abs(n+j);
+        placeStrata(polygons,'chip'+k%3,x,y,z,k,r,h);
+        if(r>.62)placeStrata(polygons,'chip'+(k+1)%3,x,y,z,k+.91,r*.9,h*.59);
+      }else rock(polygons,x,y,height(x,y),r,h,[118,88,79],n+j);
       if(r>.62)rocks.push({x,y,r:r*.78,h});
     }
   }
@@ -457,13 +524,20 @@ const PlanetSurface = (() => {
       }
       if(patrolRocks.has(key))polygons.push(...patrolRocks.get(key));
       else sectorRocks(i,j,polygons,rocks);
-      tiles.set(key,{i,j,polygons,rocks,mesh:SceneGraphics?.build(polygons,reuse.pop())});
+      // Enclose actual vertices, including rocks and water extending across tile seams.
+      let x0=Infinity,y0=Infinity,z0=Infinity,x1=-Infinity,y1=-Infinity,z1=-Infinity;
+      for(const f of polygons)for(const [x,y,z] of f.p){
+        x0=Math.min(x0,x);x1=Math.max(x1,x);y0=Math.min(y0,y);y1=Math.max(y1,y);z0=Math.min(z0,z);z1=Math.max(z1,z);
+      }
+      const center=[(x0+x1)/2,(y0+y1)/2,(z0+z1)/2],radius=Math.hypot(x1-x0,y1-y0,z1-z0)/2+2;
+      tiles.set(key,{i,j,center,radius,polygons,rocks,mesh:SceneGraphics?.build(polygons,reuse.pop())});
     }
     return tiles.values();
   }
   const baseRocks=SceneGraphics?.build(props);
   const clothStates=new WeakMap();
   let gearMesh,kitMesh,kitState='',suitMesh,suitState='',soilPattern;
+  const borerParts=[];
   const villageMeshes=new Map();
   function residentMesh(name,pose,portrait=false){
     if(!villageMeshes.has(name))villageMeshes.set(name,WorldAssets.meshBuffer());
@@ -502,26 +576,31 @@ const PlanetSurface = (() => {
       for(let i=start;i<list.length;i++)list[i].mat=mat;
     };
     const pipe=(a,b,r,color)=>strut(list,at(...a),at(...b),r,color);
-    part(0,0,-.43,2.78,1.31,1.50,frame);
-    part(-.84,0,1.06,1.04,1.18,.28,rail);
-    // Service doors and louvres on the exposed end caps.
-    for(const side of [-1,1]){
-      part(side*1.406,0,-.12,.055,1.22,1.079,rail);
-      part(side*1.447,0,.036,.051,.925,.762,frame);
-      for(let k=0;k<7;k++)part(side*1.485,0,.094+k*.094,.105,.83,.045,k===5?rust:rail);
-      for(const v of [-.56,.56])part(side*1.459,v,-.04,.053,.057,.92,paint);
+    const bay=WorldAssets.placeProp(list,'satellite',x,y,z,yaw);
+    if(!bay){
+      part(0,0,-.43,2.78,1.31,1.50,frame);
+      part(-.84,0,1.06,1.04,1.18,.28,rail);
+      // Service doors and louvres on the exposed end caps.
+      for(const side of [-1,1]){
+        part(side*1.406,0,-.12,.055,1.22,1.079,rail);
+        part(side*1.447,0,.036,.051,.925,.762,frame);
+        for(let k=0;k<7;k++)part(side*1.485,0,.094+k*.094,.105,.83,.045,k===5?rust:rail);
+        for(const v of [-.56,.56])part(side*1.459,v,-.04,.053,.057,.92,paint);
+      }
     }
     for(const side of [-1,1]){
-      for(let k=0;k<5;k++){
-        const u=(k-2)*.552;
-        if(k!==3||side<0)part(u,.676*side,-.05,.505,.12,1.027,k===1?rust:paint);
-        for(const h of [.14,.862])part(u,.748*side,h,.291,.039,.034,frame);
-        part(u,0,1.068,.519,1.21,.064,k===1?rust:paint);
-      }
-      for(const h of [.018,1.014])pipe([-1.45,side*.729,h],[1.46,side*.729,h],.053,rail);
-      for(const u of [-1.387,1.387]){
-        pipe([u,side*.72,-.186],[u,side*.72,1.054],.073,frame);
-        pipe([u*.881,side*.49,.65],[u*1.21,side*1.058,-.22],.047,rust);
+      if(!bay){
+        for(let k=0;k<5;k++){
+          const u=(k-2)*.552;
+          if(k!==3||side<0)part(u,.676*side,-.05,.505,.12,1.027,k===1?rust:paint);
+          for(const h of [.14,.862])part(u,.748*side,h,.291,.039,.034,frame);
+          part(u,0,1.068,.519,1.21,.064,k===1?rust:paint);
+        }
+        for(const h of [.018,1.014])pipe([-1.45,side*.729,h],[1.46,side*.729,h],.053,rail);
+        for(const u of [-1.387,1.387]){
+          pipe([u,side*.72,-.186],[u,side*.72,1.054],.073,frame);
+          pipe([u*.881,side*.49,.65],[u*1.21,side*1.058,-.22],.047,rust);
+        }
       }
       // One sheared panel droops farther than the intact wing.
       const wing=(u,t,h=0)=>at(u+.08*t,side*(.93+t*2.53),.776-t*(side>0?.66:.31)+u*t*.132+h);
@@ -635,11 +714,17 @@ const PlanetSurface = (() => {
     const fin=[[.19,side*.24,.12],[.47,side*.22,.12],[.55,side*.24,.44],[.44,side*.24,.42]];
     droneFaces.push({p:fin,color:edge},{p:fin.slice().reverse(),color:edge});
   }
-  rock(oreFaces,0,0,0,1.18,.84,[96,89,78],5);
+  if(geology)placeStrata(oreFaces,'veinBed',0,0,0);
+  else rock(oreFaces,0,0,0,1.18,.84,[96,89,78],5);
   const bedrock=oreFaces.slice();
   const crystalParts=[];
   for(let j=0;j<9;j++){
     const start=oreFaces.length;
+    if(geology){
+      placeStrata(oreFaces,'spire'+j,0,0,0);
+      crystalParts.push(oreFaces.slice(start));
+      continue;
+    }
     const a=j*2.4,x=.65*Math.cos(a),y=.53*Math.sin(a),h=.42+.66*noise(3,j),ring=[],rim=[];
     const width=.22+.14*noise(21,j),lean=.12+.32*noise(j,23);
     for(let i=0;i<5;i++){
@@ -665,7 +750,8 @@ const PlanetSurface = (() => {
   const uploadDrone=WorldAssets.meshBuffer(),uploadWreck=WorldAssets.meshBuffer();
   function droneModel(alive){
     const body=WorldAssets.get('drone','body');
-    return alive?(body||droneFaces):(WorldAssets.get('drone','wreck')||body||wreckFaces);
+    return alive?(body||WorldAssets.get('props','drone')||droneFaces):
+      (WorldAssets.get('drone','wreck')||body||WorldAssets.get('props','droneDown')||wreckFaces);
   }
   const oreMesh=SceneGraphics?.build(oreFaces);
   const bedrockMesh=SceneGraphics?.build(bedrock);
@@ -694,10 +780,12 @@ const PlanetSurface = (() => {
     draw(-1,[t.x,t.y,ground-.32],.79,0,0);
     for(let i=0;i<crystalParts.length;i++){
       const angle=i*2.4,age=Math.max(0,t.cut.age-i*.009),fall=Math.min(1,age/(.54+.03*(i%4)));
-      const travel=(.38+.16*(i%4))*Math.sin(fall*Math.PI/2);
-      const lift=(.65+.14*(i%3))*4*fall*(1-fall);
-      const pos=[t.x+Math.cos(angle)*travel,t.y+Math.sin(angle)*travel,ground+lift+.12*fall];
-      draw(i,pos,1-.60*fall,fall*(i%2?.83:-.83),fall*Math.sin(angle)*.62);
+      const travel=(.73+.18*(i%4))*fall*(2-fall);
+      const lift=(.37+.12*(i%3))*4*fall*(1-fall);
+      const x=t.x+Math.cos(angle)*travel,y=t.y+Math.sin(angle)*travel;
+      const bounce=clamp((age-.54-.03*(i%4))/.16,0,1);
+      const z=ground+lift+fall*(height(x,y)-ground+.035)+.23*bounce*(1-bounce);
+      draw(i,[x,y,z],1-.70*fall*fall,fall*(i%2?1.05:-.98),fall*Math.sin(angle)*.62);
     }
   }
   function targetPose(t){
@@ -727,7 +815,7 @@ const PlanetSurface = (() => {
     if(arena)return !arena.blocks.some(blocked);
     return !boulders.some(blocked)&&!tiles.get(Math.floor(x/tileSize)+','+Math.floor(y/tileSize))?.rocks.some(blocked);
   }
-  function walk(g,p,dt,forward,side,run,home,footing=1,village=false,impact=null){
+  function walk(g,p,dt,forward,side,run,home,footing=1,village=false,impact=null,residents=null){
     const n=Math.max(1,Math.hypot(forward,side)),speed=(run?8:4.8)*footing,c=Math.cos(g.yaw),s=Math.sin(g.yaw);
     const uphill=(height(p.x+(forward*c-side*s)/n,p.y+(forward*s+side*c)/n)-height(p.x,p.y));
     const strideSpeed=speed/(1+Math.max(0,uphill)*1.7);
@@ -736,7 +824,8 @@ const PlanetSurface = (() => {
     const x=p.x+g.vx*dt,y=p.y+g.vy*dt;
     function clear(x,y){
       if(hullRadius(x,y,home)<1)return false;
-      if(village&&RiverVillage.occupied(x,y,.25))return false;
+      if(residents&&SloSettlement.blocksPilot(p,{x,y},residents))return false;
+      if(village==='camp'?SloSettlement.occupied(x,y,.26):village&&RiverVillage.occupied(x,y,.25))return false;
       return walkable(x,y,g.jump);
     }
     const prevX=p.x,prevY=p.y;
@@ -764,7 +853,7 @@ const PlanetSurface = (() => {
   }
   function solidRock(x,y,padding){return (arena?.blocks||boulders).some(b=>b.h>.56&&Math.hypot(x-b.x,y-b.y)<b.r+padding)}
   function unsafeLanding(x,y,village=false){
-    if(village&&(RiverVillage.occupied(x,y,3.6)||Math.hypot(x-RiverVillage.market.x,y-RiverVillage.market.y)<6.4))return true;
+    if(village==='camp'?SloSettlement.occupied(x,y,5.7):village&&(RiverVillage.occupied(x,y,3.6)||Math.hypot(x-RiverVillage.market.x,y-RiverVillage.market.y)<6.4))return true;
     const slope=Math.hypot(height(x+.5,y)-height(x-.5,y),height(x,y+.5)-height(x,y-.5));
     return slope>.28||Math.abs(y-creek(x))<3||boulders.some(b=>Math.hypot(x-b.x,y-b.y)<b.r+3.4)||
       Math.hypot(x-36,y+6)<5||Math.hypot(x-51,y-14)<4;
@@ -781,7 +870,7 @@ const PlanetSurface = (() => {
     const angle=exitToward?Math.atan2(exitToward.y-home.y,exitToward.x-home.x):(home.pose?.heading||0)+Math.atan2(8.5,-5.5);
     for(let i=0;i<12;i++){
       const a=angle+i*tau/12,x=home.x+9*Math.cos(a),y=home.y+9*Math.sin(a);
-      if((!village||!RiverVillage.occupied(x,y,.3))&&walkable(x,y)&&!boulders.some(b=>Math.hypot(x-b.x,y-b.y)<b.r+.3))return {x,y};
+      if((village==='camp'?!SloSettlement.occupied(x,y,.3):!village||!RiverVillage.occupied(x,y,.3))&&walkable(x,y)&&!boulders.some(b=>Math.hypot(x-b.x,y-b.y)<b.r+.3))return {x,y};
     }
     return {x:home.x-5.5,y:home.y+8.5};
   }
@@ -996,6 +1085,7 @@ const PlanetSurface = (() => {
     };
   }
   function render(ctx,p,g,landing,sites,items,home,time,w,h,kit,orbitFrame=null,pilot=null){
+    WorldAssets.prepareFrontier();
     const contacts=[];
     const separateHull=!!orbitFrame;
     const air=landing?clamp((g.alt-40)/240,0,1):0;
@@ -1014,6 +1104,10 @@ const PlanetSurface = (() => {
     const extraHeight=landing?Lander.altitude(g.alt)-g.alt:0;
     let eyeZ=landing?Math.max(height(eyeX,eyeY)+1.3,(g.worldZ??height(p.x,p.y)+g.alt)+extraHeight+clamp((g.camZ??g.worldZ)-g.worldZ,-1.3,1.3)+2.25+follow*Math.tan(tilt)):Math.max(height(eyeX,eyeY)+.48,height(p.x,p.y)+g.jump+(first?1.60:1.33+.58*clamp((follow-1.35)/2.9,0,1)-.65*framing)+follow*Math.sin(tilt));
     let focus=h*.9*(g.lensScale??1),front=[cy*ct,sy*ct,-st],right=[-sy,cy,0],up=[cy*st,sy*st,ct];
+    // Sight along the left side of the reduction box, clear of the motor.
+    if(first&&(kit?.tool===2||kit?.tool===3)&&typeof SloBorer!=='undefined'){
+      eyeX+=.165*sy-.068*cy;eyeY-=.165*cy+.068*sy;
+    }
     if(g.surveyEye)[eyeX,eyeY,eyeZ]=g.surveyEye;
     if(first&&kit?.tool===1&&kit.ranged==='lance')focus*=1.85;
     const mid=h*.5,dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
@@ -1157,19 +1251,47 @@ const PlanetSurface = (() => {
     if(sceneryRevision!==WorldAssets.revision){
       sceneryRevision=WorldAssets.revision;villageScenery=null;kitState='';
     }
-    const state=(home.remote?'remote':kit?'field':'approach')+(kit?.region?.ventK??'')+sites.map(site=>[site.id,site.port,site.x,items.has(site.id)].join(':')).join(',');
+    const state=(home.remote?'remote':kit?'field':'approach')+(kit?.region?.ventK??'')+sites.map(site=>[site.id,site.port,site.name||site.x,site.abandoned,site.ruined,site.read,items.has(site.id),site.camp?.online].join(':')).join(',');
     const detail=[];
     const atVillage=sites.some(site=>site.port==='slo');
-    const villageInView=atVillage&&Math.hypot(eyeX-29,eyeY-14)<85&&(!landing||g.alt<70&&inFrame([29,14,2],26));
+    const camp=sites.find(s=>s.camp)?.camp;
+    const inhabitants=camp?(time,h,submit,pose)=>RiverVillage.campLife(time,h,submit,pose,camp.people,camp.lift):atVillage&&RiverVillage.life;
+    const villageInView=atVillage&&!sites.some(s=>s.abandoned)&&Math.hypot(eyeX-29,eyeY-14)<85&&(!landing||g.alt<70&&inFrame([29,14,2],26));
     if(gpu&&landing&&atVillage&&!villageInView&&approachModels?.length!==0)prepareApproachModels();
     if(!arena&&(!gpu||state!==kitState||!kitMesh)){
+    if(camp)RiverVillage.camp(detail,villageHeight,box,camp.online);
     buildVent(detail,FieldKit.vent,kit?.region);
     for(const site of sites){
       const {x,y,id}=site,z=height(x,y);
-      if(id==='merchant'){
+      if(site.ruined){
+        RiverVillage.ruins(detail,villageHeight,box);
+      }else if(site.relic){
+        if(WorldAssets.placeProp(detail,site.relic,x,y,z)){
+          WorldAssets.placeProp(detail,site.read?'dataRead':'dataLive',x,y,z);
+          continue;
+        }
+        const part=(...args)=>box(detail,[x,y,z],0,...args);
+        const signal=site.read?[88,112,111]:[72,249,230];
+        const relay=site.relic==='relay';
+        part(0,0,-.35,.88,1.26,1.28,[44,54,65]);
+        part(0,0,.92,.91,1.33,.11,[187,117,66]);
+        part(.45,0,.32,.025,.91,.46,[17,33,42]);
+        for(let k=0;k<4;k++)part(.48,-.32+k*.06,.38+k*.087,.02,.22+k*.12,.029,signal);
+        for(const sign of [-1,1]){
+          part(.46,.56*sign,.1,.07,.06,.75,signal);
+          part(-.33,.56*sign,.96,.065,.056,relay?1.05+sign*.25:.15,[88,88,77]);
+        }
+        if(relay){
+          part(-.33,0,1.75,.14,1.25,.095,[144,93,64]);
+          part(-.33,-.56,1.94,.095,.095,.23,signal);
+        }else for(let n=0;n<6;n++)part(0,n*.18-.45,1.03,.75,.115,.12,[111,146,149]);
+      }else if(id==='merchant'){
         const counter=WorldAssets.get('buildings','counter');
         if(counter)WorldAssets.place(detail,counter,x,y,z);
         else if(site.port==='slo')RiverVillage.counter(detail,villageHeight,box,x,y,z);
+        else if(WorldAssets.placeProp(detail,site.port==='neve'?'roofNeve':'roofTal',x,y,z)){
+          WorldAssets.placeProp(detail,'ledger',x+.55,y,z+.035);
+        }
         else{
           const part=(...args)=>box(detail,[x,y,z],0,...args);
           part(0,0,-.1,3.6,3.5,.16,[107,101,83]);
@@ -1179,6 +1301,16 @@ const PlanetSurface = (() => {
           part(.55,0,.88,.72,2.1,.09,[194,163,107]);
         }
         if(site.port==='slo'){
+          if(site.abandoned){
+            const shutter=(...args)=>box(detail,[x,y,z],0,...args);
+            shutter(.35,0,1.19,.12,2.78,2.35,[38,49,61]);
+            for(let i=0;i<13;i++)shutter(.43,0,.16+i*.175,.06,2.76,.13,[67,78,86]);
+            for(const sign of [-1,1]){
+              shutter(.48,sign*1.3,1.2,.1,.12,2.4,[29,34,41]);
+              shutter(.55,sign*1.3,1.58,.06,.08,.52,[255,89,44]);
+            }
+            shutter(.48,0,1.57,.06,2.48,.13,[242,154,54]);
+          }
           if(!villageScenery){
             villageScenery=[];
             RiverVillage.build(villageScenery,villageHeight,box,riverLevel);
@@ -1188,6 +1320,7 @@ const PlanetSurface = (() => {
       }else if(id==='wreck'){
         wreckage(detail,x,y,z);
       }else if(id==='water'){
+        if(WorldAssets.placeProp(detail,'surveyMast',x,y,z))continue;
         const mast=(...args)=>box(detail,[x,y,z],0,...args);
         const level=Math.max(riverLevel,z);
         for(let k=0;k<3;k++){
@@ -1208,6 +1341,7 @@ const PlanetSurface = (() => {
         else for(let n=0;n<6;n++){
           const a=n*2.4,u=x+Math.cos(a)*.66,v=y+Math.sin(a)*.52;
           const r=.13+.31*noise(723,n);
+          if(WorldAssets.placeProp(detail,n%2?'rawStone':'rawMineral',u,v,villageHeight(u,v),a,r))continue;
           rock(detail,u,v,villageHeight(u,v),r,r*(.54+.51*noise(n,41)),n%2?[162,144,122]:[74,152,146],n+3);
         }
       }
@@ -1223,14 +1357,16 @@ const PlanetSurface = (() => {
       const eye=[eyeX,eyeY,eyeZ];
       const scale=ctx.getTransform().a;
       const actors=[],shadows=[];
-      if(villageInView)RiverVillage.life(time,villageHeight,(name,pos,size,pitch,yaw,roll=0,owner)=>{
+      if(villageInView||camp)inhabitants(time,villageHeight,(name,pos,size,pitch,yaw,roll=0,owner)=>{
         if(!landing||inFrame(pos,3*Math.max(...size)))actors.push([name,pos,size,pitch,yaw,roll,owner]);
-        if(name==='carrier'||name==='buyer'||name==='vendor')shadows.push(pos[0],pos[1]);
+        if(camp?['heru','carrier','ruan'].includes(name):['carrier','buyer','vendor'].includes(name))shadows.push(pos[0],pos[1]);
       },g.ruanExpression);
       SceneGraphics.start(Math.round(w*scale),Math.round(h*scale),eye,right,up,front,[2*focus/w,2*focus/h],false,time,home.remote?[-10000,-10000,0]:[shipX,shipY,landing?g.alt:0],landing||home.remote?[-1000,-1000,0]:[p.x,p.y,g.jump]);
+      if(camp&&!landing&&!kit)SceneGraphics.surfaceClimate?.('neve');
       if(kit&&!landing){
         SceneGraphics.surfaceClimate?.(kit.region===FieldEnvironment.regions.neve?'neve':kit.region===FieldEnvironment.regions.tal?'tal':'slo');
         SceneGraphics.droneShadows(kit.targets);
+        if(geology&&!arena)SceneGraphics.rockShadows?.(boulders,p,kit.targets);
       }
       if(!landing&&g.gasBattle?.swarm&&(kit?.tool===0||kit?.tool===1&&g.crewStep)&&!g.jump)
         SceneGraphics.bootShadows?.(Surveyor.bootShadows(g,kit));
@@ -1244,11 +1380,11 @@ const PlanetSurface = (() => {
       if(g.waterWake)SceneGraphics.waterWake(g.waterWake.x,g.waterWake.y,g.waterWake.strength);
       else if(!landing&&height(p.x,p.y)+g.jump< -1.58)SceneGraphics.waterWake(p.x,p.y,Math.min(1,g.speed*.42));
       if(g.gasBattle?.cabin)SceneGraphics.cabinLighting(p.x,p.y,g.gasBattle.cabin.slide);
-      if(villageInView)SceneGraphics.villageShadows(shadows);
+      if(villageInView||camp)SceneGraphics.villageShadows(shadows,camp?.footprints);
       if(landing&&eyeZ<5000)SceneGraphics.draw(valleyMesh);
       if(arena){arena.mesh??=SceneGraphics.build(arena.faces);SceneGraphics.draw(arena.mesh)}
       else if(landing)SceneGraphics.draw(groundMesh);
-      else {for(const tile of groundTiles)SceneGraphics.draw(tile.mesh);SceneGraphics.draw(baseRocks)}
+      else {for(const tile of groundTiles)if(!g.gasBattle||inFrame(tile.center,tile.radius))SceneGraphics.draw(tile.mesh);SceneGraphics.draw(baseRocks)}
       if(!arena)SceneGraphics.draw(kitMesh);
       let drawEnemies;
       const drawLens=battle=>{
@@ -1262,7 +1398,7 @@ const PlanetSurface = (() => {
         // Keep the dust behind targets, the gravitational lens behind the pilot.
         const major=battle.swarm?.crew?.major;
         if(major&&major!=='well')SceneGraphics.battleAir?.(battle,eye,right,up,front,focus*scale,transform,height);
-        drawEnemies=GasForms.draw(battle,undefined,locator?.fades||!!locator);
+        drawEnemies=GasForms.draw(battle,undefined,locator?.fades||!!locator,inFrame);
         if(!locator)drawLens(battle);
       }
       if(g.trike)SloTrike.render(g.trike);
@@ -1298,7 +1434,7 @@ const PlanetSurface = (() => {
         SceneGraphics.draw(mesh,xyz,[size,size,size],pitch,bank,yaw,light);
       }
       if(!landing&&!g.conversation&&!g.trike?.riding){
-        const captured=!first&&!kit?.fx&&typeof SloSprint!=='undefined'&&SloSprint.player(g);
+        const captured=!first&&!g.crewStep&&!kit?.fx&&typeof SloSprint!=='undefined'&&SloSprint.player(g);
         const yaw=kit?.fx?.yaw??(first?g.yaw:g.facing+(captured?captured.offset*captured.blend:0));
         const pose=[first,Math.round(g.stride*5),Math.round(g.speed*2),Math.round((kit?.fx?.pitch??kit?.aimPitch??g.tilt)*36),g.jump>.03,kit?.tool,kit?.meleeId,kit?.fx?.variant,kit?.coil,kit?.heavySelected,kit?.ranged,Math.round((kit?.fx?.life||0)*(kit?.fx?.tool===0?120:45)),Math.round(Math.min(kit?.fx?.contactAge||0,.20)*45),kit?.fx?.bites,kit?.fx?.socketTarget?.map(v=>Math.round(v*40)).join('/')].join(',');
         const battle=g.gasBattle;
@@ -1307,8 +1443,8 @@ const PlanetSurface = (() => {
         const stance=battle?.swarm&&battle.mode==='combat'&&kit?.tool===1
           ?[Math.round(((g.footYaw??g.facing)-g.facing)*32),Math.round((g.lookLead||0)*32),
             Math.round(Math.cos(g.facing)*g.vx+Math.sin(g.facing)*g.vy),Math.round(-Math.sin(g.facing)*g.vx+Math.cos(g.facing)*g.vy)].join('/'):'';
-        const guard=battle?.swarm&&(battle.swarm.crew||kit?.tool===0)?(g.crewStep?battle.time:Math.floor(battle.time*30)):'';
-        const suitKey=[typeof SuitLayers!=='undefined'?SuitLayers.stage:0,Surveyor.assetRevision,battle?.swarm?.crew?.major,pose,response,stance,guard,kit?.fx?.previous??battle?.practice?.previous,kit?.tool===3?kit.module:'',kit?.mods?.thermal,kit?.mods?.pressure,Surveyor.instrumentState(kit)].join('|');
+        const guard=g.fieldCrew&&!first?time:battle?.swarm&&(battle.swarm.crew||kit?.tool===0)?(g.crewStep?battle.time:Math.floor(battle.time*30)):'';
+        const suitKey=[typeof SuitLayers!=='undefined'?SuitLayers.stage:0,Surveyor.assetRevision,battle?.swarm?.crew?.major??g.fieldCrew?.major,pose,response,stance,guard,kit?.fx?.previous??battle?.practice?.previous,kit?.tool===3?kit.module:'',kit?.mods?.thermal,kit?.mods?.pressure,Surveyor.instrumentState(kit)].join('|');
         const origin=[p.x,p.y,height(p.x,p.y)+g.jump+(g.deckLift||0)];
         let cloth;
         if(!first&&typeof SuitCloth!=='undefined'&&typeof SloEVA!=='undefined'&&SloEVA.ready){
@@ -1324,7 +1460,7 @@ const PlanetSurface = (() => {
           if(cloth)cloth.time=time;
           const suit=[];suit.eva=[];
           // Aim, jump, hit and melee poses own their foot placement.
-          const freeStep=cloth&&(captured||g.speed>.01)&&g.footPhase!=null&&g.jump<.01&&
+          const freeStep=cloth&&!g.crewStep&&(captured||g.speed>.01)&&g.footPhase!=null&&g.jump<.01&&
             !kit?.fx&&!battle?.swarm&&response==='rest'&&!g.crawler&&!g.surfaceProbe;
           let surfaceStep=freeStep?SloStride.pose(g.footPhase,clamp(g.speed/4.8,0,1),clamp((g.speed-4.8)/3.2,0,1)):null;
           if(surfaceStep&&captured){
@@ -1340,9 +1476,10 @@ const PlanetSurface = (() => {
             });
             surfaceStep={...surfaceStep,feet};
           }
-          Surveyor.model(suit,[0,0,0],{...g,surfaceStep,clock:time,fabricMotion:{origin,yaw},cloth:cloth?.solver.begin(time,SuitLayers.stage,origin,yaw),
+          borerParts.length=0;
+          Surveyor.model(suit,[0,0,0],{...g,borerParts,surfaceStep,clock:time,fabricMotion:{origin,yaw},cloth:cloth?.solver.begin(time,SuitLayers.stage,origin,yaw),
             airborne:g.jump>.03,jump:0},kit,first,0);
-          suitMesh=SceneGraphics.build(suit,suitMesh);suitState=suitKey;
+          suitMesh=SceneGraphics.build(suit,suitMesh,null,!!battle?.swarm);suitState=suitKey;
         }
         else if(cloth)cloth.solver.sleep(time);
         if(!first)drawReplays(g,kit);
@@ -1360,6 +1497,18 @@ const PlanetSurface = (() => {
             if(q[2]>.25)suitGlow(ctx,battle,w,h,screen(q),focus/q[2],id,age);
           }
         }else SceneGraphics.draw(suitMesh,origin,[1,1,1],0,0,yaw);
+        if(borerParts.length)SloBorer.draw(borerParts,origin,yaw,kit.fx);
+        if(kit?.tool===3&&kit.module==='water'&&kit.intake&&kit.valve>0){
+          const head=borerParts.find(part=>part.pressure?.module==='siphon');
+          if(head){
+            const c=Math.cos(yaw),s=Math.sin(yaw);
+            const [x,y,z]=head.at(head.pressure.nozzle);
+            const [dx,dy,dz]=head.at(1).map((v,i)=>v-head.at(0)[i]);
+            SloBorer.drawHose([origin[0]+c*x-s*y,origin[1]+s*x+c*y,origin[2]+z],
+              [c*dx-s*dy,s*dx+c*dy,dz],[kit.intake.x,kit.intake.y,-1.7],kit.pumpTime,
+              Math.min(1,kit.valve*1.8));
+          }
+        }
         if(locator){
           const tint=(mode==='tint'||locator.bossMask)?captureOcclusion(w,h,locator):null;
           ctx.drawImage(SceneGraphics.canvas,0,0,w,h);
@@ -1389,7 +1538,7 @@ const PlanetSurface = (() => {
       }
       ctx.drawImage(SceneGraphics.canvas,0,0,w,h);
     }else{
-    if(villageInView)RiverVillage.life(time,villageHeight,(name,pos,size,pitch,yaw,roll=0)=>{
+    if(villageInView||camp)inhabitants(time,villageHeight,(name,pos,size,pitch,yaw,roll=0)=>{
       const c=Math.cos(yaw),s=Math.sin(yaw),cp=Math.cos(pitch),sp=Math.sin(pitch),cr=Math.cos(roll),sr=Math.sin(roll);
       for(const face of RiverVillage.model(name,g.ruanExpression))submit({...face,p:face.p.map(([a,b,h])=>{
         const up=b*size[1]*sr+h*size[2]*cr,r=b*size[1]*cr-h*size[2]*sr,f=a*size[0]*cp-up*sp;
@@ -1468,8 +1617,24 @@ const PlanetSurface = (() => {
       if(!first)GasDefense.shieldImpact(ctx,g.gasBattle,battlePoint);
       return;
     }
-    if(g.conversation)return;
     const project=v=>{const q=transform(v);return q[2]>.3?screen(q):null};
+    function ambientLine(){
+      const speaker=camp?.people.find(a=>a.speech);
+      if(!speaker||!kit||landing||Math.hypot(p.x-speaker.x,p.y-speaker.y)>13)return;
+      const {x,y,speech}=speaker,anchor=project([x,y,villageHeight(x,y)+1.8]);
+      if(!anchor||anchor[0]<0||anchor[0]>w||anchor[1]<0||anchor[1]>h)return;
+      ctx.save();
+      ctx.font='600 16px "Malgun Gothic", sans-serif';
+      ctx.textBaseline='middle';ctx.textAlign='center';
+      const width=ctx.measureText(speech).width+32;
+      const cx=clamp(anchor[0],width/2+8,w-width/2-8),cy=Math.max(44,anchor[1]-21);
+      ctx.fillStyle='rgba(6,21,32,.95)';ctx.strokeStyle=speaker.name==='heru'?'#ffc785':'#89e2d2';
+      ctx.beginPath();ctx.roundRect(cx-width/2,cy-17,width,34,10);ctx.fill();ctx.stroke();
+      ctx.beginPath();ctx.moveTo(cx-5,cy+17);ctx.lineTo(cx+5,cy+17);ctx.lineTo(cx,cy+24);
+      ctx.fillStyle=ctx.strokeStyle;ctx.fill();
+      ctx.fillStyle='#f6f8ef';ctx.fillText(speech,cx,cy+1);ctx.restore();
+    }
+    if(g.conversation){ambientLine();return}
     function line3(a,b,color,width){
       const u=project(a),v=project(b);if(!u||!v)return;
       ctx.beginPath();ctx.moveTo(...u);ctx.lineTo(...v);ctx.strokeStyle=color;ctx.lineWidth=width;ctx.stroke();
@@ -1596,16 +1761,17 @@ const PlanetSurface = (() => {
         if(!q||!clearSight([eyeX,eyeY,eyeZ],[source.x,source.y,z+.55],home))continue;
         const pick={t:source,x:q[0]/w,y:q[1]/h,r:clamp(.7*focus/transform(world)[2],10,65),width:w,height:h};
         kit.picks.push(pick);
-        if(framing>.4&&kit.flow)continue;
+        if(kit.flow||kit.tool===2&&(kit.focus?.kind==='ore'||kit.fx?.vein))continue;
         const cryo=source.kind==='water'&&kit.region.liquidK<120;
         contacts.push({kind:source.kind,name:cryo?'극저온 수로':source.name,x:q[0],y:q[1],distance:d,pick,
-          action:d<=FieldKit.tools[3].range?'길게 눌러 '+(source.kind==='water'?'액체 채취':'포집'):''});
+          action:d>FieldKit.tools[3].range?'':typeof Origin!=='undefined'&&Origin.settings.autoGather?
+            Origin.t(source.kind==='water'?'gatherWater':'gatherGas'):'길게 눌러 '+(source.kind==='water'?'액체 채취':'포집')});
       }
       if(collecting){
         const water=kit.module==='water';
         const facing=first?g.yaw:g.facing,c=Math.cos(facing),s=Math.sin(facing);
         const end=kit.intake.ambient?[nozzle[0]+.65*c,nozzle[1]+.65*s,nozzle[2]+.1]:[kit.intake.x,kit.intake.y,water?-1.68:ventZ];
-        if(water){
+        if(water&&(!gpu||!borerParts.some(part=>part.pressure?.module==='siphon'))){
           const hose=u=>nozzle.map((v,j)=>v+(end[j]-v)*u-(j===2?.26*Math.sin(Math.PI*u):0));
           const thick=clamp(.055*focus/Math.max(.4,transform(end)[2]),3,14);
           for(let i=0;i<12;i++){
@@ -1634,6 +1800,8 @@ const PlanetSurface = (() => {
           if(visible&&nearFace&&clearSight([eyeX,eyeY,eyeZ],end,home)){
             if(!broken)for(const crack of cracks){
               for(let i=1;i<crack.length;i++){
+                // Never bridge two separate faces through open air or the bit.
+                if(Math.hypot(...crack[i].map((v,k)=>v-crack[i-1][k]))>.185)break;
                 line3(crack[i-1],crack[i],'#1c3532',2.7);
                 line3(crack[i-1],crack[i],age<.15?'#ffdf97':'#85bdac',.85);
               }
@@ -1646,22 +1814,36 @@ const PlanetSurface = (() => {
               // Slow mineral chips tumble outward, finer cutting sparks travel faster.
               const contact=kit.fx?.vein===t&&!kit.fx.released&&!broken;
               const run=contact?kit.fx.runTime:age;
-              for(let j=0;j<(broken?34:16);j++){
-                const offset=j*.014,particleAge=broken?age:(run-offset)%.26;
+              if(contact||broken&&age<.16){
+                const r=clamp(focus/depth*(broken?.54:.24)*(1+.16*Math.sin(run*65)),4,106);
+                const glow=ctx.createRadialGradient(...visible,0,...visible,r);
+                glow.addColorStop(0,'#fffbe6');glow.addColorStop(.15,'#ffd981cb');
+                glow.addColorStop(.43,'#ffae462e');glow.addColorStop(1,'#ff9a3200');
+                ctx.fillStyle=glow;ctx.fillRect(visible[0]-r,visible[1]-r,2*r,2*r);
+              }
+              for(let j=0;j<(broken?52:26);j++){
+                const offset=j*.009,particleAge=broken?age:(run-offset)%.26;
                 if(particleAge<0)continue;
                 const batch=broken?bites:Math.floor((run-offset)/.26);
-                const a=yaw+Math.PI+(noise(j,batch)-.5)*3.8,v=(.6+2.7*noise(batch,j))*(broken?1.65:1);
-                const lift=1.1+2.3*noise(j+7,batch),x=end[0]+Math.cos(a)*v*particleAge,y=end[1]+Math.sin(a)*v*particleAge;
+                // Eject swarf tangentially from the two moving flutes, using
+                // the angle at emission so a chip does not orbit after release.
+                const phase=(kit.drillAngle||0)-particleAge*(kit.drillSpeed||0)+j*Math.PI;
+                const spin=contact?Math.sin(phase):0;
+                const a=yaw+Math.PI+(noise(j,batch)-.5)*(contact?1.8:3.8)+spin*1.18;
+                const v=(.6+2.7*noise(batch,j))*(broken?1.65:1);
+                const lift=contact?.55+1.35*noise(j+7,batch)+1.86*Math.cos(phase):1.1+2.3*noise(j+7,batch);
+                const x=end[0]+Math.cos(a)*v*particleAge,y=end[1]+Math.sin(a)*v*particleAge;
                 const z=Math.max(height(x,y)+.035,end[2]+lift*particleAge-5.5*particleAge*particleAge);
                 const pos=project([x,y,z]);if(!pos)continue;
                 if(j%3===0&&particleAge<.15){
-                  line3([x,y,z],[x+.10*Math.cos(a),y+.10*Math.sin(a),z+.055],'#ffe2a4',1.7);
+                  const streak=.026+.056*v;
+                  line3([x,y,z],[x+streak*Math.cos(a),y+streak*Math.sin(a),z+(lift-11*particleAge)*.048],'#ffe2a4',1.55);
                 }else{
-                  const r=clamp((broken?.078:.047)*focus/depth*(.5+noise(8,j)),1.2,14);
+                  const r=clamp((broken?.049:.026)*focus/depth*(.5+noise(8,j)),1.2,14);
                   ctx.save();ctx.translate(...pos);ctx.rotate(j+particleAge*(6+j%7));
-                  ctx.fillStyle=j%3?'#659f91':'#b79671';ctx.beginPath();ctx.moveTo(-r,-r*.30);
+                  ctx.fillStyle=['#d88444','#206065','#55c2ab','#403e42'][j%4];ctx.beginPath();ctx.moveTo(-r,-r*.30);
                   ctx.lineTo(r*.25,-r*.75);ctx.lineTo(r,r*.22);ctx.lineTo(-r*.33,r*.58);ctx.closePath();ctx.fill();
-                  ctx.fillStyle='#b9ddbb';ctx.beginPath();ctx.moveTo(-r,-r*.30);ctx.lineTo(r*.25,-r*.75);ctx.lineTo(0,0);ctx.fill();ctx.restore();
+                  ctx.fillStyle=j%4?'#c5fff0':'#ffe6aa';ctx.beginPath();ctx.moveTo(-r,-r*.30);ctx.lineTo(r*.25,-r*.75);ctx.lineTo(0,0);ctx.fill();ctx.restore();
                 }
               }
               for(let j=0;j<5;j++){
@@ -1770,11 +1952,12 @@ const PlanetSurface = (() => {
         const d=FieldKit.distance(p,g,t);
         const pick={t,x:x/w,y:y/h,r,width:w,height:h};
         kit.picks.push(pick);
+        if(ore&&kit.fx?.vein===t&&!kit.fx.released)continue;
         if(Math.hypot(t.x-p.x,t.y-p.y)>fieldLabelRange&&!(kit.rangeTrial&&kit.focus===t))continue;
         contacts.push({kind:t.kind,name:t.name,x,y,distance:d,pick,fraction:t.hp/t.max,
-          action:ore&&d<=FieldKit.tools[2].range?'길게 눌러 채굴':t.charge>0?'방전 준비':kit.rangeTrial?(t.alert?'경계 중':'순찰 중'):''});
+          action:ore&&d<=FieldKit.tools[2].range?(typeof Origin!=='undefined'&&Origin.settings.autoGather?Origin.t('gatherOre'):'길게 눌러 채굴'):t.charge>0?'방전 준비':kit.rangeTrial?(t.alert?'경계 중':'순찰 중'):''});
         const col=t.flash?'#fff4b3':t.kind==='ore'?'#91f0d8':t.charge>0?'#ff7054':'#ffc4a3';
-        if(kit.focus===t){ctx.strokeStyle=col;ctx.lineWidth=1.5;ctx.beginPath();ctx.arc(x,y,r*.7,0,tau);ctx.stroke()}
+        if(!ore&&kit.focus===t){ctx.strokeStyle=col;ctx.lineWidth=1.5;ctx.beginPath();ctx.arc(x,y,r*.7,0,tau);ctx.stroke()}
       }
       const fx=kit.fx;
       if(fx?.tool===0){
@@ -1807,18 +1990,18 @@ const PlanetSurface = (() => {
       if(kit.danger>0){ctx.strokeStyle='rgba(255,108,79,'+kit.danger*2+')';ctx.lineWidth=10;ctx.strokeRect(0,0,w,h)}
       ctx.restore();
     }
-    const labels=landing?(g.target&&g.alt<80&&Math.hypot(p.x-g.target.x,p.y-g.target.y)>9?[{...g.target,label:'내 표식'}]:[]):[...sites.filter(s=>!items.has(s.id)&&!(kit&&s.id==='ore')),{...home,label:'탐사선'}];
+    const labels=landing?(g.target&&g.alt<80&&Math.hypot(p.x-g.target.x,p.y-g.target.y)>9?[{...g.target,label:'내 표식'}]:[]):[...sites.filter(s=>!s.ruined&&(s.relic||!items.has(s.id))&&!(kit&&s.id==='ore')),{...home,label:'탐사선'}];
     ctx.font='600 13px "Malgun Gothic", sans-serif';ctx.textAlign='center';
     for(const site of labels){
       const d=Math.hypot(site.x-p.x,site.y-p.y);
-      const anchorHeight={merchant:1.6,resident:1.55,wreck:1,stone:.35,water:1.7};
+      const anchorHeight={merchant:site.port==='slo'?2.15:1.6,resident:1.55,wreck:1,stone:.35,water:1.7};
       const v=transform([site.x,site.y,height(site.x,site.y)+(landing?.3:anchorHeight[site.id]??2)]);
       if(v[2]<1.3||d>(landing?86:fieldLabelRange))continue;
       const [x,y]=screen(v);
       if(!landing){
         const verbs={merchant:'E · 대화',resident:'E · 대화',wreck:'E · 기록 회수',stone:'E · 줍기',water:'E · 측량'};
         contacts.push({kind:site.id||'ship',name:site.label,x,y,distance:d,
-          action:site.id?(d<3.7?verbs[site.id]:''):'B · 재탑승'});
+          action:site.relic?(site.read?'복원 완료':d<3.7?site.action:''):site.abandoned?'거래 종료':site.id?(d<3.7?verbs[site.id]:''):'B · 재탑승'});
         continue;
       }
       if(x<55||x>w-55||y<55||y>h-35)continue;
@@ -1826,6 +2009,7 @@ const PlanetSurface = (() => {
       ctx.fillStyle='#182329dc';ctx.fillRect(x-width/2,y-15,width,21);ctx.fillStyle='#c8eee0';ctx.fillText(label,x,y);
     }
     drawContactTags(ctx,contacts,w,h);
+    ambientLine();
   }
   // Static objects for the overhead camera use the same footprints as the landing sector.
   function overheadObjects(village){
@@ -1838,5 +2022,5 @@ const PlanetSurface = (() => {
     }
     return objects;
   }
-  return {name:'슬로',patrolBounds,setArena,get arena(){return arena},start,look,walk,walkable,nearbyRocks:(x,y,r)=>boulders.filter(o=>o.h>.27&&Math.hypot(x-o.x,y-o.y)<o.r+r),descend,render,coverPilot,entryHalo,overheadObjects,height,landingHeight:villageHeight,creek,fieldLabelRange,unsafeLanding,solidRock,exitPoint,traceEnd,createCoverTrace,clearSight,oreContact,updateCollectionCamera};
+  return {name:'슬로',patrolBounds,setArena,get arena(){return arena},start,look,walk,walkable,pedestrianRocks:(x,y,r)=>pedestrianRocks.filter(o=>Math.hypot(x-o.x,y-o.y)<r+o.r),nearbyRocks:(x,y,r)=>boulders.filter(o=>o.h>.27&&Math.hypot(x-o.x,y-o.y)<o.r+r),descend,render,coverPilot,entryHalo,overheadObjects,height,landingHeight:villageHeight,creek,fieldLabelRange,unsafeLanding,solidRock,exitPoint,traceEnd,createCoverTrace,clearSight,oreContact,updateCollectionCamera};
 })();

@@ -103,10 +103,11 @@ const GasForms=(()=>{
   }
   // Batch soft contact patches into a single streamed mesh, conforming to the slope.
   let shadows;
-  function contact(b,submit){
+  function contact(b,submit,inFrame){
     const faces=[],ground=PlanetSurface.arena?.meshHeight||PlanetSurface.height;
     function patch(x,y,rx,ry,alpha){
       if(Math.abs(x-b.p.x)>24||Math.abs(y-b.p.y)>26)return;
+      if(inFrame&&!inFrame([x,y,ground(x,y)],Math.max(rx,ry)+2))return;
       const point=(u,v)=>[u,v,ground(u,v)+.075];
       const center=point(x,y),ring=[];
       for(let j=0;j<12;j++)ring.push(point(x+rx*Math.cos(j*tau/12),y+ry*Math.sin(j*tau/12)));
@@ -482,8 +483,8 @@ const GasForms=(()=>{
     const liquid=e.drop>0?1:e.wet;
     return 1.77+.24*Math.sin(t*2.7+e.seed)*(1-liquid)-1.04*liquid+.72*(e.attack?1-e.attack/.94:0)-(e.dash>0?.63:0);
   }
-  function draw(b,submit,deferActors=false){
-    contact(b,submit);
+  function draw(b,submit,deferActors=false,inFrame){
+    contact(b,submit,inFrame);
     function put(name,pos,scale,pitch,roll,yaw,light){
       const faces=model(name);
       if(submit){
@@ -502,6 +503,7 @@ const GasForms=(()=>{
     }
     for(const d of b.drops){
       const pos=[d.x,d.y,PlanetSurface.height(d.x,d.y)+.05+(d.lift||0)],turn=d.x*.9+d.y;
+      if(inFrame&&!inFrame(pos,d.pull?2:1))continue;
       if(d.pull>.14)put('sample-trail',[pos[0],pos[1],pos[2]+.19],[Math.min(.98,(d.pull-.14)*2.6),1,1],0,0,d.bearing||0);
       if(d.type==='quartz')put('quartz-core',pos,[.49,.51,.47],.21,.10,turn);
       else put('sample-'+d.type,pos,[1.32,1.32,1.32],0,0,turn);
@@ -558,7 +560,11 @@ const GasForms=(()=>{
     }
     // Draw opaque creatures with the terrain so they remain visible through
     // a nearer translucent one. Tint mode defers the entire enemy layer.
-    const actors=b.swarm?b.enemies.concat(b.swarm.falling,b.slo?.guards||[]):b.enemies;
+    const all=b.swarm?b.enemies.concat(b.swarm.falling,b.slo?.guards||[]):b.enemies;
+    // Leave bosses, attack poses and airborne fragments in the full pass.
+    // Cull only the mesh. Warnings, simulation and target selection stay live.
+    const actors=inFrame?all.filter(e=>!e.small||e.attack||e.breakup||e.throwZ||e.suspended||
+      inFrame([e.x,e.y,PlanetSurface.height(e.x,e.y)+(e.z||0)+.5],3*(e.scale||1))):all;
     if(deferActors){
       const late=[],opaque=[];
       for(const e of actors)(deferActors===true||deferActors.has(e)?late:opaque).push(e);

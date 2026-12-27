@@ -100,13 +100,42 @@ const Voyage=(()=>{
     return !k.coil&&!k.meleeId&&!k.heavySelected&&!k.echo&&['pulse','scatter'].includes(k.ranged)?3:1;
   }
   function recover(b,amount){
-    if(b.kit.shield>=45||b.rules?.drain)return;
+    const early=b.swarm.leg>0&&b.rules?.tier==='easy';
+    const ceiling=early?32:45,units=early?14:10;
+    if(b.kit.shield>=ceiling||b.rules?.drain)return;
     const charge=(b.swarm.recycle||0)+amount;
-    b.swarm.recycle=charge%10;
-    b.kit.shield=Math.min(45,b.kit.shield+recoveryRate(b.kit)*Math.floor(charge/10));
+    b.swarm.recycle=charge%units;
+    b.kit.shield=Math.min(ceiling,b.kit.shield+recoveryRate(b.kit)*Math.floor(charge/units));
   }
   // Keep transient callbacks and scene pointers out of localStorage. Sets hold
   // references to live actors, so save their indices instead of cloning actors.
+  function checkpointZone(b){
+    delete b.zoneEntry;
+    b.zoneEntry=battleSnapshot(b);
+  }
+  function retryZone(fresh,failed){
+    const entry=failed.zoneEntry;
+    if(!entry||failed.mode!=='lost')return false;
+    const patrol=entry.slo?.active&&entry.slo.active.id===failed.slo?.active?.id;
+    // A pilot can exhaust oxygen on the way back to the ship too. Only
+    // restore the last banked reward, not pickups from the failed journey.
+    const roam=entry.mode==='roam'&&entry.slo&&failed.slo&&!entry.slo.active&&!failed.slo.active&&
+      entry.slo.completed===failed.slo.completed&&entry.swarm.leg===failed.swarm.leg;
+    const wave=!entry.slo&&!failed.slo&&entry.mode==='combat'&&entry.swarm?.leg>0&&
+      entry.swarm.leg===failed.swarm?.leg&&entry.swarm.wave>0&&entry.swarm.wave===failed.swarm.wave;
+    if(!patrol&&!wave&&!roam)return false;
+    resumeBattle(fresh,entry);
+    fresh.kit.region=failed.kit.region;
+    fresh.zoneEntry=entry;
+    fresh.kit.durability=Math.max(75,fresh.kit.durability);
+    fresh.kit.health=Math.max(75,fresh.kit.health);
+    fresh.kit.shield=100;
+    // An empty checkpoint used to make the same death unavoidable. Allow
+    // one sprint through the reinforcement window and a 45 s cleanup.
+    const window=wave?encounters[entry.swarm.leg].seconds[entry.swarm.wave]:90;
+    fresh.kit.air=Math.max(fresh.kit.air,Math.ceil(window*1.6)+45);
+    return true;
+  }
   function battleSnapshot(b){
     const volleys=[];
     const {hp,supply,...data}=b;
@@ -114,8 +143,10 @@ const Voyage=(()=>{
       if(!volleys.includes(ray.volley))volleys.push(ray.volley);
       return {...ray,limit:ray.limit-[...ray.pierced].filter(e=>!b.enemies.includes(e)).length,volley:volleys.indexOf(ray.volley)};
     })};
-    const json=JSON.stringify({...data,swarm,volleys},(key,value)=>{
-      if(key==='gasBattle'||key==='samples'||key==='region')return undefined;
+    const json=JSON.stringify({...data,swarm,volleys},function(key,value){
+      // Only the field kit's sample Map and region are external. Weapon
+      // trails also use "samples" for their time-stamped tip positions.
+      if(key==='gasBattle'||this===b.kit&&(key==='samples'||key==='region'))return undefined;
       if(value instanceof Set)return {actors:[...value].map(e=>b.enemies.indexOf(e)).filter(i=>i>=0)};
       return value;
     });
@@ -126,6 +157,8 @@ const Voyage=(()=>{
     Object.assign(b.kit,kit); // b.hp closes over the original kit
     Object.assign(b,data);
     const s=b.swarm;
+    // Before scoped serialization, a saved trail could be {start} alone.
+    for(const trace of s.personal?.traces||[])if(trace&&!Array.isArray(trace.samples))trace.samples=[];
     // JSON loses the shared site identity used to release a patrol seal.
     if(b.slo?.active)b.slo.active=b.slo.zones.find(z=>z.id===b.slo.active.id);
     s.chief=b.enemies.find(e=>e.chief)||null;
@@ -168,8 +201,31 @@ const Voyage=(()=>{
        data.fights.length<data.leg||data.fights.length>data.leg+1)return fresh();
     return {...fresh(),...data};
   }
+  // A return to Neve reuses the four completed defenses, with no fifth wave.
+  const displaced=state=>state.crises?.slo?.phase==='lost';
+  const port=v=>v.freePort|| (v.atHaven?'neve':route[v.leg]);
+  const nextPort=(v,state)=>v.freePort||v.atHaven?undefined:route[v.leg+1]||
+    (displaced(state)&&v.leg===3&&state.ruinIntel?'neve':undefined);
+  function arrive(v,state,site){
+    if(v.journey&&task(v,state)==='done'&&site!==port(v)&&route.includes(site)){
+      v.freePort=site;return true;
+    }
+    if(site===port(v)||site!==nextPort(v,state))return false;
+    if(v.leg===3)v.atHaven=true;
+    else v.leg++;
+    return true;
+  }
   function task(v,state){
+    if(v.freePort)return 'done';
     const record=key=>state.assays.find(r=>r.key===key);
+    const lost=state.crises?.slo?.phase==='lost';
+    if(lost&&!v.leg)return 'depart';
+    if(lost&&v.leg===route.length-1){
+      if(v.atHaven)return state.ruinSold?'done':'trade';
+      if(!v.fights[3])return 'defend';
+      if(!state.ruinRelay)return 'relay';
+      return state.ruinIntel?'depart':'vault';
+    }
     if(!v.leg){
       if(!record('slo/liquid'))return 'liquid';
       if(!state.sold||!record('slo/liquid').sold)return 'trade';
@@ -186,8 +242,8 @@ const Voyage=(()=>{
     return 'depart';
   }
   function clearance(v,state,site,mods){
-    if(site===route[v.leg])return '';
-    if(site!==route[v.leg+1]||task(v,state)!=='depart'||!v.fights[v.leg])return '현재 항구의 조사를 먼저 마치세요.';
+    if(site===port(v))return '';
+    if(!(v.journey&&route.includes(site)&&task(v,state)==='done')&&(!site||site!==nextPort(v,state)||task(v,state)!=='depart'||!v.fights[v.leg]))return '현재 항구의 조사를 먼저 마치세요.';
     if(site==='neve'&&(!mods.thermal||!mods.cryo))return '극저온 단열층과 단열 호스를 모두 장착하세요.';
     if(site==='tal'&&!mods.pressure)return '내압 관절을 장착하세요.';
     return '';
@@ -200,14 +256,17 @@ const Voyage=(()=>{
     const v=state.voyage,water=state.assays.find(a=>a.key==='slo/liquid');
     const fight=v.fights[0],scans=state.samples.length;
     const sales=Number(!!state.sold)+Number(!!water?.sold);
-    const stage=scans<2?0:!v.dock?1:!fight?2:sales<2?3:v.completed?5:4;
-    return {stage,scans,sales,fight,water,earned:(state.sold?state.payments?.sold??120:0)+(water?.paid||0)};
+    const stage=scans<2&&state.crises?.slo?.phase!=='lost'?0:!v.dock?1:!fight?2:sales<2&&state.crises?.slo?.phase!=='lost'?3:v.completed?5:4;
+    // A hull-specific observation earns money but cannot replace either required receipt.
+    const special=state.specialSold?(state.payments?.specialSold??0):0;
+    const earned=(state.sold?state.payments?.sold??120:0)+(water?.sold?water.paid??0:0)+special;
+    return {stage,scans,sales,fight,water,special,earned};
   }
   function finishCycle(state,destination,mods){
     const v=state.voyage;
-    if(destination!=='neve'||cycleProgress(state).stage!==4||clearance(v,state,destination,mods))return false;
+    if(displaced(state)||destination!=='neve'||cycleProgress(state).stage!==4||clearance(v,state,destination,mods))return false;
     v.completed=true;
     return true;
   }
-  return {cycleProgress,finishCycle,encounters,survey,surveyText,reportReady,reports,recipes,craft,battleSnapshot,resumeBattle,route,titles,forms,zones,eruption,terrain,recoveryRate,recover,fresh,restore,task,clearance,time};
+  return {port,nextPort,arrive,cycleProgress,finishCycle,encounters,survey,surveyText,reportReady,reports,recipes,craft,battleSnapshot,resumeBattle,checkpointZone,retryZone,route,titles,forms,zones,eruption,terrain,recoveryRate,recover,fresh,restore,task,clearance,time};
 })();

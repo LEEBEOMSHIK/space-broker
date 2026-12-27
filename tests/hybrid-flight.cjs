@@ -17,6 +17,44 @@ function intercept(p){
   H.update(b.sortie,p,true,dt,silent);assert.equal(b.sortie.mode,'combat');
   return b;
 }
+test('the departure lane contains persistent one-hit shards, not camera particles',()=>{
+  const b=new B();b.sortie=H.start();H.channel(b);
+  const pieces=b.rocks.filter(o=>o.r<12);
+  assert.ok(pieces.some(o=>o.x<1000)&&pieces.some(o=>o.x>2500));
+  assert.ok(pieces.every(o=>o.hp===1&&o.z===0));
+  H.channel(b);
+  assert.deepEqual(b.rocks.filter(o=>o.r<12),pieces);
+});
+test('overhead hits use the visible plane, including missile splash and collection',()=>{
+  const b=new B(),p=ship();b.rocks=[];b.sortie=H.start();
+  const rock=b.addRock(p.x+175,0,9,1,150);
+  assert.equal(b.trace(p,300).target,null);
+  assert.equal(B.inBlast(rock,{...p,x:rock.x}),false);
+  b.sortie.overhead=true;
+  assert.equal(b.trace(p,300).target,rock);
+  assert.equal(B.inBlast(rock,{...p,x:rock.x},true),true);
+  b.fire(p,silent);
+  for(let i=0;i<25;i++)b.update(dt,p,false,silent);
+  assert.equal(b.rocks.length,0);
+  assert.equal(b.fragments.length,1);
+  p.x=b.fragments[0].x;
+  b.update(dt,p,false,silent);
+  assert.equal(b.fragments.length,0);
+  assert.equal(Object.values(b.cargo).reduce((s,n)=>s+n,0),1);
+});
+test('clipping a loose shard hurts once without stopping the ship or awarding salvage',()=>{
+  const b=new B(),p=ship();b.rocks=[];b.sortie=H.start();p.vx=360;
+  const shard=b.addRock(p.x+29,0,10,0,130);
+  b.update(dt,p,false,silent);
+  assert.equal(p.hull,100);assert.ok(b.rocks.includes(shard));
+  b.sortie.overhead=true;
+  b.update(dt,p,false,silent);
+  assert.ok(p.vx>300&&p.vx<360&&p.hull<100);
+  assert.equal(p.z,0);
+  assert.equal(b.rocks.length,0);assert.equal(b.fragments.length,0);
+  const remaining=p.hull;
+  b.update(dt,p,false,silent);assert.equal(p.hull,remaining);
+});
 test('assisted turns take time, coast briefly on release and brake without reversing',()=>{
   for(const hz of [30,60,120]){
     const p=ship();

@@ -159,13 +159,25 @@ function installPilot(probe,react,diagonal){
 
      if(r.mode==='lost'){s.done=true}
      if(bench.paused&&!s.done){
+      const guide=document.querySelector('.pass-signal');
+      if(guide){
+        record('guide '+guide.dataset.stage);tap('Enter');
+        if(bench.paused)throw Error('guide did not resume flight');
+        return;
+      }
       const node=routeTarget[r.path.length-1];
       s.exitTick=0;s.escape=0;s.avoidLeft=0;if(!s.hold)record('map');
       if(s.hold===43){
        const button=document.querySelector('.pass-option[data-stop='+node+']');if(!button)throw Error('missing '+node);button.click();record('select '+node)
       }
       if(++s.hold===45){
-        tap('Enter');s.hold=0;s.tick=0;record('go')
+        tap('Enter');
+        if(r.path.length===1){
+          if(!bench.paused||r.mode!=='map'||!document.querySelector('.pass-signal[data-stage=story]'))throw Error('missing first commission');
+          tap('Enter');
+        }
+        if(bench.paused||r.target!==node)throw Error('course not launched: '+node);
+        s.hold=0;s.tick=0;record('go')
       }
      }else if(!s.done){
 

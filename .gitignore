@@ -1,5 +1,6 @@
 # Local playtest recordings and screenshots
 /playtest/
+/tools/__pycache__/
 
 # Local-only merchant studies and derivatives
 /assets/ruan/merchant.png

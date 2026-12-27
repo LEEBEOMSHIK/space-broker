@@ -519,3 +519,24 @@ test('sampling shoulders twice does not advance the springs, and the pose settle
   assert.ok(Math.abs(s.arms.swing)+Math.abs(s.arms.turn)+Math.abs(s.arms.lift)<.001);
   assert.ok(s.carry<.01);
 });
+
+test('all eight pilots keep the signed suit and gait outside combat, including collection tools',()=>{
+  for(const major of pilots){
+    const g={fieldCrew:{major},speed:4,facing:0,yaw:0,clock:0,jump:0,stride:0};
+    const p={x:0,y:0};
+    for(const tool of [3,2,0,1,3]){
+      const kit={tool,ranged:'pulse',module:'water'},old={...p};
+      p.x+=g.speed/24;g.clock+=1/24;
+      suit.advanceField(g,p,kit,old,1/24,{forward:1,side:0});
+      const profile=actor.bodyPose(g,kit).profile;
+      assert.equal(profile.id,major);
+      assert.equal(g.crewStep.id,major);
+      assert.equal(profile.loco.feet.length,2);
+      assert.ok(Number.isFinite(profile.z));
+      assert.equal(kit.tool,tool);
+      assert.equal(g.gasBattle,undefined);
+    }
+    assert.doesNotThrow(()=>JSON.stringify(g));
+  }
+  assert.equal(suit.motion({},{}),null);
+});

@@ -83,6 +83,7 @@
 .manifest-list :is([data-ship=B],[data-ship=J],[data-ship=L]) canvas{top:4%;height:72%}
 .ship .manifest-list i{position:absolute;top:.38em;left:.5em;font:600 .94em Georgia,serif;text-shadow:0 1px 4px #000}
 .crew-bust{display:block;aspect-ratio:1;background:url(assets/eva/crew-manifest.webp?v=silk7) no-repeat;background-size:400% 200%}
+.fallback-crew .crew-bust{background:var(--patch) center/contain no-repeat!important}
 .manifest-list .crew-bust{position:absolute;height:100%;left:50%;top:0;translate:-50%;filter:drop-shadow(2px 2px 4px #060a19aa);mask:linear-gradient(90deg,transparent,#000 14% 86%,transparent),linear-gradient(#000 78%,transparent 94%);mask-composite:intersect}
 .crew .manifest-list b{font-size:1.02em;letter-spacing:.07em}
 .manifest-list :is(canvas,.crew-bust){transition:scale .25s}

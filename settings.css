@@ -1,0 +1,124 @@
+/* Origin Orbit • bridge console */
+#settingsMenu[hidden],#frameRate[hidden]{display:none!important}
+#frameRate{position:absolute;top:7px;left:50%;transform:translateX(-50%);background:#02101edd;padding:3px 7px;color:#8df8df;font:12px monospace;pointer-events:none;z-index:8}
+#settingsMenu{
+  position:fixed;inset:0;z-index:30000;isolation:isolate;overflow:auto;display:flex;
+  color:#e2edf3;word-break:keep-all;line-height:1.45;font-size:clamp(14px,1.22vw,20px);
+  background:linear-gradient(90deg,#020815ee,#040e2088 60%,#06101d66),url(assets/slo-limb.png) center/cover;
+  --rule:#d9b47952;--aqua:#85f1e0;--gold:#f3ce90
+}
+#settingsMenu *{box-sizing:border-box}
+#settingsMenu button{font:inherit;cursor:pointer;border:0;background:none;color:inherit;box-shadow:none;border-radius:0;padding:0;touch-action:manipulation}
+#settingsMenu button:disabled{opacity:.6;cursor:default}
+#settingsMenu button:focus-visible,#settingsMenu input:focus-visible{outline:1px solid var(--aqua);outline-offset:-3px}
+#settingsMenu svg{display:block;width:1.4em;height:1.4em;fill:none;stroke:currentColor;stroke-width:1.55;stroke-linecap:round;stroke-linejoin:round}
+#settingsMenu .settings-shell{width:min(90vw,70em);margin:auto;padding:clamp(16px,5vh,70px) 0}
+#settingsMenu header,#settingsMenu footer{display:flex;align-items:center;gap:1.45em;background:none;padding:0;border:0;height:auto;position:static}
+#settingsMenu header{margin-bottom:1.5em}
+#settingsMenu h2,#settingsMenu h3{color:var(--paper);font:bold 2.35em/1.3 var(--display);margin:0}
+#settingsMenu header small{font:bold .75em Georgia,serif;letter-spacing:.35em;color:var(--gold);display:flex;align-items:center;gap:1em;margin-bottom:.5em}
+#settingsMenu header small:after{content:"";width:5em;height:1px;background:linear-gradient(90deg,var(--gold),transparent)}
+#settingsStatus{margin-left:auto;color:#b9d1dc;font-size:.85em}
+#settingsStatus:before{content:"";display:inline-block;vertical-align:middle;width:.8em;height:.8em;background:var(--aqua);clip-path:var(--star);margin-right:.6em}
+#settingsMenu #settingsClose,#settingsMenu #settingsReset{padding:.62em 1em;border:1px solid #d7bc8470;color:#ffedcb;background:#041222c7;border-radius:4px;font-size:.93em}
+#settingsMenu :is(#settingsClose,#settingsReset):hover{background:#344051}
+#settingsTabs{display:grid;grid-template-columns:repeat(5,1fr);border-block:1px solid #cbac77b0;background:#051122ed}
+#settingsMenu [role=tab]{display:flex;align-items:center;justify-content:center;gap:.6em;min-height:3.7em;color:#adbed0;position:relative;font-weight:600;padding:.3em}
+#settingsMenu [role=tab]+[role=tab]{border-left:1px solid #97acbe24}
+#settingsMenu [role=tab]:hover{color:white;background:#80bdff10}
+#settingsMenu [role=tab][aria-selected=true]{color:var(--gold);background:linear-gradient(#e1ac5712,#e6ad562e);box-shadow:inset 0 -2px var(--gold)}
+#settingsMenu [role=tab][aria-selected=true]:after{content:'';position:absolute;width:.9em;height:.9em;background:#ffe4af;bottom:-.43em;clip-path:var(--star)}
+#settingsMenu .settings-body{
+  display:grid;grid-template-columns:1.94fr 1fr;min-height:24em;margin:.85em 0 1.1em;background:linear-gradient(110deg,#071222fa,#0c1c30f7 65%,#051225ca);
+  border:1px solid var(--rule);box-shadow:var(--fine);padding:1.75em
+}
+#settingsRows{padding-right:1.8em;display:flex;flex-direction:column;justify-content:flex-start;gap:.3em}
+#settingsMenu .pref-row{
+  display:grid;grid-template-columns:1fr 52%;align-items:center;gap:.5em;text-align:left;width:100%;
+  padding:.65em .7em .65em 1.45em;min-height:3.8em;position:relative;border-bottom:1px solid #a2b8c329;cursor:pointer
+}
+#settingsMenu .pref-row[data-picked]{
+  color:var(--paper);background:linear-gradient(90deg,#d9a55730,#af976216 72%,#7a6b4009);box-shadow:inset 3px 0 var(--gold);
+  border-bottom-color:#f1c27b85
+}
+#settingsMenu .pref-row>div{display:flex;align-items:center;justify-content:space-between;gap:.25em}
+#settingsMenu .pref-row i{font:1.55em/1.3 Georgia;color:#9ab3c3;text-align:center;width:1.5em;flex-shrink:0}
+#settingsMenu .pref-row i:hover{color:var(--gold);background:#deb4781a}
+#settingsMenu output{color:#dceaf2;text-align:center;font-size:.95em;font-weight:600}
+#settingsMenu .engaged output{color:var(--aqua)}
+#settingsMenu .pref-row[data-picked] i{color:var(--gold)}
+#settingsMenu input[type=range]{appearance:none;min-width:0;width:100%;height:1.8em;margin:0;cursor:pointer;background:linear-gradient(to right,var(--aqua) var(--fill),#62788866 var(--fill)) center/100% 4px no-repeat}
+#settingsMenu input::-webkit-slider-thumb{appearance:none;width:12px;height:12px;background:var(--paper);transform:rotate(45deg);box-shadow:0 0 10px #6de6e9}
+#settingsMenu input+output{min-width:4em;text-align:right;color:var(--aqua);font-variant-numeric:tabular-nums}
+#settingsInfo{display:flex;flex-direction:column;justify-content:center;gap:1.3em;text-align:center;align-items:center;padding:0 1em 0 2em;border-left:1px solid var(--rule)}
+#settingsInfo h3{font-size:1.3em}
+#settingDescription{color:#b9cddb;font-size:.935em;line-height:1.75;margin:.7em 0 0;min-height:3.5em;text-wrap:pretty}
+#settingDial{width:10.8em;aspect-ratio:1;display:grid;place-items:center;position:relative;border:1px solid #eecc874d;border-radius:50%;
+  background:radial-gradient(circle,#112b41c2,#051728d4 56%,transparent 57%),repeating-conic-gradient(#dbb7769c 0 .65deg,transparent .8deg 5deg),url(assets/orbit/slo-nebula.png) center/cover;
+  box-shadow:0 0 35px #0a396a80,inset 0 0 25px #031226}
+#settingDial:before,#settingDial:after{content:"";position:absolute;inset:9%;border:1px solid #e3c58c9c;border-radius:50%}
+#settingDial:after{inset:27% -9%;transform:rotate(-27deg);border-color:#b8f4f994;box-shadow:0 0 8px #71eaff25}
+#settingsMenu #settingDial svg{position:relative;z-index:1;color:var(--gold);filter:drop-shadow(0 0 6px #061021);width:4.4em;height:4.4em;stroke-width:.95}
+#settingsMenu footer{justify-content:space-between;color:#c7d9e2;flex-wrap:wrap;font-size:.96em}
+#settingsMenu kbd{border:1px solid #908675a6;border-bottom-width:2px;color:var(--gold);background:#071427;border-radius:4px;padding:.15em .45em;font:600 .86em system-ui}
+#settingsKeys,#fieldKeys{font-size:.9em}
+#fieldKeys{display:grid;grid-template-columns:1fr 1fr;gap:1em;margin:1.3em 0 .5em;padding-left:1.4em;color:#c3d8e5}
+#fieldKeys kbd{margin-right:.8em}
+@media(max-height:640px){
+  #settingsMenu .settings-shell{padding:12px 0}
+  #settingsMenu .settings-body{min-height:0;padding:1em}
+  #settingsMenu header{margin-bottom:.65em}
+  #settingsMenu .pref-row{min-height:3.15em;padding-block:.3em}
+  #settingDial{width:7.5em}
+  #settingsMenu #settingDial svg{width:3em;height:3em}
+  #settingsMenu h2{font-size:1.7em}
+}
+@media(max-width:820px){
+  #settingsMenu .settings-shell{width:95vw}
+  #settingsMenu .settings-body{grid-template-columns:1fr;gap:1em;padding:1em}
+  #settingsRows{padding:0}
+  #settingsInfo{flex-direction:row;text-align:left;justify-content:flex-start;border:0;padding:.6em}
+  #settingDescription{min-height:0;margin-top:.2em}
+  #settingDial{flex-shrink:0;width:4.3em}
+  #settingsMenu #settingDial svg{width:2em;height:2em}
+  #settingsMenu [role=tab]{flex-direction:column;gap:.35em;font-size:.9em;padding:.65em .1em;word-break:normal;overflow-wrap:anywhere}
+}
+@media(max-width:560px){
+  #settingsStatus,#settingsKeys{display:none}
+  #settingsMenu header{justify-content:space-between}
+  #settingsMenu .pref-row{padding:.45em;grid-template-columns:39% 1fr;font-size:.93em}
+  #settingsMenu .pref-row i{width:1em}
+  #fieldKeys{padding:0;font-size:.85em}
+  #settingsMenu .settings-body{padding:.65em}
+}
+
+#game.cycle #testToggle,#testScenes[hidden]{display:none}
+#testToggle:after{content:" ＋";color:var(--brass)}
+#testToggle[aria-expanded=true]:after{content:" −"}
+#game:not(.cycle) #overlay .pause-console{padding:1.45em}
+#game:not(.cycle) #overlay .pause-console>button{width:100%;margin:4px 0;padding:.72em}
+#game:not(.cycle) #overlay .pause-console>h2{margin:.5em 0 .65em}
+#game:not(.cycle) #overlay #testToggle{border:0;background:none;box-shadow:none;color:#b2c5d3;font-size:.85em}
+#frameRate{z-index:3}
+#settingsRows{max-height:min(54vh,29em);overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin}
+#settingsRows:not([data-edit=""]) .pref-row{min-height:3em;padding-block:.2em}
+#settingsMenu [data-group]{position:sticky;top:0;background:#122638;z-index:1}
+#settingsMenu [data-binding]>div,#settingsMenu [data-editor]>div{justify-content:flex-end}
+#settingsMenu [data-binding] output{color:#97f4e3;background:#071524;border:1px solid #6cb6b4;border-radius:4px;min-width:4em;padding:.2em .65em}
+#settingsMenu [data-wait] output{color:var(--gold);border-color:var(--gold)}
+#settingsMenu [data-binding]{scroll-margin-top:3.4em}
+#settingsInfo{align-self:start;position:sticky;top:0;padding-top:1.2em}
+#game .wave-view #gearHud:after{content:var(--wave-fire)!important}
+#game .wave-view #gearHud:has(#ammoBand[hidden]):after{content:var(--wave-melee)!important}
+#game .wave-view #suitToggle:before{content:var(--suit-key)!important}
+#game :is(#gearHud,#suitHud,#fieldMap:not(.expanded),.gas-mission,#waveKeys,#surveyHUD,#craftGauge,#hullStatus,#orbitNav){zoom:var(--hud-size,1)}
+@media(max-width:1100px){#game :is(#gearHud,#suitHud,#fieldMap:not(.expanded),.gas-mission,#waveKeys){zoom:min(1,var(--hud-size,1))}}
+html[data-color-mode=protan] #view{filter:url(#protanAssist)}
+html[data-color-mode=deutan] #view{filter:url(#deutanAssist)}
+html[data-color-mode=tritan] #view{filter:url(#tritanAssist)}
+html[data-captions=off] #game #radioCaption{display:none!important}
+html #game #radioCaption{font-size:calc(13px * var(--caption-size,1))}
+html #origin #transcript{font-size:calc(clamp(16px,1.85vw,34px) * var(--caption-size,1))}
+html #game #talkCopy{font-size:calc(clamp(13px,1.1vw,19px) * var(--caption-size,1));max-height:26vh;overflow:auto}
+html[data-caption-bg=strong] :is(#game #radioCaption,#origin #transcript,#game #talkCopy){background:#020811fa;color:#fff;padding:.55em .85em}
+@media(max-width:820px){#settingsInfo{position:static;padding-top:0}}

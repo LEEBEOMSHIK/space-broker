@@ -49,6 +49,8 @@ const BankCabin=(()=>{
       g.facing+=Math.atan2(Math.sin(d),Math.cos(d))*(1-Math.exp(-dt*8));
     }
     const u=clamp((p.y-hatch)/(foot-hatch),0,1);
+    // The sight line crosses the lintel as the camera rises through the doorway.
+    c.onRamp=u>0&&u<1;
     const z=deck+(PlanetSurface.height(p.x,foot)-deck)*u;
     g.deckLift=z-PlanetSurface.height(p.x,p.y);
     if(p.y>=foot){g.deckLift=0;b.kit.aimPitch=-.09;c.outside=true;return true}
@@ -59,10 +61,17 @@ const BankCabin=(()=>{
     b.g.tilt=.30+.42*u;
     return 3.65+(13.7-3.65)*u;
   }
+  // Rotate around the pilot instead of zooming out through the hatch roof.
+  // Use distance, not time, so backing up the ramp is continuous as well.
+  function clearance(b){
+    const u=clamp((b.p.y-hatch+.65)/(foot-hatch+.65),0,1);
+    const d=Math.hypot(b.p.x-cx,Math.max(0,b.p.y-foot));
+    return .38*smooth(u)*smooth(clamp((8-d)/5,0,1));
+  }
   const travel=t=>smooth(clamp((t-.16)/.84,0,1));
   const plate=[145,153,145],steel=[71,86,89],dark=[35,44,47],rim=[181,183,165],
     amber=[192,128,65],lamp=[171,229,217],glass=[58,111,126],brass=[162,128,85];
-  let structure,leaves,shutter,ceiling,storedGuns,latch;
+  let structure,lintel,leaves,shutter,ceiling,storedGuns,latch;
   function frontPanel(q,x,y,z,w,h,tile){
     CabinFinish.decal(q,[[x+w/2,y,z+h],[x-w/2,y,z+h],[x-w/2,y,z],[x+w/2,y,z]],tile);
   }
@@ -123,6 +132,7 @@ const BankCabin=(()=>{
       for(const y of [-.57,1.0,3.5])q.cylinder([x+side*.51,y,deck-.16],[x+side*.51,y+.14,deck-.16],.55,amber,18);
       box(cx+side*.80,1.52,.004,.035,5.55,.012,amber);
     }
+    const lintelStart=q.faces.length;
     box(cx,hatch,2.50,2.82,.52,.2,dark);
     box(cx,hatch-.29,2.54,1.39,.035,.055,lamp);
     box(cx,hatch,2.72,6.45,.51,.40,plate);
@@ -131,6 +141,7 @@ const BankCabin=(()=>{
       const x=cx+side*2.31;
       for(let i=0;i<8;i++)box(x-.55+i*.155,hatch-.27,2.74,.075,.045,.20,dark);
     }
+    lintel=finish(q.faces.splice(lintelStart));
     // Open-front equipment rack: two cradles, stocks, receivers and barrels.
     box(29.05,1.5,.02,.76,1.84,1.95,steel);
     box(28.63,1.5,.25,.08,1.63,1.55,dark);
@@ -211,6 +222,7 @@ const BankCabin=(()=>{
       asset.mesh??=SceneGraphics.build(asset.faces);SceneGraphics.draw(asset.mesh,origin);
     }
     part(structure,[0,0,0]);
+    if(!c.onRamp)part(lintel,[0,0,0]);
     if(eyeZ<deck+3.10)part(ceiling,[0,0,0]);
     for(let i=0;i<10;i++)part(shutter,[28.29,1.5,deck+1.74-i*.145*(1-smooth(c.lockerSlide))]);
     for(let i=0;i<2;i++){
@@ -222,8 +234,8 @@ const BankCabin=(()=>{
   }
   function exteriorFaces(){
     if(!structure)build();
-    return structure.faces.concat(...[-1,1].map((sign,i)=>leaves[i].faces.map(face=>({...face,
+    return structure.faces.concat(lintel.faces,...[-1,1].map((sign,i)=>leaves[i].faces.map(face=>({...face,
       p:face.p.map(([x,y,z])=>[cx+sign*halfDoor*1.5+x,hatch+y,deck+z])}))));
   }
-  return {board,station,use,step,framing,draw,exteriorFaces};
+  return {board,station,use,step,framing,clearance,draw,exteriorFaces};
 })();

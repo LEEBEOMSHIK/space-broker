@@ -3,6 +3,67 @@ const src=name=>fs.readFileSync(require.resolve('../'+name+'.js'),'utf8');
 const read=(name,context)=>vm.runInNewContext(src(name)+';'+(name==='gear-hud'?'GearHud':'ZoneGuide'),context);
 
 const locales=vm.runInNewContext(src('locales')+';OrbitLocales');
+test('surface chain prompts respect the real input windows, lockouts and finisher state',()=>{
+  const PersonalArms=vm.runInNewContext(src('personal-arms')+';PersonalArms');
+  const {surfaceLesson}=vm.runInNewContext(src('route-chart')+';RouteChart',{
+    PersonalArms,SloPatrol:{gatherTarget:b=>b?.deposit}
+  });
+  assert.equal(surfaceLesson(null,false,false),undefined);
+  assert.equal(surfaceLesson(null,true,false),'landing');
+  assert.equal(surfaceLesson(null,false,true),'trade');
+  assert.equal(surfaceLesson({deposit:true}),'gather');
+  for(const major of Object.keys(PersonalArms.specs)){
+    for(const melee of [false,true]){
+      const w={},b={mode:'combat',time:10,kit:{ammo:2},swarm:{crew:{major},personal:w}};
+      assert.equal(surfaceLesson(b),undefined);
+      w.open={melee,until:12.4};
+      assert.equal(surfaceLesson(b),'link');
+      b.kit.ammo=0;
+      assert.equal(surfaceLesson(b),melee?undefined:'link');
+      b.kit.ammo=2;
+      w.lockout=melee?[0,11]:[11,0];
+      assert.equal(surfaceLesson(b),undefined);
+      b.time=12.4;
+      assert.equal(surfaceLesson(b),undefined);
+      w.readyUntil=16.4;
+      assert.equal(surfaceLesson(b),'finisher');
+      b.swarm.crew.arts={ult:true};
+      assert.equal(surfaceLesson(b),undefined);
+      b.swarm.crew.arts=null;
+      b.mode='reward';
+      assert.equal(surfaceLesson(b),undefined);
+      b.mode='combat';b.time=16.4;
+      assert.equal(surfaceLesson(b),undefined);
+    }
+  }
+});
+test('contextual clips and prompts follow the actual pilot, opener and main weapon in every language',()=>{
+  const PersonalArms=vm.runInNewContext(src('personal-arms')+';PersonalArms');
+  for(const [language,words] of Object.entries(locales)){
+    const Origin={settings:{language},t:key=>words[key]};
+    const {surfaceCopy}=vm.runInNewContext(src('route-chart')+';RouteChart',{PersonalArms,Origin});
+    for(const major of Object.keys(PersonalArms.specs)){
+      const b={kit:{ammo:1},time:1,swarm:{crew:{major},personal:{open:{melee:false,until:2}}}};
+      const moves=words['linkMoves_'+major].split('|');
+      const swing=surfaceCopy('link',b);
+      assert.equal(swing.title,moves[0]);
+      assert.equal(swing.line,moves[1]);
+      assert.ok(swing.clip.includes('/link-'+major+'.mp4'));
+      assert.match(swing.action,/\bF\b/);
+      b.swarm.personal.open.melee=true;
+      b.swarm.meleeMain=true;
+      const shot=surfaceCopy('link',b);
+      assert.equal(shot.title,moves[2]);
+      assert.equal(shot.line,moves[3]);
+      assert.ok(shot.clip.includes('/link-'+major+'-reverse.mp4'));
+      assert.match(shot.action,/R → Space/);
+      const finisher=surfaceCopy('finisher',b);
+      assert.equal(finisher.title,moves[4]);
+      assert.ok(finisher.clip.includes('/link-'+major+'-cast.mp4'));
+      assert.match(finisher.action,/Q/);
+    }
+  }
+});
 test('Both orders name the correct automatic move and share a finisher for every pilot',()=>{
   const arms=vm.runInNewContext(src('personal-arms')+';PersonalArms');
   for(const major of Object.keys(arms.specs)){
@@ -114,7 +175,7 @@ test('Video cues stay on their lesson across a loop and an input change',async()
 test('Link ribbon recommends the opposite weapon, respects main slot, uses actual pad mapping and gates Q',()=>{
   const pad={pad:false,waveHint:key=>({Q:'←',F:'X',Space:'RT'}[key]||key)};
   const hud=read('gear-hud',{PilotInput:pad,FieldCrew:{roster:{rush:{name:'라온'}}},
-    PersonalArms:{linkReady:()=>true,finishReady:b=>b.swarm.personal.readyUntil>b.time,finishName:()=> '섬광 난무'}});
+    PersonalArms:vm.runInNewContext(src('personal-arms')+';PersonalArms')});
   const w={open:{until:2.4,melee:false}};
   const b={time:1,kit:{ammo:5},mode:'combat',swarm:{crew:{major:'rush'},personal:w}};
   assert.equal(hud.linkPrompt(b).button,'F');

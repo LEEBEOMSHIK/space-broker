@@ -97,3 +97,14 @@ test('patrol saves retain the difficulty and resume the same sealed site and dra
     assert.deepEqual(restored.swarm.run.options,b.swarm.run.options);
   }
 });
+
+test('Navigator recovery on Neve and Tal has a lower cap, never lowering an existing shield',()=>{
+  for(const leg of [1,2]){
+    const b={swarm:{leg},rules:{tier:'easy'},kit:{shield:0,ranged:'pulse'}};
+    Voyage.recover(b,13);assert.equal(b.kit.shield,0);
+    Voyage.recover(b,1);assert.equal(b.kit.shield,3);
+    Voyage.recover(b,500);assert.equal(b.kit.shield,32);
+    b.kit.shield=40;Voyage.recover(b,500);assert.equal(b.kit.shield,40);
+    b.kit.shield=0;b.rules.drain=true;Voyage.recover(b,500);assert.equal(b.kit.shield,0);
+  }
+});

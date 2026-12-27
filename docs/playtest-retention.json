@@ -1,0 +1,264 @@
+{
+  "core": [
+    {
+      "group": "첫 항해와 거래",
+      "title": "주인공의 사연과 도입부",
+      "path": "astrolabe/patrol/arken-story-slo-0-1x.mp4",
+      "sha256": "8ab6c05ec4ba9e0907e9c4e7359d46fa89faacb3a80bf7629d6c2ba2a869f071"
+    },
+    {
+      "group": "첫 항해와 거래",
+      "title": "정거장 생활과 출항",
+      "path": "astrolabe/patrol/station-life-slo-0-1x.mp4",
+      "sha256": "46b6d436f8951bc20283952b9c98433e0bdb4c784da59e8776feca90a2b27437"
+    },
+    {
+      "group": "첫 항해와 거래",
+      "title": "슬로 왕복 전체 플레이",
+      "path": "astrolabe/patrol/slo-cycle-easy-11-1x.mp4",
+      "sha256": "7fcf825c0d8cbb1cb5a0c007d299f1ace596a11729e048687688fedc64ad947d"
+    },
+    {
+      "group": "첫 항해와 거래",
+      "title": "착륙부터 첫 정보 판매",
+      "path": "astrolabe/patrol/slo-first-trade-easy-0-1x.mp4",
+      "sha256": "e7cd1c0e2f004d09e1bd81826b0f0c6607424fbbe236f099f8fd9e053e1dd5ca"
+    },
+    {
+      "group": "첫 항해와 거래",
+      "title": "루안의 거래 손동작",
+      "path": "ruan-market-hands-v2-1x.mp4",
+      "sha256": "626b5d92d0e31a71f668d3f0335cee1f0a1e9f00e39e325a743abe45ad7e4605"
+    },
+    {
+      "group": "우주선과 항로",
+      "title": "기체 11종 요격전",
+      "path": "astrolabe/broker-hd/11-hulls-2D-1x.mp4",
+      "sha256": "28a2ad5d1530c24261b9923a7f549bb6802c22421064e7a4d67167b2a6a1ba40"
+    },
+    {
+      "group": "우주선과 항로",
+      "title": "기본형과 최종형 비교",
+      "path": "astrolabe/cruiser-pairs/pair-11-2D-1x.mp4",
+      "sha256": "d92fcbce3f0d0af8217528e163cee3bcc13043a1867dd4f1993a0113a0b59151"
+    },
+    {
+      "group": "우주선과 항로",
+      "title": "H·K·L 개조 비교",
+      "path": "astrolabe/refit-v4/pair-HKL-2D-1x.mp4",
+      "sha256": "b46a0c4f4165aa0f33cf9812260c1ca1f6b92bbf5ea32b39aa3e2762c9b36559"
+    },
+    {
+      "group": "우주선과 항로",
+      "title": "항로 선택과 보상",
+      "path": "astrolabe/slo-cycle-7351/slo-route-1x.mp4",
+      "sha256": "0d33766eb774a3c9c3a1c939bb5a04ee104624364a58cb6d4b623cfe8f037188"
+    },
+    {
+      "group": "우주선과 항로",
+      "title": "2D 수동 진입",
+      "path": "slo-2d-manual-approach.mp4",
+      "sha256": "e01f6e9c52a2ccb0b4f1798295fd912d06b7b8c890215093d3d9eec1be662c12"
+    },
+    {
+      "group": "우주선과 항로",
+      "title": "대기권 진입과 착륙",
+      "path": "slo-entry-to-ground-plasma-1x.mp4",
+      "sha256": "ac5062d669294e10dfbc1ae07cc439b769b8d6e44738bca1dc58538ffc5adca8"
+    },
+    {
+      "group": "우주 보스",
+      "title": "시타델",
+      "path": "astrolabe/refits-v2/Citadel-1x.mp4",
+      "sha256": "4983073a27ab341e5ddb63c59d6786646ffbd7235b5469136d18b8bac208642c"
+    },
+    {
+      "group": "우주 보스",
+      "title": "시타델의 선회 대응",
+      "path": "astrolabe/refits-v2/Citadel-orbit-1x.mp4",
+      "sha256": "a9b409e1b3a089df8506781277d1cf9d8bed313c498806480fd1dea17bd559ee"
+    },
+    {
+      "group": "우주 보스",
+      "title": "이클립스",
+      "path": "astrolabe/refits-v2/Eclipse-1x.mp4",
+      "sha256": "039bcda183963f118d54909672c0b3dd559953f621937bf8c37267991d2edd07"
+    },
+    {
+      "group": "우주 보스",
+      "title": "관측소",
+      "path": "astrolabe/refits-v2/Observer-1x.mp4",
+      "sha256": "66521b67b6c8fce7164bb48b102e6455bf41eda251d187f85b1f86c5bee21217"
+    },
+    {
+      "group": "우주 보스",
+      "title": "완벽 회피",
+      "path": "observatory-perfect/Perfect-Dodge-2D-1x.mp4",
+      "sha256": "3d1e65f520190e5bdd3414b419ca79c5b9bb5aff541b98c914595a66224627ba"
+    },
+    {
+      "group": "대원과 장비",
+      "title": "대원 8명과 맞춤 의상",
+      "path": "astrolabe/slo-tailored-8-1x.mp4",
+      "sha256": "0e848257d931d7722cf59dfa7f9ffe22449924de08816915717b15537e505cbb"
+    },
+    {
+      "group": "대원과 장비",
+      "title": "무기별 달리기",
+      "path": "astrolabe/weighted-views/all-crew-1x.mp4",
+      "sha256": "5bdcb168f03abd2cb63cd9a19d7b3a93af146e7954581c19c4ff6a94f25f594a"
+    },
+    {
+      "group": "대원과 장비",
+      "title": "전용 무기 16종 측면 비교",
+      "path": "astrolabe/boss-patterns/crew-side-16-1x.mp4",
+      "sha256": "ebb10bcae8d657b5c7e1cbd2f814e05a17f0607a111a5b53198f2049166f5fc4"
+    },
+    {
+      "group": "대원과 장비",
+      "title": "장갑과 무기 파지",
+      "path": "astrolabe/boss-patterns/personal-hands-16-1x.mp4",
+      "sha256": "e4f710791b8c5b6934e96c2e70119ea7e74eb942cc9e09e7d398f96cfa6a6b54"
+    },
+    {
+      "group": "대원과 장비",
+      "title": "달리기와 급정지 1",
+      "path": "astrolabe/patrol/slo-weapon-weight-1x.mp4",
+      "sha256": "f06eeff59e686bba70b07974e08b1df8d0b96239d1f7c4a2e240655c1c52366c"
+    },
+    {
+      "group": "대원과 장비",
+      "title": "달리기와 급정지 2",
+      "path": "astrolabe/patrol/slo-weapon-weight-b-1x.mp4",
+      "sha256": "86c0fef56cd77cac75ee0bef627da9b2de262ca95f8e06c4a9fbc70da98506d6"
+    },
+    {
+      "group": "행성 전투",
+      "title": "근접 콤보",
+      "path": "astrolabe/boss-patterns/chains-1x.mp4",
+      "sha256": "63df254d2c9c69955c638b59024cd1474a9b8d72d9535fa1fe0542989460d5ee"
+    },
+    {
+      "group": "행성 전투",
+      "title": "원거리 반동과 타격",
+      "path": "astrolabe/boss-patterns/recoil8-1x.mp4",
+      "sha256": "4b31a8662a921f69af7e69054f544c8ee1bf51dabb4db81dd5daf0b1c540d966"
+    },
+    {
+      "group": "행성 전투",
+      "title": "8명 연계 공격",
+      "path": "astrolabe/slo-link-8-1x.mp4",
+      "sha256": "d2af1916cd98fd7de52a077974975c6cfd04fc7f482f202b0b6d66deda2f7083"
+    },
+    {
+      "group": "행성 전투",
+      "title": "연계기 튜토리얼",
+      "path": "astrolabe/boss-patterns/q-guide-continuous-1x.mp4",
+      "sha256": "2622b17d7885aa61066849cdc331f04aa5c493356bbeb5c48ce03e7c6e9b5e96"
+    },
+    {
+      "group": "행성 전투",
+      "title": "웨이브 전투",
+      "path": "astrolabe/patrol/slo-defense-8-1x.mp4",
+      "sha256": "87d7d91e912b0e476a3cd74113c9e894ec8aea7a4efb145071da27832b305abb"
+    },
+    {
+      "group": "행성 전투",
+      "title": "플레이어가 가려질 때",
+      "path": "astrolabe/patrol/slo-sion-mint-1x.mp4",
+      "sha256": "239ce1aa3a8e219e519168befb322e2c14258f1d987c9d117e9c66a38badf35d"
+    },
+    {
+      "group": "행성 전투",
+      "title": "추적자 보스전",
+      "path": "astrolabe/patrol/Slo-hunter-slo-well-12358-1x.mp4",
+      "sha256": "0218d8c0a2ca4051160f1b2d29c666a2abe5c3e778735537b3f694128413287b"
+    },
+    {
+      "group": "탐사와 마을",
+      "title": "외곽 탐사",
+      "path": "astrolabe/patrol/slo-outskirts-1x.mp4",
+      "sha256": "5625ca746b6bfa8dfead281a812d211a2fb53afc96a07d7d0a5c4738330846ba"
+    },
+    {
+      "group": "탐사와 마을",
+      "title": "탈것 활용",
+      "path": "astrolabe/patrol/slo-ride-1x.mp4",
+      "sha256": "1bf29987a92daae0b7ac5736d8b3ad4408116b912f150b23b32a4c94cec36961"
+    },
+    {
+      "group": "탐사와 마을",
+      "title": "연속 채광",
+      "path": "mining-continuous-1x.mp4",
+      "sha256": "3d1f1baca651e6b67450dd10613bba3ceb0ebb4ba84fd716b029392509ca5811"
+    },
+    {
+      "group": "탐사와 마을",
+      "title": "물과 기체 채집",
+      "path": "collector-water-gas-1x.mp4",
+      "sha256": "0bbf75b5127a770e1c6b479f7781239a3d5bfe48bd7a51d1b3a5382bac31f99b"
+    },
+    {
+      "group": "탐사와 마을",
+      "title": "주민 간 경로 회피",
+      "path": "astrolabe/patrol/neve-crossing-camp-1-1x.mp4",
+      "sha256": "3f4bf1dc15231bcff9f6141747b7fc22700f80400dec998efa039143cfea5874"
+    },
+    {
+      "group": "탐사와 마을",
+      "title": "주민의 자율 행동",
+      "path": "astrolabe/patrol/neve-days-camp-1-1x.mp4",
+      "sha256": "0ca76a86924377670920c9da55e973e09258b253d337ffa7615ee5c03b40aecc"
+    },
+    {
+      "group": "탐사와 마을",
+      "title": "물통을 내려놓고 다른 일 하기",
+      "path": "astrolabe/patrol/neve-jobs-camp-1-1x.mp4",
+      "sha256": "77c0706ce80ab1e7451371c07db7b335cf3b162153cf5311a5d9e3827b03d487"
+    }
+  ],
+  "sources": [
+    {
+      "group": "모션 제작 원본",
+      "title": "480303",
+      "path": "astrolabe/480303.mp4",
+      "sha256": "bb53e86d7212eb27df032ce8f406c3976f6e5625fdbf4c1e131c33b26e41f789"
+    },
+    {
+      "group": "모션 제작 원본",
+      "title": "5804",
+      "path": "astrolabe/5804.mp4",
+      "sha256": "bbf31c6a607183295d000e4cab83597203d4462cfdf09777b56f028fffa1d885"
+    },
+    {
+      "group": "모션 제작 원본",
+      "title": "trace-759299",
+      "path": "astrolabe/trace-759299.mp4",
+      "sha256": "6e28cd3cd77da9fec4e2399bcab2a0a2173c96e6e0e89da8eb05e575854c043f"
+    },
+    {
+      "group": "모션 제작 원본",
+      "title": "trace-759316",
+      "path": "astrolabe/trace-759316.mp4",
+      "sha256": "9b2e6982862971673b247979e6fbbbfde4637b785a381ae05729770155dc33e1"
+    },
+    {
+      "group": "모션 제작 원본",
+      "title": "trace-835372",
+      "path": "astrolabe/trace-835372.mp4",
+      "sha256": "27eac32d5611ed6de2c7bca99435c5888fc6e966879a30e8254041b92cda90fd"
+    },
+    {
+      "group": "모션 제작 원본",
+      "title": "trace-gun",
+      "path": "astrolabe/trace-gun.mp4",
+      "sha256": "6d54c3615d42f097f0a4902cddb44e89190093084590f4c177b5c6f9db893200"
+    },
+    {
+      "group": "모션 제작 원본",
+      "title": "trace-wall",
+      "path": "astrolabe/trace-wall.mp4",
+      "sha256": "8b7932b7dab35e84a1268a79dcd463f7b5a5c9682a95555c72af41ed66253980"
+    }
+  ]
+}

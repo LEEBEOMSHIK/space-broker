@@ -1,6 +1,38 @@
 // Chart and cockpit use the same waypoint names and the same sensor range.
 const RouteChart=(()=>{
   const copy={
+    landing:['착륙 접근','Final approach','着陸進入','着陆进近'],
+    landingLine:['평탄한 땅을 고르고 수평 속도를 줄이세요. 지면이 가까워지면 하강 속도를 낮춰 착륙 다리를 내려놓으세요.','Pick level ground and brake. Slow your descent near the surface to settle on the landing legs.','平地を選び減速。地面に近づいたら降下速度を落とし、脚を接地させます。','选择平地并减速。接近地面时缓慢下降，让起落架平稳着地。'],
+    landingInput:['X 감속　 V 하강　 Shift 정밀 제어','X Brake　 V Descend　 Shift Fine control','X 減速　 V 降下　 Shift 微調整','X 减速　 V 下降　 Shift 微调'],
+    gather:['발밑의 자원','Within reach','足元の資源','身边的资源'],
+    gatherLine:['지금 이곳에서 자원을 채집할 수 있습니다. 떨어진 시료는 가까이 있으면 우주복이 끌어당깁니다.','Gather from this deposit. Stay nearby and your suit will pull in the loose samples.','ここで採取できます。近くにいればスーツが試料を引き寄せます。','在此采集资源。留在附近，太空服会吸入掉落的样本。'],
+    gatherInput:['E 채집','E Gather','E 採取','E 采集'],
+    trade:['루안에게 정보 제시','An offer for Ruan','ルアンに情報を提示','向卢安出示情报'],
+    tradeLine:['팔 정보를 고르면 루안이 가격을 제시합니다. 수락하면 아크를 받습니다. 원본은 남지만 같은 정보는 한 번만 팔 수 있습니다.','Choose your intel and review Ruan’s offer in Arcs. A sale keeps your original but each finding can only be sold once.','情報を選び、ルアンの提示額を確認。売却後も原本は残りますが、同じ情報は一度しか売れません。','选择情报并查看卢安的报价。成交后保留原件，每条情报只能卖一次。'],
+    tradeInput:['E 대화　→　정보 제시　→　가격 확인','E Talk　→　Offer intel　→　Review price','E 話す　→　情報提示　→　金額確認','E 交谈　→　出示情报　→　确认价格'],
+    link:['공격 연계','Chain attacks','攻撃連携','连击'],
+    followShot:['근접 명중　→　2.4초 안에 Space 사격','Melee hit　→　Space to shoot within 2.4 s','近接命中　→　2.4秒以内に Space 射撃','近战命中　→　2.4 秒内按 Space 射击'],
+    followSwing:['사격 명중　→　2.4초 안에 F 근접 공격','Shot landed　→　F to strike within 2.4 s','射撃命中　→　2.4秒以内に F 近接','射击命中　→　2.4 秒内按 F 近战'],
+    finisher:['전용 연계기 준비','Finisher ready','連携技の準備完了','连携技就绪'],
+    finisherLine:['연계에 성공했습니다. 몸에 오라가 남아 있는 동안 전용 연계기를 쓸 수 있습니다.','Chain complete. Trigger your finisher while the aura surrounds your suit.','連携成功。スーツにオーラが残る間、専用連携技を発動できます。','连击成功。在光环消失前发动专属连携技。'],
+    finisherInput:['Q 연계기　 /　오라 지속 4초','Q Finisher　 /　4 s aura','Q 連携技　 /　オーラ 4秒','Q 连携技　 /　光环 4 秒'],
+    continuePlay:['계속하기','Continue','続ける','继续'],
+    firstCall:['슬로 시장  /  루안','Slo market  /  Ruan','スロ市場  /  ルアン','斯洛市场  /  卢安'],
+    firstTitle:['첫 거래','First commission','初めての取引','第一笔交易'],
+    firstLine:['“어제 뜬 수송선이 아직 안 왔어요. 낡은 항로도는 이제 못 믿겠어요. 직접 보고 온 길이라면, 제가 사죠.”','“Yesterday’s freighter never arrived. I can’t trust the old charts. Bring me a route you’ve flown yourself. I’ll pay.”','「昨日の輸送船がまだ来ない。古い航路図はもう信用できない。あなたが飛んで確かめた航路なら、私が買うよ。」','“昨天出发的货船还没到。旧星图已经不可靠了。如果是你亲自飞过的航线，我愿意买。”'],
+    firstGoal:['“슬로에 도착하면 시장으로 와요. 제 이름은 루안이에요.”','“Come find me at the market when you reach Slo. My name’s Ruan.”','「スロに着いたら市場へ来て。私はルアン。」','“抵达斯洛后来市场找我。我叫卢安。”'],
+    flyTitle:['파편 사이로','Through the debris','瓦礫帯を抜けて','穿越碎片带'],
+    flyLine:['기체는 목표를 향해 자동으로 전진합니다. 파편을 피하거나 부수세요. 빛나는 자원에 가까이 가면 자동으로 회수합니다.','Your ship cruises toward the waypoint. Dodge or break rocks. Fly close to glowing salvage to collect it.','目標へ自動で前進します。岩を避けるか破壊し、光る資源に近づいて回収しましょう。','飞船会自动向目标前进。避开或击碎岩石，靠近发光的资源即可自动回收。'],
+    flyInput:['A/D 좌우 이동　 W/S 가속·제동　 Space 공격','A/D Strafe　 W/S Throttle & brake　 Space Fire','A/D 左右移動　 W/S 加減速　 Space 攻撃','A/D 横移　 W/S 加速与制动　 Space 攻击'],
+    contactTitle:['요격대 접근','Interceptors inbound','迎撃隊接近','拦截队接近'],
+    contactLine:['첫 관측 기록을 저장했습니다. 항로 유도가 꺼졌습니다. 직접 기체를 조종해 요격대를 격파하세요.','First reading saved. Guidance is offline. Take the helm and destroy the interceptors.','最初の観測記録を保存。誘導が切れました。機体を操縦して迎撃隊を撃破しましょう。','已保存首次观测记录。导航已关闭。请手动驾驶，击毁拦截队。'],
+    gateTitle:['다음 항로로','Onward','次の航路へ','前往下一航段'],
+    gateLine:['요격대를 격파해 보상을 받았습니다. 주변에 남은 자원을 더 회수해도 좋습니다.','Patrol destroyed. Reward secured. You can still collect nearby salvage.','迎撃隊を撃破し、報酬を獲得しました。周囲の資源はまだ回収できます。','拦截队已消灭，奖励已领取。还可以继续回收附近的资源。'],
+    gateGoal:['청록색 고리 안으로 직접 비행하면 다음 항로가 열립니다.','Pilot your ship into the teal ring to chart the next leg.','青緑のリングに飛び込むと次の航路を選べます。','驾驶飞船进入青色光环，选择下一段航线。'],
+    resumeFlight:['조종 재개','Resume flight','操縦再開','继续驾驶'],
+    manualInput:['A/D 선회　 W/S 추진·제동','A/D Turn　 W/S Thrust & brake','A/D 旋回　 W/S 推進・制動','A/D 转向　 W/S 推进与制动'],
+    vectorInput:['WASD 이동','WASD Move','WASD 移動','WASD 移动'],
+    briefingLaunch:['출항하기','Launch','出航する','启航'],
     merchant:['이동 상선','Trade ship','交易船','商船'],
     barter:['장비 교환','Barter','装備交換','装备交换'],
     barterInfo:['상인에게 무장 부품을 넘겨 화력 10%p를 잃고 선체를 최대 55 수리합니다.','Trade 10 points of firepower for up to 55 hull repairs.','火力を10ポイント手放し、船体を最大55修理。','用10个百分点的火力换取最多55点船体修复。'],
@@ -81,6 +113,9 @@ const RouteChart=(()=>{
     retry:['다시 출항','Try again','再出発','重新出航'],
     choose:['경유지 선택','Choose a stop','経由地選択','选择航点'],
     gateway:['항로 선택','Route gate','航路選択','选择航线'],
+    bypass:['파편에 막혔습니다 · S 감속 후 Z/X 옆으로 이동','Debris ahead · S brake, then Z/X to sidestep','破片で停滞 · S で減速し Z/X で横移動','碎片挡路 · S 减速，再按 Z/X 横移'],
+    steerGate:['고리를 지나쳤다면 J 방향 보조 · WASD로 이동','Overshot? J toggles assist · move with WASD','通り過ぎたら J で方向補助 · WASD で移動','错过入口？按 J 开启转向辅助，WASD 移动'],
+    aimGate:['방향 보조 · WASD로 청록색 고리에 진입','Assist on · steer into the teal ring with WASD','方向補助中 · WASD で青緑のリングへ','方向辅助已开启 · 用 WASD 飞入青绿色光环'],
     enterGate:['청록색 고리 안으로 비행해 다음 항로를 선택하세요.','Fly into the teal ring to choose your next route.','青緑のリングに入って次の航路を選択。','飞入青绿色光环，选择下一段航线。'],
     depart:['항로 확정','Set course','航路決定','确定航线'],
     visibility:['구역 앞까지 보상 감지','sector reward range','区画先まで報酬を探知','区奖励探测范围'],
@@ -96,7 +131,7 @@ const RouteChart=(()=>{
     waiting:['점선 구역은 보상 미확인','Dotted nodes have unscanned rewards','点線は報酬未確認','虚线区域的奖励尚未探测'],
     keys:['방향키로 선택','Select with arrows','方向キーで選択','方向键选择'],
     kills:['격파','Kills','撃破','击毁'],
-    fly:['항로 유도 중 · A/D 회피 · W 가속','Guidance · A/D dodge · W accelerate','誘導中 · A/D 回避 · W 加速','导航中 · A/D 闪避 · W 加速'],
+    fly:['항로 유도 중 · A/D 회피 · W 가속 · Space 공격 · Shift 부스터','Guidance · A/D dodge · W accelerate · Space fire · Shift boost','誘導中 · A/D 回避 · W 加速 · Space 攻撃 · Shift 加速','导航中 · A/D 闪避 · W 加速 · Space 攻击 · Shift 加速'],
     fight:['A/D 선회 · W 추진 · Space 공격 · Shift 부스터 · H 특수기','A/D turn · W thrust · Space fire · Shift boost · H special','A/D 旋回 · W 推進 · Space 攻撃 · Shift 加速 · H 特技','A/D 转向 · W 推进 · Space 开火 · Shift 加速 · H 技能'],
     ephemeral:['이번 항해에서만 적용','For this voyage only','今回の航行のみ','仅限本次航行']
   };
@@ -166,7 +201,195 @@ const RouteChart=(()=>{
     c.fillStyle='#ccfff6';c.fillText(title,0,0);
     c.restore();
   }
-  function create(r,launch){
+  // Only the first sector teaches controls. A skipped obstacle must not
+  // cause an obsolete prompt after the intercept or at the next departure.
+  function lesson(r,b,p){
+    if(!p.hull)return;
+    // Let the last hit and the reward land before pausing. Crossing the ring
+    // before then already demonstrates the action and cancels this prompt.
+    if(r.mode==='exit'&&r.path.length===2&&r.exit&&!(b.sortie.after>1.35))return 'gate';
+    if(r.path.length!==1)return;
+    if(r.mode==='fight'&&b.sortie.enemies.length)return 'contact';
+    if(r.mode!=='travel')return;
+    // Ignore the rocks moored beside the launch point, even when in view.
+    const port=r.graph.port;
+    if(Math.hypot(p.x-port.x,p.y-port.y)<220)return;
+    const reach=Math.max(280,Math.hypot(p.vx,p.vy)*1.55);
+    const x=Math.cos(p.a),y=Math.sin(p.a);
+    if(b.rocks.some(o=>{
+      const dx=o.x-p.x,dy=o.y-p.y,forward=dx*x+dy*y;
+      return forward>0&&forward<reach+o.r&&Math.abs(dx*y-dy*x)<o.r+120;
+    }))return 'debris';
+  }
+  function surfaceLesson(b,descending,trading){
+    if(descending)return 'landing';
+    if(trading)return 'trade';
+    if(SloPatrol.gatherTarget(b))return 'gather';
+    if(b?.mode!=='combat'||b.practice||!b.swarm?.personal||b.swarm.run?.options)return;
+    if(PersonalArms.finishReady(b))return 'finisher';
+    if(PersonalArms.nextLinkInput(b))return 'link';
+  }
+  function surfaceCopy(stage,b){
+    if(stage!=='finisher'&&stage!=='link'){
+      return {source:label(stage==='trade'?'firstCall':'slo'),title:label(stage),
+        line:label(stage+'Line'),action:label(stage+'Input')};
+    }
+    const pilot=b.swarm.crew.major,cast=stage==='finisher',reverse=b.swarm.personal.open?.melee;
+    const moves=Origin.t('linkMoves_'+pilot).split('|'),i=cast?4:reverse?2:0;
+    return {source:label(stage),title:moves[i],line:cast?label('finisherLine'):moves[i+1],
+      action:cast?label('finisherInput'):reverse?label('followShot').replace('Space',PersonalArms.nextLinkInput(b)):label('followSwing'),
+      clip:'assets/guide/link-'+pilot+(cast?'-cast':reverse?'-reverse':'')+'.mp4?v=steps1'};
+  }
+  function surfaceExample(c,stage,t){
+    const u=(t%4)/4,ease=x=>.5-.5*Math.cos(Math.PI*Math.min(1,Math.max(0,x)));
+    c.globalAlpha=Math.min(1,u*12,(1-u)*12);
+    c.lineWidth=3;c.strokeStyle='#8ef5e6';c.fillStyle='#ffd18d';
+    if(stage==='landing'){
+      const x=-180+236*ease(u*1.55),y=-61+112*ease(u*1.18);
+      c.beginPath();c.moveTo(-320,68);c.lineTo(-162,91);c.lineTo(170,91);c.lineTo(310,54);c.stroke();
+      c.beginPath();for(const side of [-1,1]){c.moveTo(x+side*17,y+11);c.lineTo(x+side*32,y+40)}c.stroke();
+      Art.ship(c,x,y,0,.32*(1-ease(u*1.2)),t,1.3);
+    }else{
+      const isSale=stage==='trade',a=ease((u-.22)*2);
+      c.strokeStyle='#92c9d380';c.beginPath();c.moveTo(-150,0);c.lineTo(150,0);c.stroke();
+      for(const side of [-1,1]){
+        const x=side*166;
+        c.strokeStyle=side>0?'#78eadb':'#eab779';
+        c.beginPath();c.arc(x,0,68,0,Math.PI*2);c.stroke();
+        if(isSale){
+          c.font='bold 60px sans-serif';c.textAlign='center';c.fillStyle=c.strokeStyle;
+          c.fillText(side<0?'≋':'◈',x,19);
+        }else if(side>0){
+          for(const r of [10,26,46]){c.beginPath();c.arc(x,0,r,0,Math.PI*2);c.stroke()}
+        }
+      }
+      for(let i=-2;i<=2;i++){
+        const f=isSale?a:ease((u-.12-.05*(i+2))*1.8);
+        c.save();c.translate(-166+332*f,i*(1-f)*(isSale?0:17));
+        c.rotate(Math.PI/4);c.fillStyle=isSale?'#a5fff7':i%2?'#acf6f1':'#fdcf89';
+        c.shadowColor=c.fillStyle;c.shadowBlur=12;c.fillRect(-9,-9,18,18);c.restore();
+      }
+    }
+    c.globalAlpha=1;
+  }
+  function briefing(root,r,id,craft,stage,assisted,finish,surface){
+    const story=stage==='story',started=performance.now();
+    const [source,title,line,goal]=surface?[]:{
+      story:[label('firstCall'),'firstTitle','firstLine','firstGoal'],
+      debris:[label(id),'flyTitle','flyLine','flyInput'],
+      contact:[label(id),'contactTitle','contactLine',assisted?'vectorInput':'manualInput'],
+      gate:[label('secured')+'　 /　'+label(r.pool[id]),'gateTitle','gateLine','gateGoal']
+    }[stage];
+    let device=null;
+    root.classList.add('receiving');root.classList.toggle('in-flight',!story);
+    root.hidden=false;
+    const scene=document.createElement('section');
+    scene.className='pass-signal';scene.dataset.stage=stage;
+    scene.innerHTML=`<canvas aria-hidden="true"></canvas>
+      <header><span>◈　${label('slo')}　 /　${label(id)}</span><span>${craft||''}</span></header>
+      <article aria-live="polite"><small>${surface?.source??source}</small><h1>${surface?.title??label(title)}</h1><p>${surface?.line??label(line)}</p><strong></strong><div></div></article>
+      <footer><button class="next"></button></footer>`;
+    root.append(scene);
+    const find=s=>scene.querySelector(s),canvas=find('canvas'),c=canvas.getContext('2d');
+    let video;
+    if(surface?.clip){
+      video=document.createElement('video');
+      video.autoplay=true;video.loop=true;video.muted=true;video.playsInline=true;
+      video.src=surface.clip;
+      video.onerror=()=>video.remove();
+      canvas.replaceWith(video);
+    }
+    function hints(){
+      const layout=[PilotInput.pad,PilotInput.buttons?.[0],PilotInput.revision].join('/');
+      if(device===layout)return;
+      device=layout;
+      find('.next').innerHTML=label(surface?'continuePlay':story?'briefingLaunch':'resumeFlight')+'　<kbd>'+PilotInput.label('Enter')+'</kbd>';
+      const action=surface?.action??label(goal);
+      const adapt=text=>PilotInput.format(stage==='landing'?'land':stage==='trade'?'field':surface?'wave':'flight',text);
+      find('strong').textContent=adapt(action);
+      const tip=stage==='contact'?Origin.t('play'+craft):'';
+      find('article div').textContent=PilotInput.format('flight',tip);
+    }
+    function key(k){
+      if(!scene.isConnected||!['Enter','Escape'].includes(k))return;
+      video?.pause();
+      root.hidden=true;scene.remove();root.classList.remove('receiving','in-flight','guide-left');finish();
+    }
+    find('.next').onclick=()=>key('Enter');
+    function paint(){
+      hints();
+      if(video)return;
+      const w=canvas.clientWidth,h=canvas.clientHeight;
+      if(!w||!h)return;
+      const ratio=Math.min(2,devicePixelRatio||1);
+      if(canvas.width!==Math.round(w*ratio)||canvas.height!==Math.round(h*ratio)){
+        canvas.width=Math.round(w*ratio);canvas.height=Math.round(h*ratio);
+      }
+      const t=(performance.now()-started)/1000,unit=story?Math.min(w/1200,h/690):Math.min(w/600,h/255);
+      c.setTransform(ratio,0,0,ratio,0,0);c.clearRect(0,0,w,h);
+      c.shadowBlur=0;c.translate(w*(story?.74:.5),h*.5);c.scale(unit,unit);
+      if(surface)surfaceExample(c,stage,t);
+      else if(story){
+        for(let i=0;i<3;i++){
+          const u=(t*.31+i/3)%1;
+          c.strokeStyle='rgba(148,248,250,'+(.65*(1-u))+')';c.lineWidth=1.6;
+          c.beginPath();c.arc(65,-35,16+u*170,0,Math.PI*2);c.stroke();
+        }
+        Art.ship(c,-130+24*Math.sin(t*.35),72+9*Math.sin(t),-.47,.47,t,2.05);
+      }else if(stage==='debris'){
+        const phase=(t%4)/4,hit=.56;
+        for(let j=0;j<9;j++){
+          const x=340-((j*139+t*(55+j*5))%612),y=(j%2?1:-1)*(120+(j*67)%124),s=17+j*2;
+          c.save();c.translate(x,y);c.rotate(j+t*.3);
+          c.globalAlpha=Math.max(0,Math.min(1,(x+272)/74,(340-x)/45));
+          c.drawImage(Art.debrisSprite(j,80),-s,-s,s*2,s*2);c.restore();
+        }
+        const y=68*Math.cos(Math.min(1,phase/.4)*Math.PI/2)+68*Math.max(0,(phase-.83)/.17);
+        if(phase<hit){
+          const x=345-390*phase;
+          c.drawImage(Art.debrisSprite(0,110),x-42,-42,84,84);
+          if(phase>.42){
+            const u=(phase-.42)/.14;
+            c.shadowColor='#ffbf50';c.shadowBlur=13;c.fillStyle='#ffe5ac';
+            c.fillRect(-84+185*u,-2,27,5);c.shadowBlur=0;
+          }
+        }else for(let j=0;j<18;j++){
+          const u=(phase-hit)/(1-hit),a=j*2.4,d=Math.sin(Math.PI*Math.sqrt(u))*(18+j*3);
+          c.fillStyle=j%2?'#ffcd74':'#a0fbff';c.fillRect(127-291*u*u+d*Math.cos(a),y*u+d*Math.sin(a),5,5);
+        }
+        Art.ship(c,-135,y,0,.72,t,1.53);
+      }else if(stage==='contact'){
+        const angle=.38*Math.sin(t*1.7),x=190*Math.cos(angle),y=190*Math.sin(angle);
+        const sprite=Art.enemySprite(0,120);
+        c.save();c.translate(x,y);c.rotate(Math.PI+angle);
+        if(sprite)c.drawImage(sprite,-55,-55,110,110);
+        c.restore();
+        const yaw=Math.atan2(y,x+150);
+        c.save();c.translate(-150,0);c.rotate(yaw);c.setLineDash([8,9]);
+        c.strokeStyle='#9af7edb0';c.lineWidth=2;
+        c.beginPath();c.moveTo(60,0);c.lineTo(x+110,0);c.stroke();c.restore();
+        Art.ship(c,-150,0,yaw,.36,t,1.45);
+      }else{
+        const u=(t%5)/5;
+        paintExit(c,{x:84,y:0,radius:105},t);
+        c.save();c.globalAlpha=Math.min(1,u*9,(1-u)*8);
+        Art.ship(c,-245+340*Math.min(1,u*1.24),98*Math.max(0,1-u*1.24),-.28,.62,t,1.2);
+        c.restore();
+      }
+    }
+    paint();find('.next').focus({preventScroll:true});
+    DepartureAudio.cue(story?'wake':'advance');
+    return {key,paint};
+  }
+  function create(r,launch,journey=null){
+    // Keep stable graph IDs for navigation. Display the planet for this leg.
+    const label=id=>{
+      if(r?.deepLeg&&['pass','slo','arrive'].includes(id))return DeepSpace.t(id==='slo'?'fix':id==='pass'?'course':'jumpEnd');
+      if(journey&&['retry','ephemeral','exit'].includes(id))return Expedition.text(id);
+      const value=RouteChart.label(id);
+      return r?.destination&&['pass','slo','arrive'].includes(id)?
+        value.replace(RouteChart.label('slo'),Origin.t(r.destination)):value;
+    };
     const root=document.createElement('section');
     root.id='passage';root.hidden=true;
     document.getElementById('game').append(root);
@@ -174,13 +397,50 @@ const RouteChart=(()=>{
     manifest.id='pass-loadout';document.querySelector('#instrumentDeck .mission').append(manifest);
     const {current,visible}=SloRoute;
     const bossName=()=>Origin.t({A:'eclipse',B:'citadel',C:'observatory'}[r.boss]);
-    let selected=0,options=[],lastButton;
+    let selected=0,options=[],lastButton,brief,craft;
+    const shown=new Set();
+    const tutorialKey='origin-orbit.expedition.lessons.v1';
+    function remember(stage){
+      if(!journey)return;
+      if(!r.lessons?.includes(stage))(r.lessons??=[]).push(stage);
+      try{
+        const completed=new Set(JSON.parse(localStorage.getItem(tutorialKey)||'[]'));
+        completed.add(stage);
+        localStorage.setItem(tutorialKey,JSON.stringify([...completed]));
+      }catch{/* Keep the voyage-local record if storage is unavailable. */}
+    }
+    if(journey)try{
+      for(const id of JSON.parse(localStorage.getItem(tutorialKey)||'[]'))shown.add(id);
+      for(const id of r.lessons||[])shown.add(id);
+    }catch{}
+    function surface(stage,b,resume){
+      if(!root.hidden||shown.has(stage))return false;
+      shown.add(stage);
+      brief=briefing(root,r,'slo',craft,stage,false,()=>{remember(stage);brief=null;resume()},surfaceCopy(stage,b));
+      return true;
+    }
+    function teach(b,p,resume){
+      if(!root.hidden||shown.has('debris')&&shown.has('contact')&&shown.has('gate'))return false;
+      const stage=lesson(r,b,p);
+      if(!stage||shown.has(stage)||r.lessons?.includes(stage)||r.destination&&stage!=='gate')return false;
+      shown.add(stage);
+      const right=stage==='gate'?r.exit.x>p.x:
+        stage==='contact'&&b.sortie.enemies.filter(e=>e.x>p.x).length>b.sortie.enemies.length/2;
+      root.classList.toggle('guide-left',right);
+      brief=briefing(root,r,r.target,b.craft,stage,b.sortie.assisted,()=>{
+        remember(stage);
+        brief=null;resume();
+      });
+      return true;
+    }
     function stats(gain,armor){
       const reduction=armor?25+.75*gain.guard:gain.guard;
       return 'LV '+gain.level+'　'+label('firepower')+' +'+gain.power+'% · '+label('taken')+' −'+reduction+'%';
     }
+    let canOffer=false;
     function detail(id){
-      if(id==='slo')return label('approach');
+      if(['lens','jump','jumpEnd'].includes(id))return DeepSpace.t(id+'Info')+'<em>'+Epilogue.t('flight')+'</em>';
+      if(id==='slo')return PilotInput.format('land',label('approach'))+(canOffer?'<em>'+Epilogue.t('surface')+'</em>':'');
       const item=r.pool[id],gain=SloRoute.reward(r,id);
       let text=label(item+'Info');
       if(id==='flag')text='<em>'+bossName()+'　·　'+label('siege')+'<br>'+Origin.t('tactic'+r.boss)+'</em>'+text;
@@ -202,6 +462,7 @@ const RouteChart=(()=>{
       if(announce)DepartureAudio.cue('course');
       selected=(index+options.length)%options.length;
       const id=options[selected];
+      if(journey)r.planned=id;
       for(const el of root.querySelectorAll('[data-stop]'))el.setAttribute('aria-pressed',el.dataset.stop===id);
       for(const line of root.querySelectorAll('[data-leg]'))line.classList.toggle('course',line.dataset.leg===id);
       root.querySelector('.pass-info').innerHTML=detail(id);
@@ -213,12 +474,30 @@ const RouteChart=(()=>{
         (r.rewards.length?'<small>'+label('secured')+'</small>'+r.rewards.map(id=>'<span>'+icon(id)+label(id)+'</span>').join(''):'');
     }
     function commit(){
-      if(r.mode==='lost'){location.reload();return}
+      if(r.mode==='lost'){if(journey)journey.retry();else location.reload();return}
+      if(r.path.length===1&&!brief&&!r.ruanJob){
+        shown.clear();
+        brief=briefing(root,r,options[selected],craft,'story',false,()=>{brief=null;depart()});
+        return;
+      }
+      depart();
+    }
+    function depart(){
+      const id=options[selected];
+      if(journey&&['lens','jump','jumpEnd'].includes(id)){
+        root.hidden=true;journey.cross(id);return;
+      }
       if(!SloRoute.choose(r,options[selected]))return;
       loadout();
       root.hidden=true;launch();
     }
     function key(k){
+      if(brief)return brief.key(k);
+      if(r.mode==='earth'){
+        if(['Escape','Home','Enter',' '].includes(k))journey.home();
+        return;
+      }
+      if(journey&&(k==='Escape'||k==='Home'))return journey.home();
       if(k==='Enter'||k===' ')commit();
       else if(r.mode==='map'){
         if(['ArrowRight','ArrowDown','d','s'].includes(k))select(selected+1);
@@ -227,15 +506,23 @@ const RouteChart=(()=>{
       }
     }
     function show(b,p){
+      canOffer=journey&&b.stationFit?.earthSale;
+      craft=b.craft;
+      root.classList.toggle('earthView',r.mode==='earth');
+      root.classList.toggle('solarLeg',!!r.deepLeg);
+      if(r.mode==='earth'){
+        DeepDisplay.arrival(root,r.deep.kind,journey.home,b.stationFit?.earthBuyer);return;
+      }
       const {graph}=r,here=current(r),lost=r.mode==='lost',gain=r.lastGain;
       const {reachable,revealed}=visible(r);
-      options=here.next;
+      const paths=journey?DeepSpace.choices(r,b.stationFit):[];
+      options=r.deepLeg&&paths.length?paths:here.next.concat(paths);
       const risk=o=>o.id==='flag'?label('siege'):['wreck','lee','cache','rack','storm','haven','signal'].includes(o.id)?label('drift'):!o.foes.length?label('friendly'):o.foes.includes(3)?label('cruiser')+' '+(o.foes.length-1):label('hostile')+' '+o.foes.length;
-      const distance=o=>OrbitNav.distance(OrbitNav.leg(p,o,o.id==='slo'?OrbitNav.entryUnits:0).km);
+      const distance=o=>r.deepLeg&&o.id==='slo'?DeepSpace.span:OrbitNav.distance(OrbitNav.leg(p,o,o.id==='slo'?OrbitNav.entryUnits:0).km);
       let lanes='',points='';
       const inner=r.path.includes('gate');
       for(const o of Object.values(graph)){
-        const past=r.path.includes(o.id),active=options.includes(o.id)&&!lost;
+        const past=r.path.includes(o.id),active=(options.includes(o.id)||o.id==='slo'&&options.includes('jumpEnd'))&&!lost;
         for(const id of o.next){
           const next=graph[id],taken=past&&r.path.includes(id);
           const status=taken?'done':o.id===here.id?'open':reachable.has(o.id)?'ahead':'skipped';
@@ -249,24 +536,25 @@ const RouteChart=(()=>{
         points+='<button class="waypoint '+(o.id==='flag'?'boss ':'')+(o.v>=78?'lower ':'')+(o.id==='slo'?'world':o.id===here.id?'here':past?'past':!reachable.has(o.id)?'excluded':known?'visible':'unknown')+'" style="left:'+o.u+'%;top:'+o.v+'%" '+(active?'data-stop="'+o.id+'"':'disabled')+'><i>'+art+'</i><span>'+name+'</span></button>';
       }
       const cards=options.map(id=>{
+        if(paths.includes(id))return '<button class="pass-option deepOption" data-stop="'+id+'"><i>'+icon(id==='lens'?'scan':'drive')+'</i><span><b>'+DeepSpace.t(id)+'</b><small>'+DeepSpace.t('earth')+' · '+DeepSpace.span+'</small></span><strong>↗</strong></button>';
         const o=graph[id];
         return '<button class="pass-option" data-stop="'+id+'"><i>'+(id==='slo'?'↗':icon(r.pool[id]))+'</i><span><b>'+label(id)+'</b><small>'+distance(o)+(id==='slo'?'':' · '+risk(o))+'</small></span><strong>'+label(id==='slo'?'arrive':r.pool[id])+'</strong></button>';
       }).join('');
       const history=r.rewards.map(item=>'<span>'+icon(item)+label(item)+'</span>').join('');
       root.innerHTML=`<div class="pass-head">${VoyageInstruments.header(5,label('slo'),label('pass'),b.sortie.rules?RiskMenu.describe(b.sortie.rules):'',true)}
         <section><span>${inner?label('inward'):label('sector')}　<b>${String(r.rewards.length).padStart(2,'0')} / ${String(r.total).padStart(2,'0')}</b></span><span>${label('hull')}　<b>${Math.round(p.hull)}%</b></span>
-        <a href="?">←　${label('exit')}</a></section></div>
+        ${journey?'<button id="returnRoute">'+Expedition.text('home')+'</button>':''}<a href="?">←　${label('exit')}</a></section></div>
         <div class="pass-body"><div class="pass-field">
         <div class="pass-scroll"><div class="pass-map" style="--steps:${r.total+1}"><svg viewBox="0 0 100 100" preserveAspectRatio="none">${lanes}</svg>${points}</div></div>
         <div class="pass-key"><b>${icon('scan')}${r.range} ${label('visibility')}</b>${Object.keys(graph).some(id=>reachable.has(id)&&!revealed.has(id))?label('waiting'):''}</div></div>
         <div class="pass-plan">
-        <h2>${label(lost?'lost':options[0]==='slo'?'arrive':'choose')}${!lost&&options.length>1?'<span>↕　'+label('keys')+'</span>':''}</h2>
+        <h2>${paths.length?DeepSpace.t('choose'):label(lost?'lost':options[0]==='slo'?'arrive':'choose')}${!lost&&options.length>1?'<span>↕　'+label('keys')+'</span>':''}</h2>
         ${lost?'':cards}<p class="pass-info"></p>
-        <button class="pass-go">${label(lost?'retry':options[0]==='slo'?'arrive':'depart')} <kbd>${PilotInput.label('Enter')} ↵</kbd></button></div></div>
+        <button class="pass-go">${label(lost?'retry':options[0]==='slo'&&!paths.length?'arrive':'depart')} <kbd>${PilotInput.label('Enter')} ↵</kbd></button></div></div>
         <div class="pass-foot"><div><small>${label('secured')}　 /　${label('ephemeral')}</small><div>${history||'—'}</div></div>
         <strong role="status">${gain?(r.streak>=2?label('streak')+' ×'+r.streak+'　':'')+stats(gain,b.routeArmor)+
           (!lost&&gain.healed?'<br>'+label('repaired')+' +'+gain.healed:'')+
-          (r.reserve?'　'+label('reserve')+' +'+r.reserve:''):label('slo')+'　/　'+distance(graph.slo)}</strong></div>`;
+          (r.reserve?'　'+label('reserve')+' +'+r.reserve:''):(r.deepLeg?DeepSpace.t('earth'):label('slo'))+'　/　'+distance(graph.slo)}</strong></div>`;
       VoyageInstruments.hull(root,b.craft,b.maxFit);
       DepartureAudio.mount(root);
       DepartureAudio.scene(lost?'':'chart',b.sortie.rules?.risk||0);
@@ -274,27 +562,35 @@ const RouteChart=(()=>{
       const scroll=root.querySelector('.pass-scroll');
       scroll.scrollLeft=scroll.scrollWidth*here.u/100-scroll.clientWidth*.35;
       const planet=root.querySelector('.world canvas');
-      planet.getContext('2d').drawImage(Art.planet,0,0,220,220);
+      if(r.deepLeg)DeepDisplay.dot(planet);
+      else planet.getContext('2d').drawImage(Art.planet,0,0,220,220);
       const ship=root.querySelector('.here canvas');
       Art.ship(ship.getContext('2d'),90,90,0,.4,0,1.6);
       BrokerArt.preview(ship,b.craft,b.maxFit,158);
       const go=root.querySelector('.pass-go');
       for(const button of root.querySelectorAll('[data-stop]'))button.onclick=()=>{
-        select(options.indexOf(button.dataset.stop));go.focus({preventScroll:true});
+        select(Math.max(0,options.indexOf(button.dataset.stop)));go.focus({preventScroll:true});
       };
       go.onclick=commit;
-      if(!lost)select(0,false);
+      const ret=root.querySelector('#returnRoute');
+      if(ret)ret.onclick=journey.home;
+      if(!lost)select(journey?Math.max(0,options.indexOf(r.planned)):0,false);
       else root.querySelector('.pass-info').textContent=label(r.target)+'　/　'+label('kills')+' '+(r.kills+(here.id===r.target?0:b.sortie.kills));
       lastButton=null;hints();go.focus({preventScroll:true});
     }
     function hints(){
+      if(brief)return brief.paint();
       if(lastButton===PilotInput.label('Enter'))return;
       lastButton=PilotInput.label('Enter');
+      const ops=root.querySelector('#chartOps kbd');
+      if(ops)ops.textContent=PilotInput.binding('chart','r');
       const kbd=root.querySelector('.pass-go kbd'),hint=root.querySelector('h2 span');
       if(kbd)kbd.textContent=PilotInput.label('Enter')+(PilotInput.pad?'':' ↵');
+      const ret=root.querySelector('#returnRoute');
+      if(ret)ret.textContent=(PilotInput.pad?PilotInput.buttons[1]:'Esc')+'　'+Expedition.text('home');
       if(hint)hint.textContent=PilotInput.pad?'LS　↔':'↕　'+label('keys');
     }
-    return {show,key,hints,loadout,get open(){return !root.hidden}};
+    return {show,key,hints,loadout,teach,surface,setRoute(route){r=route},get open(){return !root.hidden}};
   }
-  return {create,label,paintExit};
+  return {create,label,paintExit,lesson,surfaceLesson,surfaceCopy};
 })();

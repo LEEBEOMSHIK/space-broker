@@ -1,6 +1,6 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
-const src=['assets/motion/slo-takes','assets/motion/slo-actions','assets/motion/slo-side-takes','assets/motion/slo-sprint-takes','assets/motion/slo-sprint','assets/motion/slo-carried','assets/motion/slo-ranged-takes','assets/motion/slo-ranged','crew-suit','world-assets','field-environment','surveyor','field-kit','gear-hud','planet','crawler','gas-forms','bank-signals','bank-events','bank-practice','bank-fx','bank-swarm','gas-defense','field-crew','field-run','voyage','personal-arms','assets/motion/prop-takes','personal-rig','personal-models','personal-fx'].map(n=>fs.readFileSync(require.resolve('../'+n+'.js'),'utf8')).join('\n');
-const {game,crew,arms,swarm,surveyor,rig,signals,arts,planet}=vm.runInNewContext(src+';({game:GasDefense,crew:FieldCrew,arms:PersonalArms,swarm:BankSwarm,surveyor:Surveyor,rig:PersonalRig,signals:BankSignals,arts:CrewArts,planet:PlanetSurface})',{Image:class{},SceneGraphics:null,structuredClone});
+const src=['assets/motion/slo-takes','assets/motion/slo-actions','assets/motion/slo-side-takes','assets/motion/slo-sprint-takes','assets/motion/slo-sprint','assets/motion/slo-carried','assets/motion/slo-ranged-takes','assets/motion/slo-ranged','crew-suit','world-assets','field-environment','surveyor','field-kit','gear-hud','planet','crawler','gas-forms','bank-signals','bank-events','bank-practice','bank-fx','bank-swarm','slo-patrol','gas-defense','field-crew','field-run','voyage','personal-arms','assets/motion/prop-takes','personal-rig','personal-models','personal-fx'].map(n=>fs.readFileSync(require.resolve('../'+n+'.js'),'utf8')).join('\n');
+const {game,crew,arms,swarm,surveyor,rig,signals,arts,planet,patrol}=vm.runInNewContext(src+';({game:GasDefense,crew:FieldCrew,arms:PersonalArms,swarm:BankSwarm,surveyor:Surveyor,rig:PersonalRig,signals:BankSignals,arts:CrewArts,planet:PlanetSurface,patrol:SloPatrol})',{Image:class{},SceneGraphics:null,structuredClone});
 function setup(major,slot){
   const b=game.start(6);
   assert.ok(crew.equip(b,{major,minor:major==='bot'?'well':'bot'}));
@@ -18,6 +18,134 @@ function attack(b,slot){
     swarm.weapons(b,{melee:!slot&&j<22,fire:!!slot&&(b.swarm.crew.major==='well'?j<6||j===37:j<41)},dt,0);
   }
 }
+test('Broker watches a charged rail release, not its needles or the returning hit',()=>{
+  const b=setup('gun',1);
+  b.slo={difficulty:'normal'};b.stationWeapons={gun:[3,3]};
+  const e=b.swarm.chief=b.enemies[0];
+  Object.assign(e,{x:27,small:false,chief:{hp:20}});
+  attack(b,1);
+  assert.equal(e.streak.style,'range');
+  assert.equal(e.streak.count,1);
+  assert.ok(e.hp<20);
+  b.kit.ammo=0;
+  attack(b,1);
+  assert.equal(e.streak.count,1);
+});
+test('All 16 weapons add a separate attack at +2 and extend the pattern at +3',()=>{
+  for(const id of crew.ids)for(const slot of [0,1]){
+    const [base,second,third]=[1,2,3].map(rank=>{
+      const b=setup(id,slot),fx=new Set(),dt=1/72;
+      b.stationWeapons={[id]:slot?[0,rank]:[rank,0]};
+      for(let j=0;j<215;j++){
+        b.time+=dt;b.reload=Math.max(0,b.reload-dt);
+        if(b.kit.fx&&(b.kit.fx.life-=dt)<=0)b.kit.fx=null;
+        swarm.weapons(b,{melee:!slot&&j<90,fire:!!slot&&(id==='well'?j<6||j===37:j<140)},dt,0);
+        for(const v of b.swarm.personal.fx)if(v.kind==='evolution')fx.add(v);
+      }
+      return Array.from(fx,v=>v.form);
+    });
+    assert.deepEqual(base,[]);
+    assert.ok(second.length&&third.length>second.length,JSON.stringify({id,slot,second,third}));
+  }
+});
+test('Vega +3 delays the crush, respects cover and cannot re-hit a boss with converging branches',()=>{
+  const setupWell=()=>{
+    const b=setup('well',0);
+    b.stationWeapons={well:[3,0]};
+    b.enemies[0].x=23;
+    return b;
+  };
+  const linked=swarm.linked,update=arms.update;
+  try{
+    for(const mode of ['exposed','blocked','boss']){
+      const b=setupWell(),e=b.enemies[0],hits=[];
+      if(mode==='boss'){
+        e.small=false;e.chief={hp:20};e.recover=1;
+        b.swarm.chief=e;
+      }
+      swarm.linked=(battle,p,z)=>mode!=='blocked'||z.x<22;
+      arms.update=(battle,input,dt,api)=>update(battle,input,dt,{...api,strike(...args){
+        if(args[6])hits.push([battle.time,args[4]]);
+        return 0;
+      }});
+      attack(b,0);
+      if(mode==='blocked')assert.equal(hits.length,0);
+      if(mode==='boss')assert.equal(hits.length,1);
+      if(mode==='exposed'){
+        assert.ok(hits.length>=2);
+        assert.ok(hits.at(-1)[0]-hits[0][0]>.15);
+        assert.equal(hits.at(-1)[1],2);
+      }
+    }
+  }finally{arms.update=update;swarm.linked=linked}
+});
+test('Slo plating deflects tightly spaced follow-ups but never a hit during core recovery',()=>{
+  const b=setup('gun',0),s=b.swarm,e=b.enemies[0];
+  e.small=false;e.chief={hp:20};s.chief=e;b.slo={difficulty:'hard'};
+  const volley=()=>{
+    b.time+=.1;
+    s.personal.followUps=[{event:++s.personal.serial,id:'gun',slot:0,type:'needle',p:{x:20,y:12},
+      z:{x:24,y:12},r:.6,delay:0,travel:.05,power:1,rank:2,time:b.time-.1,dir:0,seen:[]}];
+    swarm.weapons(b,{},1/60,0);
+  };
+  volley();assert.equal(e.hp,19);
+  volley();assert.equal(e.hp,19);
+  e.recover=1;volley();assert.equal(e.hp,17);
+  e.recover=0;b.time+=1.4;volley();assert.equal(e.hp,16);
+});
+test('Vega and Sion only recharge once for a landed +3 strike, never on a miss',()=>{
+  for(const id of ['well','gun'])for(const rank of [2,3])for(const miss of [false,true]){
+    const b=setup(id,0);
+    b.slo={difficulty:'normal'};
+    b.stationWeapons={[id]:[rank,0]};
+    b.kit.shield=30;
+    if(miss)b.enemies.length=0;
+    else b.enemies[0].x=23;
+    attack(b,0);
+    assert.equal(b.kit.shield,30+(!miss&&rank===3?(id==='well'?8:5):0),id+' '+rank);
+  }
+});
+test('Station tuning affects all 16 personal attacks, separately from field crate bonuses',()=>{
+  for(const id of crew.ids)for(const slot of [0,1]){
+    const baseline=setup(id,slot),b=setup(id,slot);
+    b.stationWeapons={[id]:slot?[0,3]:[3,0]};
+    assert.equal(arms.tune(b,1-slot).rank,0);
+    assert.equal(arms.tune(b,slot).rank,3);
+    attack(baseline,slot);attack(b,slot);
+    assert.ok(b.swarm.personal.hits[slot]>0,id+slot);
+    assert.equal(b.swarm.personal.mods[slot],0);
+    const period=s=>slot?s.cycle:s.swarm.meleeCycle;
+    assert.ok(period(b)<period(baseline),id+' '+slot+' '+period(b)+' vs '+period(baseline));
+  }
+});
+test('Locked crew cannot become the active or secondary specialization in the equipment bay',()=>{
+  const b=game.start(6);b.stationRoster=['rush','well','gun'];
+  assert.ok(crew.equip(b,{major:'rush',minor:'gun'}));
+  assert.equal(crew.equip(b,{major:'rush',minor:'time'}),false);
+  assert.equal(crew.equip(b,{major:'life',minor:'gun'}),false);
+  assert.equal(b.swarm.crew.major,'rush');
+  delete b.stationRoster;
+  assert.ok(crew.equip(b,{major:'life',minor:'time'}));
+});
+test('Mora twin shots are filtered only by closed Hunter cores and closed Broker final cores',()=>{
+  for(const [difficulty,exposed,expected,final=false] of [['normal',false,2],['hard',true,2],['hard',false,1],
+    ['normal',false,1,true],['normal',true,2,true],['easy',false,2,true]]){
+    const b=setup('bot',1),s=b.swarm,e=b.enemies[0];
+    b.slo={difficulty};s.chief=e;
+    Object.assign(e,{small:false,chief:{hp:20,final},recover:exposed?1:0});
+    for(let volley=1;volley<=2;volley++){
+      for(let j=0;j<80;j++){
+        b.time+=1/72;b.reload=Math.max(0,b.reload-1/72);
+        swarm.weapons(b,{fire:j===0},1/72,0);
+      }
+      assert.equal(s.personal.hits[1],expected*volley);
+      assert.equal(b.flashes.filter(f=>f.armor).length,(2-expected)*volley);
+      // Hunter shares the weak-point bonus, Broker deals two full pulse hits.
+      const damage=exposed?(difficulty==='hard'?4:6):expected;
+      assert.equal(e.hp,20-damage*volley);
+    }
+  }
+});
 test('Sion turns with the rail before the escape shot, even with movement and attack held',()=>{
   for(const fps of [30,60,72,120]){
     const b=setup('gun',1),a=arts.data(b),w=b.swarm.personal;
@@ -1253,6 +1381,16 @@ test('Slo Raon keeps the fourth slash and narrows only the basic opening strokes
   assert.ok(r.reach<a.reach&&r.arc<a.arc&&r.duration>a.duration);
   assert.equal(arms.chains.rush[3][5],Math.PI);
 });
+test('Lumi earns one pulse and a jump charge on real echo hits in all away defenses',()=>{
+  for(const leg of [1,2,3]){
+    const b=setup('time',0),s=b.swarm;
+    s.leg=leg;b.kit.shield=80;b.time=1;
+    for(let i=0;i<2;i++)s.personal.shots.push({kind:'echo',p:{x:20,y:12},z:{x:23,y:12},yaw:0,time:0,end:.1,kills:0,power:1});
+    swarm.weapons(b,{},1/60,0);
+    assert.equal(b.kit.shield,82);
+    assert.equal(s.crew.traceUntil,5);
+  }
+});
 test('Lumi recovers once for a pair of delayed hits and cannot bank excess shield',()=>{
   const b=setup('time',0),e=b.enemies[0],s=b.swarm;
   b.slo={};b.kit.shield=80;
@@ -1261,10 +1399,88 @@ test('Lumi recovers once for a pair of delayed hits and cannot bank excess shiel
   s.personal.shots.push(echo(),echo());
   swarm.weapons(b,{},1/60,0);
   assert.equal(e.hp,18);
-  assert.equal(b.kit.shield,84);
-  b.time+=2.79;crew.refraction(b,8);assert.equal(b.kit.shield,84);
-  b.time+=.02;crew.refraction(b,8);assert.equal(b.kit.shield,92);
+  assert.equal(b.kit.shield,82);
+  b.time+=2.79;crew.refraction(b,8);assert.equal(b.kit.shield,82);
+  b.time+=.02;crew.refraction(b,8);assert.equal(b.kit.shield,90);
+  b.time+=2.81;crew.refraction(b,8);assert.equal(b.kit.shield,98);
   b.time+=2.81;crew.refraction(b,8);assert.equal(b.kit.shield,100);
   b.time+=2.81;e.y=19;s.personal.shots.push(echo());
   b.kit.shield=20;swarm.weapons(b,{},1/60,0);assert.equal(b.kit.shield,20);
+});
+
+test('regroup renders only live personal effects, even after the weapon update stops',()=>{
+  const {draw}=vm.runInNewContext(fs.readFileSync(require.resolve('../personal-fx.js'),'utf8')+';PersonalFx',{
+    PersonalArms:arms,PersonalModels:{emit:{well:[170,130,255]}},
+    PlanetSurface:{height:()=>0},Surveyor:{mount:()=>({at:()=>[.32,.23,1]})}
+  });
+  const b=setup('well',1),w=b.swarm.personal;
+  b.mode='regroup';b.time=125.9153999999967;
+  const crash={kind:'crash',p:b.p,z:b.p,yaw:0,time:125.53954999999678,life:.34};
+  let gradients=0;
+  const ctx={createRadialGradient(...args){
+    assert.ok(Number.isFinite(args[5])&&args[5]>0,'positive radius');
+    gradients++;return {addColorStop(){}};
+  }};
+  for(const key of ['save','restore','beginPath','closePath','lineTo','moveTo','fill','stroke','arc','fillRect'])ctx[key]=()=>{};
+  const paint=()=>draw(ctx,b,(x,y,z)=>[x*80,y*40-z*67],1,()=>{});
+  w.fx=[];paint();const base=gradients;
+  w.fx=[crash,{...crash,time:b.time+1},{...crash,life:0}];
+  gradients=0;paint();assert.equal(gradients,base);
+  w.fx.push({...crash,time:b.time-.12});gradients=0;paint();
+  assert.equal(gradients,base+1);
+});
+
+test('sealed Slo sites only convert newly collected samples after a clean escape',()=>{
+  for(const [major,tier,cost,gain] of [['well','normal',5,7],['life','hard',9,5],['rush','normal',12,3],['time','easy',9,0]]){
+    const b=game.start(6);
+    crew.equip(b,{major});
+    arms.equip(b);
+    patrol.start(b,tier);
+    const z=b.slo.zones[0];
+    Object.assign(b.p,{x:z.x,y:z.y});
+    patrol.walk(b,game.begin);
+    b.swarm.next=999;
+    b.kit.shield=0;
+    const sample=n=>{
+      b.drops.push({x:b.p.x,y:b.p.y,amount:n,type:'quartz',pull:.3});
+      game.tick(b,{forward:0,side:0},1/60);
+      assert.equal(b.drops.length,0);
+    };
+    b.impact={time:b.time};
+    sample(cost);
+    assert.equal(b.kit.shield,0);
+    b.impact.time-=1.5;
+    b.rules.drain=true;sample(cost);b.rules.drain=false;
+    const banked=major==='life'||major==='well';
+    sample(cost-1);
+    assert.equal(b.kit.shield,banked?gain:0);
+    sample(1);
+    assert.equal(b.kit.shield,banked?2*gain:gain);
+    if(gain)assert.match(patrol.hint(b),/보호막/);
+    b.kit.shield=34;sample(cost*2);
+    assert.equal(b.kit.shield,gain?35:34);
+    assert.equal(b.bag.quartz,cost*5);
+  }
+});
+
+test('Navigator consecutive impacts drain the shield and never overcharge suit wear',()=>{
+  const b=setup('rush',1);
+  b.rules={tier:'easy',damage:.7,supply:1.3};
+  b.enemies=[];
+  b.swarm.leg=1;
+  b.swarm.chief={};
+  function crest(time){
+    b.time=time;b.hurt=0;
+    b.surges=[{x:b.p.x-.1,y:b.p.y,dx:1,dy:0,bend:0,length:6,u:0,hit:false}];
+    game.tick(b,{side:0,forward:0},1/60);
+    return b.impact;
+  }
+  assert.equal(crest(1).absorbed,12);
+  assert.equal(crest(2).absorbed,20);
+  assert.equal(crest(9).absorbed,12);
+  b.kit.shield=4;
+  const impact=crest(10);
+  assert.equal(impact.absorbed,4);
+  assert.equal(impact.wear,6);
+  assert.equal(b.kit.durability,94);
 });

@@ -1,13 +1,16 @@
-(function startFlight(titleContext) {
+(function startFlight(titleContext,fromTitle,claimed) {
   'use strict';
   Origin.translate();
-  if (Origin.title) { Origin.show(startFlight); PilotInput.start(()=> 'menu');return }
+  if (Origin.title) { Origin.show(startFlight); PilotInput.start(()=>FirstVoyage.active?'story':'menu');return }
+  if(!claimed&&!fromTitle&&!titleContext&&new URLSearchParams(location.search).get('scene')==='expedition'){
+    Origin.exclusive(()=>startFlight(null,false,true));return;
+  }
   BrokerDesk??=createBrokerDesk();
   const {t:tr,time:elapsed,settings:preferences}=Origin;
   const $=id=>document.getElementById(id);
   const view=$('view'),ctx=view.getContext('2d'),wave=$('wave').getContext('2d');
   const zoneGuide=ZoneGuide.create();
-  PilotInput.start(()=>RiskMenu.open?'menu':zoneGuide.active||passageChart?.open?'guide':paused||!$('fieldLab').hidden?'menu':
+  PilotInput.start(()=>FrontierUI.active||Epilogue.active||$('voyageReceipt')||$('stationWorks')?'menu':FirstVoyage.walking?'deck':FirstVoyage.active?'story':RiskMenu.open?'menu':journey&&passageChart?.open&&!$('passage').querySelector('.pass-signal')?'chart':zoneGuide.active||passageChart?.open?'guide':paused||!$('fieldLab').hidden?'menu':
     BrokerDesk.talking?'talk':BrokerDesk.active?'menu':groundTrial?.choosing?'guide':groundTrial?'wave':
     landing()?'land':onGround()?'field':missileCursor?'aim':'flight');
   const TAU=2*Math.PI,keys=new Set(),approach={x:7200,y:0},beacon={x:3100,y:-950};
@@ -29,13 +32,34 @@
     {id:'water',x:151,y:20+5*Math.sin(151*.065)+2*Math.cos(151*.14),label:'동쪽 하천',action:'E · 현재 물길 측량'}
   ];
   const home={x:0,y:0},dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y,(a.z||0)-(b.z||0));
+  let blockage=0,exitAge=0;
   let player,phase,clock,timer,items,paused,sound=false,audio=titleContext,last,near,burn;
   let nextApproachReadout=0;
   let detected,tracking,surveyed,fieldRoute;
   const evidenceReady=()=>items.has('wreck')&&items.has('water');
   const seekingMerchant=()=>!fieldRoute&&BrokerDesk.hasStock;
   const expedition=()=>!!trip||riverRun||entryScene==='environment'||regionId()!=='slo';
-  const localSites=()=>expedition()?(regionId()==='slo'?[merchant,carrier]:[outposts[regionId()]]):sites;
+  const sloLost=()=>BrokerDesk.state.crises?.slo?.phase==='lost';
+  const closedMarket={...merchant,abandoned:true,label:'나루 시장 · 주민 철수'};
+  const camp=SloSettlement.create(PlanetSurface.pedestrianRocks(23,14,10));
+  const campPort={...outposts.neve,camp};
+  const relay={id:'wreck',relic:'relay',x:32,y:18.3,label:'나루 시장 · 비상 기록기',action:'E · 마지막 교신 복원'};
+  const vault={id:'wreck',relic:'vault',x:32.52,y:12.14,label:'저수조 · 정수막 보관함',action:'E · 회수 좌표와 재가동 절차 복원'};
+  const haven=()=>sloLost()&&regionId()==='neve';
+  const settlement=()=>haven()?'camp':regionId()==='slo';
+  function localSites(){
+    if(!expedition())return sites;
+    if(haven())return [campPort,...camp.sites];
+    if(regionId()!=='slo')return [outposts[regionId()]];
+    if(!sloLost())return [merchant,carrier];
+    if(trip.leg!==3)return [closedMarket];
+    const {ruinRelay,ruinIntel}=BrokerDesk.state;
+    return [{...closedMarket,ruined:true},{...relay,read:ruinRelay},...(ruinRelay?[{...vault,read:ruinIntel}]:[])];
+  }
+  function nearestSite(){
+    return localSites().filter(s=>!s.abandoned&&!s.read&&s.id!=='ore'&&(s.relic||!items.has(s.id))&&dist(player,s)<3.7)
+      .sort((a,b)=>dist(player,a)-dist(player,b))[0];
+  }
   const unsoldAssays=()=>BrokerDesk.state.assays.some(r=>!r.sold);
   const riverBank={x:12,y:12,label:'슬로 강둑'};
   function riverGoal(){
@@ -50,9 +74,10 @@
     return BrokerDesk.hasStock||state.fixSold&&!state.surveyHull?merchant:{...home,label:'우주선'};
   }
   const fieldGoal=()=>trip?taskTarget():surveyRun?surveyFieldGoal():riverRun?riverGoal():expedition()?(unsoldAssays()&&localSites()[0]||{...home,label:'선내 시료실'}):seekingMerchant()?merchant:sites.find(s=>['wreck','water'].includes(s.id)&&!items.has(s.id))||{...home,label:'우주선'};
-  const canTrade=()=>phase==='field'&&!paused&&localSites().find(s=>s.id==='merchant'&&dist(player,s)<3.7)?.port;
+  const canTrade=()=>phase==='field'&&!paused&&localSites().find(s=>!s.abandoned&&s.id==='merchant'&&dist(player,s)<3.7)?.port;
   const firstSurvey=()=>phase==='flight'&&!belt?.sortie?.duel&&!destination&&(!expedition()||trip)&&!fieldRoute&&!tracking&&!BrokerDesk.routeReady&&entryScene!=='landing'?RouteSurvey.sites[BrokerDesk.state.samples.length]:null;
   function orbitGoal(){
+    if(passage?.mode==='deep')return DeepSpace.goal(passage.deep,player);
     if(onPassage()&&passage.mode!=='approach'){
       if(passage.exit){
         const point=passage.exit;
@@ -88,39 +113,48 @@
   const gearLights=Array.from(document.querySelectorAll('#gearStatus i'));
   const toolsUI=Array.from(document.querySelectorAll('[data-tool]'));
   let entryScene=new URLSearchParams(location.search).get('scene');
-  const passage=entryScene==='slo-route'?SloRoute.create():null;
+  const journey=entryScene==='expedition'?Expedition.begin(BrokerDesk.state.voyage):null;
+  let passage=journey?.route||(entryScene==='slo-route'?SloRoute.create():null);
   const onPassage=()=>passage&&phase==='flight'&&passage.mode!=='landed';
-  const passageChart=passage?RouteChart.create(passage,launchPassage):null;
-  if(passage){entryScene='cycle';orbits.slo.x=passage.graph.slo.x}
+  if(passage){if(!journey)entryScene='cycle';orbits[passage.destination||'slo'].x=passage.graph.slo.x}
   const hybridDemo=entryScene==='hybrid';
   if(hybridDemo)entryScene='cycle';
   const probeScreen=$('probeFeed').getContext('2d');
   let groundTrial=null,waveMix,orbitMix;
   const groundAudio=()=>groundTrial?.battle?.enemies?waveMix:null;
-  const audioOutput=()=>(mixed()?orbitMix:groundAudio())?.effects||audio.destination;
+  let fieldEffects;
+  function fieldOutput(){
+    if(!fieldEffects){
+      fieldEffects=audio.createGain();
+      fieldEffects.gain.value=preferences.fx/100;
+      fieldEffects.connect(audio.destination);
+    }
+    return fieldEffects;
+  }
+  const audioOutput=()=>(mixed()?orbitMix:groundAudio())?.effects||fieldOutput();
   function syncWaveAudio(){
     const enabled=sound&&!paused&&!groundTrial?.choosing&&!document.hidden;
     const sortie=mixed();
-    const briefing=campaign&&!passage&&sortie&&!trip.seconds&&paused;
+    const briefing=FirstVoyage.active||campaign&&!passage&&sortie&&!trip.seconds&&paused;
+    const surface=groundTrial||RiskMenu.open||passageChart?.open?'':BrokerDesk.talking?'market':
+      onGround()?'shore':landing()?groundMotion.contact?'shore':groundMotion.departed?'ascent':'descent':'';
     if(DepartureAudio.flying&&(!sortie||sortie.encounter==='live'||(passage&&!onPassage())))DepartureAudio.scene('');
-    if(sound&&!DepartureAudio.connected&&(briefing||RiskMenu.open||passageChart?.open||DepartureAudio.flying)){
+    if(surface&&!DepartureAudio.connected&&sound)DepartureAudio.scene(surface);
+    if(sound&&!DepartureAudio.connected&&(surface||briefing||RiskMenu.open||passageChart?.open||DepartureAudio.flying)){
       DepartureAudio.connect(audio);
       if(DepartureAudio.connected)mixLevels();
     }
     DepartureAudio.update(sound,!document.hidden&&(!paused||briefing||RiskMenu.open||passageChart?.open));
+    DepartureAudio.surface(surface,groundMotion);
     if(sound&&sortie&&!orbitMix){orbitMix=OrbitAudio.create(audio);mixLevels()}
     orbitMix?.update(sortie,enabled);
     waveMix?.update(groundTrial?.battle,enabled&&!sortie);
   }
   function mixLevels(){
-    const fx=Number($('waveFx').value)/100,bgm=Number($('waveBgm').value)/100;
+    const fx=preferences.fx/100,bgm=preferences.bgm/100;
+    if(fieldEffects)fieldEffects.gain.value=fx;
     waveMix?.levels(fx,bgm);orbitMix?.levels(fx,bgm);DepartureAudio.levels(fx,bgm);
   }
-  $('waveFx').value=preferences.fx;$('waveBgm').value=preferences.bgm;
-  $('waveFx').oninput=$('waveBgm').oninput=()=>{
-    mixLevels();
-    preferences.fx=Number($('waveFx').value);preferences.bgm=Number($('waveBgm').value);Origin.save();
-  };
   document.addEventListener('visibilitychange',syncWaveAudio);
   let selectedProbe=ScoutProbes.types[0],probeOpen=false,probeLinked=false,probeFrameAt=-1;
   let probeDeployed=false,shownProbePicture=null;
@@ -176,6 +210,7 @@
   const trip=BrokerDesk.state.voyage;
   const cycle=entryScene==='cycle';
   const campaign=!!trip&&!hybridDemo;
+  const passageChart=campaign?RouteChart.create(passage,launchPassage,journey?{home:returnToStation,retry:retrySector,cross:crossSpace}:null):null;
   // Keep old runs in progress on the standard ruleset. Never open a new
   // contract over a restored battle or allow re-signing a failed landing.
   if(campaign&&!trip.difficulty&&(trip.dock||trip.seconds||trip.completed||trip.leg||BrokerDesk.state.samples.length)){
@@ -183,13 +218,13 @@
     for(let i=0;i<=trip.leg+Number(!!trip.resume?.destination&&!cycle);i++)trip.contracts[i]=[];
   }
   function settleRisk(){
-    if(!campaign||passage||trip.riskResult!=null)return;
+    if(!campaign||passage||sloLost()||trip.riskResult!=null)return;
     if(cycle?trip.completed:voyageTask()==='done'){
       Contracts.finish(trip,false);
       BrokerDesk.checkpoint();
     }
   }
-  const chartPrefix=passage?'origin-orbit.passage.':hybridDemo?'origin-orbit.hybrid.':cycle?'origin-orbit.cycle.':'origin-orbit.voyage.';
+  const chartPrefix=journey?'origin-orbit.expedition.chart.':passage?'origin-orbit.passage.':hybridDemo?'origin-orbit.hybrid.':cycle?'origin-orbit.cycle.':'origin-orbit.voyage.';
   const mixed=()=>phase==='flight'&&belt?.sortie;
   const refitQuery=new URLSearchParams(location.search);
   function configureFit(enabled){
@@ -267,6 +302,7 @@
     }
   }
   function selectCraft(id){
+    if(journey&&id!==trip.craft)return;
     trip.craft=id;
     preferences.craft=id;Origin.save();
     FlightCraft.equip(belt,id);
@@ -423,7 +459,7 @@
   }
   const cycleNames=Array.from({length:5},(_,i)=>tr('step'+i));
   function cycleBrief(){
-    const {stage,scans,sales,fight,earned,water}=Voyage.cycleProgress(BrokerDesk.state);
+    const {stage,scans,sales,fight,earned,water,special}=Voyage.cycleProgress(BrokerDesk.state);
     const finished=trip.completed,first=!trip.seconds&&!scans&&!trip.dock;
     const steps=$('cycleSteps').children;
     if(trip.sloPatrol){
@@ -433,7 +469,6 @@
     }
     const summary=VoyageLoadout.summary(trip);
     $('cycleBrief').querySelector('.cycle-sky small').textContent=summary||tr('game')+'　/　SLO — 01';
-    if(first&&campaign)$('waveMix').hidden=true;
     for(let i=0;i<steps.length;i++)steps[i].dataset.status=i<stage?'past':i===stage?'now':'next';
     $('cycleBrief').hidden=false;
     $('game').classList.toggle('cycle-end',!!finished);
@@ -446,11 +481,20 @@
       tr('counts',{a:counts[0],b:counts[1]}),
       tr('landed'),
       fight?tr('defended',{n:fight.kills,wear:Math.round(fight.wear),r:trip.attempts}):'',
-      tr('sales',{n:sales,a:BrokerDesk.state.payments?.sold??120,b:water?.paid||0}),
+      tr(special?'salesSpecial':'sales',{n:sales,a:BrokerDesk.state.sold?(BrokerDesk.state.payments?.sold??120):0,b:water?.sold?water.paid:0,c:special}),
       tr('mods',{n:Math.round(player.hull)})
     ];
     for(let i=0;i<stage;i++)steps[i].querySelector('span').textContent=info[i];
     setText('cycleNote',tr(saveFailed?'failed':finished?'finishNote':hybridDemo?'hyDemo':'help'));
+    if(sloLost()){
+      steps[3].querySelector('b').textContent='나루 시장 폐쇄';
+      steps[3].querySelector('span').textContent='주민 철수 · 미판매 의뢰 만료';
+      if(finished){
+        setText('cycleName','슬로 철수 · 급수 의뢰 실패');
+        setText('cycleLead','실제 판매 수입 '+earned+' 아크 · 잔액 '+BrokerDesk.credits()+' 아크');
+        if(!saveFailed)setText('cycleNote','이번 항해의 슬로 거래 기회가 사라졌습니다. 새 항해에서 다시 도전할 수 있습니다.');
+      }
+    }
     $('resume').hidden=!!finished;
     $('resumeDock').hidden=!trip.dock||!!finished;
     $('restart').hidden=first;
@@ -471,7 +515,9 @@
       }
     }
   }
-  const voyagePort=()=>Voyage.route[trip.leg];
+  const voyagePort=()=>Voyage.port(trip);
+  const nextPort=()=>Voyage.nextPort(trip,BrokerDesk.state);
+  const shortCycle=()=>cycle&&(!sloLost()||trip.completed);
   const voyageTask=()=>Voyage.task(trip,BrokerDesk.state);
   let saveFailed=false,lastSave=0,resetArmed=false;
   function captureProgress(){
@@ -497,11 +543,11 @@
       Object.assign(approach,s.approach);Object.assign(belt,s.belt);
       if(belt.craft){
         belt.maxFit=!!(hybridDemo&&belt.maxFit);
-        belt.auxLaser=belt.maxFit||!!BrokerDesk.state.shipLaser;
+        belt.auxLaser=!!(journey&&s.belt.auxLaser)||belt.maxFit||!!BrokerDesk.state.shipLaser;
         belt.laserInstalled=false;
         ExpeditionVessel.setCraft(belt.craft,belt.maxFit);
       }
-      if(phase!=='flight'||destination)delete belt.sortie;
+      if(phase!=='flight'||destination&&!onPassage())delete belt.sortie;
       else if(belt.sortie&&s.tracking)HybridFlight.switchMode(belt.sortie,'signal');
       HybridFlight.channel(belt,s.player);
       player={...s.player};groundMotion=structuredClone(s.motion);corridor={...s.corridor};
@@ -518,21 +564,26 @@
       trip.mods={...kit.mods};trip.stores={...kit.stores};
       trip.pending=[...kit.samples.values()].filter(r=>!r.identified&&r.pending>0);
       trip.ore=kit.ore;
-      trip.carried={liquidSample:kit.liquidSample,liquidLitres:kit.liquidLitres,gasSample:kit.gasSample,gasFill:kit.gasFill};
+      trip.carried={...FieldKit.suitCondition(kit),liquidSample:kit.liquidSample,liquidLitres:kit.liquidLitres,gasSample:kit.gasSample,gasFill:kit.gasFill};
     }
     trip.cargo={...belt.cargo};trip.engine=driveIndex;
     if(onGround()||(landing()&&groundMotion.contact&&groundMotion.settled>.55))trip.hull=player.hull;
-    if(passage){lastSave=trip.seconds;return}
+    if(passage&&!journey){lastSave=trip.seconds;return}
+    if(journey&&(!journey.launched||trip.completed)){saveFailed=!BrokerDesk.checkpoint();return}
+    const prior=trip.resume;
     try{
       trip.resume=captureProgress();
       saveFailed=!BrokerDesk.checkpoint();
     }catch{saveFailed=true}
-    if(saveFailed){trip.resume=null;BrokerDesk.checkpoint()}
+    // A failed large snapshot must not replace the last playable save with an empty resume.
+    if(saveFailed)trip.resume=prior;
     lastSave=trip.seconds;
   }
   // Keep the landing available independently of the live autosave.
   function dockVoyage(){
-    if(voyagePort()!==regionId()&&Voyage.route[trip.leg+1]===regionId())trip.leg++;
+    Voyage.arrive(trip,BrokerDesk.state,regionId());
+    if(journey)Expedition.arrive(trip,regionId());
+    if(haven())BrokerDesk.arriveAtCamp();
     const {heading,pitch,bank,worldZ}=groundMotion;
     trip.dock={x:player.x,y:player.y,pose:{heading,pitch,bank,worldZ}};
     saveVoyage();
@@ -555,16 +606,22 @@
       keys.clear();groundTrial=null;
       PlanetSurface.setArena(null);
       switchChart(chartPrefix+voyagePort());
-      $('gasHUD').hidden=$('waveMix').hidden=true;
+      $('gasHUD').hidden=true;
       $('helm').classList.remove('probe-ground');
       player.hull=Math.min(100,player.hull+35);
+      if(journey?.frontier){
+        Frontier.record(trip,regionId(),'구역 방어');
+        Frontier.returnSample(trip,b.front);
+      }
       enterField();
-      message(Voyage.surveyText(b)+' · '+(voyageTask()==='trade'?'마을 매입상에게 E로 정보 제시':'함선에서 다음 항로 준비'));
+      Object.assign(kit,FieldKit.suitCondition(b.kit));
+      if(haven())BrokerDesk.arriveAtCamp();
+      message(voyageTask()==='relay'?'나루 폐허 · 시장 비상 기록기에 신호가 남아 있습니다.':Voyage.surveyText(b)+' · '+(voyageTask()==='trade'?'마을 매입상에게 E로 정보 제시':'함선에서 다음 항로 준비'));
       saveVoyage();hud();view.focus();
     }};
     groundTrial=makeDefense(mission);
     $('helm').classList.add('probe-ground');
-    $('gasHUD').hidden=$('waveMix').hidden=false;
+    $('gasHUD').hidden=false;
     $('gasHUD').setAttribute('aria-label',mission.region.name+' 방어전');
     if(!groundTrial.battle.patrol)document.querySelector('.gas-mission small').textContent=RiskMenu.t(mission.rules?.tier||'normal')+'　/　'+Battlefields.sites[trip.leg].name+' 방어';
     SloSoundtrack.preload();
@@ -575,11 +632,13 @@
     const task=voyageTask();
     // The west-bank house and canopy posts obstruct the direct bearing.
     // Point at the west entrance until the pilot can take the market aisle.
-    if(cycle&&phase==='field'&&home.x<17&&home.y<17&&
+    if((cycle||journey)&&!trip.leg&&phase==='field'&&home.x<17&&home.y<17&&
        ((task==='trade'&&player.x<20&&player.y<15.6)||
         (task==='depart'&&player.x>20&&!canBoard()))){
       return {x:18.6,y:17.45,label:'시장 서쪽 통로',via:true};
     }
+    if(task==='relay')return relay;
+    if(task==='vault')return vault;
     if(task==='trade')return outposts[voyagePort()];
     const key=voyagePort()+'/'+task;
     if(task==='liquid'||task==='vent'){
@@ -590,19 +649,20 @@
     return {...home,label:'선내 시료실'};
   }
   function voyageOrders(){
-    const task=voyageTask(),next=Voyage.route[trip.leg+1],b=groundTrial?.battle;
+    const task=voyageTask(),next=nextPort(),b=groundTrial?.battle;
     const name=FieldEnvironment.regions[destination||regionId()].name;
     const leg=(destination||regionId()!==voyagePort())?Math.min(3,trip.leg+1):trip.leg;
-    const progress=cycle?Voyage.cycleProgress(BrokerDesk.state):null;
-    const title=cycle?(trip.completed?tr('complete'):(progress.stage+1)+' / 5　'+cycleNames[progress.stage]):(leg+1)+' / 4　'+tr('leg'+leg);
-    const total=trip.fights.reduce((n,f)=>n+f.kills,0);
+    const progress=shortCycle()?Voyage.cycleProgress(BrokerDesk.state):null;
+    const title=journey&&task==='done'?Expedition.text('free'):sloLost()&&trip.completed?'슬로 철수 · 의뢰 실패':sloLost()&&trip.leg===3?
+      (trip.atHaven?'네브 · 나루 정착지':'슬로 · 나루 폐허'):shortCycle()?(trip.completed?tr('complete'):(progress.stage+1)+' / 5　'+cycleNames[progress.stage]):(leg+1)+' / 4　'+tr('leg'+leg);
+    const total=trip.fights.reduce((n,f)=>n+f.kills,0)+(b?.swarm?.total||0);
     const summary=Voyage.time(trip.seconds)+' · '+total+'기 격파 · 잔액 '+BrokerDesk.credits()+' 아크';
-    setText('title',saveFailed?tr('failed'):tr('status',{place:tr(destination||regionId()),time:elapsed(trip.seconds),cash:BrokerDesk.credits()}));
+    setText('title',BrokerDesk.stale?Expedition.text('stale'):saveFailed?tr('failed'):tr('status',{place:tr(destination||regionId()),time:elapsed(trip.seconds),cash:BrokerDesk.credits()}));
     setText('runTitle',title);
     let hint=$('hint').textContent;
     if(b){
       hint=b.mode==='ready'?(b.patrol?'슬로 자유 탐사':Battlefields.sites[trip.leg].name)+' · 왼쪽 장비함 E / W로 출입문까지 이동 → E로 열고 경사로로 나가기':
-        b.mode==='lost'?'우주복 파손 · E로 이번 방어전 재도전 · 장비함과 G 순간 방어를 활용하세요':b.mode==='won'?(Voyage.reportReady(b)?'조사 성공 · E로 정보를 보관하고 마을로 이동':Voyage.surveyText(b)):
+        b.mode==='lost'?GasDefense.lossText(b)+' · '+PilotInput.label('e')+' '+tr('retry'):b.mode==='won'?(Voyage.reportReady(b)?'조사 성공 · E로 정보를 보관하고 마을로 이동':Voyage.surveyText(b)):
         b.slo?SloPatrol.hint(b):
         b.swarm.clock<20?'전장 외곽의 장비함에서 E로 보급 · '+BankSignals.legend:
         b.rules?.drain?'방전 지대 · 시료 회수 시 전지만 충전':
@@ -614,7 +674,7 @@
         h<93000?(angle<25?'S로 기수를 25~35°까지 들고 Space로 가속':angle>35?'W로 기수를 조금 낮추세요':'Space 유지 · 100 km 부근에서 W로 수평 전환'):
         'Space 유지 · W/S로 기수 ±20°와 상승 경로 0~14° 유지';
     }else if(landing()&&groundMotion.contact&&!destination&&groundMotion.settled>.55){
-      hint=trip.fights[trip.leg]?'E로 다시 하선 · 함선 옆에서 E로 시료실 열기':passage?RouteChart.label('touch'):cycle?tr('cabin'):Battlefields.sites[trip.leg].name+' 방어 · E로 후방 장비실에 입장 · 접지 지점 자동 저장';
+      hint=trip.fights[trip.leg]?'E로 다시 하선 · 함선 옆에서 E로 시료실 열기':passage?RouteChart.label('touch').replace(tr('slo'),tr(regionId())):cycle?tr('cabin'):Battlefields.sites[trip.leg].name+' 방어 · E로 후방 장비실에 입장 · 접지 지점 자동 저장';
       setText('act',trip.fights[trip.leg]?'E · 하선':'E · 장비실');
     }else if(landing()&&!groundMotion.contact&&!groundMotion.abort){
       hint=tr('descend');
@@ -623,19 +683,20 @@
       const a=Math.atan2(goal.y-player.y,goal.x-player.x)-groundMotion.yaw;
       const turn=Math.atan2(Math.sin(a),Math.cos(a));
       const bearing=d<2?'도착':(Math.abs(turn)<.25?'정면':turn>0?'오른쪽 ↻':'왼쪽 ↺')+' '+Math.round(d)+' m';
-      const trade=['루안에게 파편 수와 원수 채취 지점 판매','이렌에게 기체 질소 좌표 판매 · 액체질소는 탈에서 더 비쌉니다','바루에게 액체질소 채취 지점 판매','루안에게 탈 분출구와 수송선 통과 시점 판매'][trip.leg];
-      const goalText=task==='done'?'순환 항해 완료':task==='trade'?trade+' · E 대화':task==='depart'?FieldEnvironment.regions[next].name+'행 · E로 시료실에서 항로 설정':
-        goal.label==='선내 시료실'?'E로 시료실 열고 성분 분석':goal.label+' · 4번 채집기로 F 길게';
-      hint=goalText+'　/　'+bearing;
+      const trade=trip.atHaven?'이렌에게 정수막 회수 정보 판매':['루안에게 파편 수와 원수 채취 지점 판매','이렌에게 기체 질소 좌표 판매 · 액체질소는 탈에서 더 비쌉니다','바루에게 액체질소 채취 지점 판매','루안에게 탈 분출구와 수송선 통과 시점 판매'][trip.leg];
+      const goalText=task==='relay'||task==='vault'?goal.label+' · '+goal.action:task==='done'?(journey||sloLost()?title:'순환 항해 완료'):task==='trade'?trade+' · E 대화':task==='depart'?FieldEnvironment.regions[next].name+'행 · E로 시료실에서 항로 설정':
+        goal.label==='선내 시료실'?'E로 시료실 열고 성분 분석':goal.label+' · 4번 채집기 · '+gatherKey();
+      const closer=journey&&task==='depart'?VoyageGuide.portPlan(BrokerDesk.state):'';
+      hint=(closer||goalText)+'　/　'+bearing;
       if(!$('fieldLab').hidden)hint=task==='depart'?($('labSite').value===next?Voyage.clearance(trip,BrokerDesk.state,next,kit.mods)||'개조 확인 완료 · 아래의 항로 설정 버튼으로 조종석 탑승':'항해 목적지에서 '+FieldEnvironment.regions[next].name+' 선택 · 환경에 맞게 개조 후 탑승'):task==='trade'?'현재 행성에서 하선 · '+trade:'시료를 분석한 뒤 현재 행성에서 다시 하선하세요.';
       if(task==='done'){
         settleRisk();
         hint='순환 항해 완료　'+summary+' · '+RiskMenu.t('unlock')+' '+Contracts.limit();
       }
-      setText('fieldTask',goalText);setText('fieldContract',title);
+      setText('fieldTask',closer||goalText);setText('fieldContract',title);
       $('surveyEvidence').hidden=$('fieldProof').hidden=true;
     }
-    if(cycle){
+    if(shortCycle()||(cycle||journey)&&!trip.leg){
       if(phase==='flight'&&!tracking&&!trip.completed){
         const target=firstSurvey()||approach;
         const angle=Math.atan2(target.y-player.y,target.x-player.x)-player.a;
@@ -647,7 +708,7 @@
         else hint=tr(firstSurvey()?'scan':'approach');
       }
       if(b?.mode==='combat'&&b.swarm.clock<20)hint=tr('collect');
-      if(phase==='field'&&task==='trade'&&!b&&$('fieldLab').hidden){
+      if(progress&&phase==='field'&&task==='trade'&&!b&&$('fieldLab').hidden){
         const stock=[!BrokerDesk.state.sold&&'파편 수',!progress.water?.sold&&'원수 채취 지점'].filter(Boolean);
         hint=hint.replace('파편 수와 원수 채취 지점',stock.join('와 '));
       }
@@ -659,6 +720,13 @@
       }
     }
     if(cycle&&trip.completed)hint=tr('complete');
+    if(journey&&task==='done'&&phase==='field')hint='의뢰 완료 · 함선으로 돌아가 다음 목적지를 선택하거나 정거장으로 귀환하세요.';
+    if(sloLost()&&task==='done'&&!trip.freePort)hint=(BrokerDesk.intakeOnline?'네브 · 서쪽 취수장 가동':'네브 · 정수막 회수 중')+'　'+summary;
+    else if(sloLost()&&trip.completed)hint='나루 시장 폐쇄 · 급수 의뢰 실패　'+summary;
+    else if(!b&&phase==='field'&&haven()&&!trip.atHaven&&!BrokerDesk.state.metHeru&&$('fieldLab').hidden)
+      hint+='　/　관측소 서쪽 · 이주민 헤루 '+Math.round(dist(player,camp.heru))+' m';
+    else if(!b&&phase==='field'&&sloLost()&&task==='depart'&&trip.leg===3)hint='정수막 정보 확보 · '+hint;
+    else if(sloLost()&&!b&&phase==='field'&&!trip.leg)hint='주민 철수 · '+hint;
     const sortie=mixed();
     $('flightMode').hidden=!sortie;
     if(sortie){
@@ -686,16 +754,22 @@
     if(onPassage()){
       const id=passage.target||SloRoute.current(passage).id;
       const d=OrbitNav.leg(player,passage.graph[id],id==='slo'?entryRadius:0);
-      const fighting=passage.mode==='fight',name=RouteChart.label(id);
-      const info=fighting&&id==='flag'?tr('tactic'+passage.boss):RouteChart.label(passage.exit?'enterGate':fighting?'fight':'fly');
+      const fighting=passage.mode==='fight',name=journey&&id==='slo'?tr(destination||'slo'):RouteChart.label(id);
+      const info=exitAge>5&&passage.exit?RouteChart.label(belt.sortie?.assisted?'aimGate':'steerGate'):passage.mode==='travel'&&blockage>=1.5?RouteChart.label('bypass'):fighting&&id==='flag'?tr('tactic'+passage.boss):RouteChart.label(passage.exit?'enterGate':fighting?'fight':'fly');
       $('flightMode').hidden=true;
-      setText('title',tr('sloRoute')+'　/　'+belt.craft+' · '+tr('hull'+belt.craft));
+      setText('title',(journey?tr(destination||'slo')+' · 2D':tr('sloRoute'))+'　/　'+belt.craft+' · '+tr('hull'+belt.craft));
       const targetName=id==='flag'?bossLabel({design:passage.boss}):RouteChart.label(passage.pool[id]||'pass');
       setText('runTitle',passage.exit?sortie.clearNotice:name+'　'+(fighting?targetName:OrbitNav.distance(d.km)));
       setText('runHint',info);setText('objective',name);setText('hint',info);
+      if(passage.deepLeg||passage.mode==='deep')setText('title',DeepSpace.t('course')+'　/　'+belt.craft+' · '+tr('hull'+belt.craft));
+      if(passage.mode==='deep'){
+        const [objective,tip]=DeepSpace.readout(passage.deep,player);
+        setText('runTitle',objective);setText('objective',objective);
+        setText('runHint',tip);setText('hint',tip);
+      }
       $('act').disabled=true;$('openDesk').disabled=true;
     }
-    if(paused)setText('voyageSummary',summary+' · 재도전 '+trip.attempts+'회　/　'+(saveFailed?'저장 실패':(trip.resume?'현재 진행 위치 저장됨':'마지막 접지 지점까지 저장됨')));
+    if(paused)setText('voyageSummary',BrokerDesk.stale?Expedition.text('stale'):summary+' · 재도전 '+trip.attempts+'회　/　'+(saveFailed?'저장 실패':(trip.resume?'현재 진행 위치 저장됨':'마지막 접지 지점까지 저장됨')));
   }
   const riverRun=entryScene==='slo-run';
   const surveyRun=entryScene==='slo-survey';
@@ -708,12 +782,24 @@
   $('surveyBearing').onclick=switchBearing;
   if(trip){
     if(cycle)$('game').classList.add('cycle');
+    if(journey){
+      $('returnPort').hidden=false;$('returnPort').textContent=Expedition.text('home');
+      $('returnPort').onclick=returnToStation;
+      $('pauseGoals').textContent=VoyageGuide.t('tab');
+      $('pauseGoals').onclick=()=>FrontierUI.show(trip,belt,player,regionId(),()=>{},true);
+      $('saveExit').hidden=false;$('saveExit').textContent=Expedition.text('save');
+      $('saveExit').onclick=()=>{saveVoyage();if(BrokerDesk.stale)return showReceipt();if(!saveFailed)location.assign('?');else setText('saveExit',tr('failed'))};
+    }
     $('voyageStart').hidden=true;$('voyageSummary').hidden=false;
     $('resumeDock').hidden=false;$('resumeDock').onclick=()=>{
+      if(passage?.mode==='deep'){
+        $('overlay').hidden=true;passage.mode='lost';retrySector(true);return;
+      }
       removeEventListener('pagehide',saveVoyage);
+      if(journey){passage.mode='landed';passage.target=null;passage.exit=null}
       trip.resume=null;BrokerDesk.checkpoint();location.reload();
     };
-    addEventListener('pagehide',saveVoyage);
+    // Register autosave only once the full checkpoint has been restored.
   }
   if(trip||riverRun||surveyRun){
     $('runOrders').hidden=false;$('game').classList.add('river-run');
@@ -915,7 +1001,7 @@
     if(!missileCursor)return;
     const scale=Math.min(view.width/660,view.height/600)*(flightView===1?orbitZoom:1);
     const x=500+(missileCursor.u-.5)*view.width/scale,y=300+(missileCursor.v-.5)*view.height/scale;
-    const kick=belt.impact*18;
+    const kick=belt.impact*18*preferences.shake/100;
     belt.aimPoint=flightView===1?{x:player.x+lookX+x-500-Math.sin(clock*95)*kick,
       y:player.y+lookY+y-300-Math.cos(clock*83)*kick,z:player.z}:
       SpatialFlight.aimPoint(player,flightView,chaseYaw,boostGlow,entryScene==='ship-modules',x,y,missileCursor.depth,belt.sortie?.blend,belt.sortie?.focus);
@@ -931,9 +1017,10 @@
     if(!missileCursor||flightView!==3)return;
     missileCursor.depth=Math.max(85,Math.min(600,missileCursor.depth+amount));updateMissilePoint();draw();
   }
-  function releaseStick(){
+  function releaseStick(cancelGather=true){
     stick=null;
-    if(!keys.has('f')){FieldKit.releaseDrill(kit);syncDrillSound()}
+    if(cancelGather)FieldKit.stopGather(kit);
+    if(!keys.has('f')&&!kit?.autoTarget){FieldKit.releaseDrill(kit);syncDrillSound()}
     pumpSound();
   }
   view.addEventListener('wheel',e=>{
@@ -950,6 +1037,10 @@
     stick={id:e.pointerId,x:e.clientX,y:e.clientY,downX:e.clientX,downY:e.clientY,moved:false,yaw:0,pitch:0};
     if(phase==='field'&&kit){
       const b=view.getBoundingClientRect(),picked=FieldKit.pick(kit,(e.clientX-b.left)/b.width,(e.clientY-b.top)/b.height);
+      if(preferences.autoGather&&(kit.autoTarget||['ore','water','gas'].includes(picked?.kind))){
+        // Wait for pointerup so dragging to look around never toggles a job.
+        stick.gather=picked||kit.autoTarget;return;
+      }
       if(picked?.kind==='ore'){stick.vein=picked;stick.held=0}
       if(picked?.kind==='water'||picked?.kind==='gas'){
         FieldKit.select(kit,3);stick.source=picked;
@@ -964,7 +1055,7 @@
         stick.moved=true;
         if(stick.drilling&&!keys.has('f')){FieldKit.releaseDrill(kit);syncDrillSound()}
       }
-      PlanetSurface.look(groundMotion,(e.clientX-stick.x)*.005,(e.clientY-stick.y)*.004);
+      lookAround((e.clientX-stick.x)*.005,(e.clientY-stick.y)*.004);
       stick.x=e.clientX;stick.y=e.clientY;return;
     }
     const travel=Math.min(75,view.clientWidth*.16);
@@ -973,13 +1064,15 @@
   });
   view.addEventListener('pointerup',e=>{
     if(phase!=='field'||paused||!kit||!stick||stick.id!==e.pointerId||stick.moved||stick.drilling||stick.source)return;
+    if(stick.gather){toggleGather(stick.gather);return}
     const b=view.getBoundingClientRect(),x=(e.clientX-b.left)/b.width,y=(e.clientY-b.top)/b.height;
+    if(preferences.autoGather&&(kit.tool===2||kit.tool===3))return;
     useTool(FieldKit.pick(kit,x,y),kit.clickRay?.(x,y));
     if(kit.fx?.vein&&kit.fx.runTime===0){kit.fx.tap=true;syncDrillSound()}
   });
   view.addEventListener('lostpointercapture',()=>{
     if(kit?.fx?.tap&&!stick?.drilling){stick=null;return}
-    releaseStick();
+    releaseStick(false);
   });
   const viewButtons=Array.from(document.querySelectorAll('[data-view]'));
   const fittingControls=$('fittingControls');
@@ -1298,12 +1391,11 @@
     osc.connect(amp);amp.connect(audioOutput());amp.gain.setValueAtTime(.055,audio.currentTime);
     amp.gain.exponentialRampToValueAtTime(.001,audio.currentTime+.22);osc.start(audio.currentTime);osc.stop(audio.currentTime+.22);
   }
-  let engineVoice=null;
   let pumpVoice=null;
   const pumpSounds={};
   function pumpSound(){
     const mode=phase==='field'&&kit?.flow&&sound&&audio&&!paused&&!BrokerDesk.active&&
-      (keys.has('f')||stick?.source&&!stick.moved)?kit.module:null;
+      (kit.autoTarget||keys.has('f')||stick?.source&&!stick.moved)?kit.module:null;
     if(mode=== (pumpVoice?.mode??null))return;
     if(pumpVoice){
       const {source,gain}=pumpVoice,t=audio.currentTime;
@@ -1323,7 +1415,7 @@
       pumpSounds[mode]=buffer;
     }
     const source=audio.createBufferSource(),gain=audio.createGain(),t=audio.currentTime;
-    source.buffer=pumpSounds[mode];source.loop=true;source.connect(gain);gain.connect(audio.destination);
+    source.buffer=pumpSounds[mode];source.loop=true;source.connect(gain);gain.connect(fieldOutput());
     gain.gain.setValueAtTime(.001,t);gain.gain.setTargetAtTime(.38,t,.052);
     source.onended=()=>{source.disconnect();gain.disconnect()};source.start(t);
     pumpVoice={source,gain,mode};
@@ -1332,7 +1424,7 @@
   function syncDrillSound(){
     const fx=kit?.fx;
     const cutting=audio&&sound&&!paused&&!BrokerDesk.active&&phase==='field'&&
-      fx?.vein&&!fx.broken&&!fx.released&&(keys.has('f')||(stick?.drilling&&!stick.moved)||fx.tap&&fx.runTime<.09);
+      fx?.vein&&!fx.broken&&!fx.released&&(kit.autoTarget||keys.has('f')||(stick?.drilling&&!stick.moved)||fx.tap&&fx.runTime<.09);
     if(Boolean(cutting)===Boolean(drillVoice))return;
     const now=audio.currentTime;
     if(!cutting){
@@ -1361,29 +1453,15 @@
     source.buffer=drillBuffer;source.loop=true;
     source.playbackRate.setValueAtTime(.54,now);source.playbackRate.exponentialRampToValueAtTime(1,now+.09);
     volume.gain.setValueAtTime(.001,now);volume.gain.exponentialRampToValueAtTime(.55,now+.055);
-    source.connect(volume);volume.connect(audio.destination);
+    source.connect(volume);volume.connect(fieldOutput());
     source.onended=()=>{source.disconnect();volume.disconnect()};
     source.start(now);drillVoice={source,volume};
-  }
-  function engineSound(){
-    if(!sound||paused||BrokerDesk.active||!landing()||!audio){
-      if(engineVoice){engineVoice.osc.stop();engineVoice.osc.disconnect();engineVoice.gain.disconnect();engineVoice=null}
-      return;
-    }
-    const load=Math.max(groundMotion.lift/11.4,groundMotion.main);
-    if(!engineVoice){
-      const osc=audio.createOscillator(),gain=audio.createGain();osc.type='triangle';gain.gain.value=0;
-      osc.connect(gain);gain.connect(audio.destination);osc.start();engineVoice={osc,gain};
-    }
-    engineVoice.osc.frequency.setTargetAtTime(37+load*68,audio.currentTime,.12);
-    engineVoice.gain.gain.setTargetAtTime(load*.075,audio.currentTime,.12);
   }
   function makeDefense(mission){return GasDefense.init(keys,strike=>strike?effect('shock'):ping(238),(weapon,enhanced)=>effect('pulse',weapon,enhanced),(enhanced,id)=>effect('swing',id||'baton',enhanced),(kind,impact)=>{if(!impact||!sound||!waveMix?.hit(impact))effect(kind)},(id,side)=>waveMix?.cue(id,side),mission)}
   function reset(){
     CrewHud.close();
     SurfaceHud.close();
     groundTrial=entryScene==='gas-defense'?makeDefense():entryScene==='trike'?SloTrike.init(keys):entryScene==='crawler'?SloCrawler.init(keys):entryScene==='probe-surface'?ProbeSurface.init():null;
-    $('waveMix').hidden=!groundTrial?.battle?.enemies;
     if(groundTrial?.battle?.enemies)SloSoundtrack.preload();
     $('helm').classList.toggle('probe-ground',!!groundTrial);
     $('gasHUD').hidden=entryScene!=='gas-defense';
@@ -1401,6 +1479,7 @@
     releaseStick();orbitPitchLatch=false;
     detected=tracking=surveyed=fieldRoute=false;
     belt=new DebrisField();fitWeapon(BrokerDesk.state.shipLaser?'laser':'popgun');driveIndex=BrokerDesk.state.drive?1:0;turnSpeed=beltNotice=0;
+    if(journey?.fit)belt.stationFit=journey.fit;
     if(trip){
       FlightCraft.equip(belt,trip.craft||(!trip.seconds&&!trip.dock?preferences.craft:'C'));
       trip.craft=belt.craft;
@@ -1508,13 +1587,14 @@
     }
     if(groundTrial?.battle){setOverview(false);syncMap();showSuitDetails(false)}
     surveyed=!!BrokerDesk.state.source;
-    if(trip)restoreProgress(trip.resume);
+    if(trip&&!trip.completed)restoreProgress(trip.resume);
     for(const b of viewButtons)b.setAttribute('aria-pressed',String(Number(b.dataset.view)===flightView));
     hud();
   }
   function enterAtmosphere(){
     if(onPassage()){
       passage.mode='landed';
+      delete passage.start;
       $('game').classList.remove('passage-flight');
     }
     delete belt.sortie;
@@ -1590,8 +1670,11 @@
     setOverview(false);syncMap();showSuitDetails(false);fieldDeckOpen=false;
     if(landing()){home.x=player.x;home.y=player.y;home.pose=groundMotion}
     phase=parkedPhase;syncDeck();groundMotion=PlanetSurface.start();groundMotion.yaw=-.65;groundMotion.facing=-.65;
-    const marketExit=trip?.leg===0&&voyageTask()==='trade'&&home.x<17&&home.y<17;
-    Object.assign(player,PlanetSurface.exitPoint(home,regionId()==='slo',marketExit?{x:18.6,y:17.45}:null),{z:0,vx:0,vy:0,vz:0,pitch:0,bank:0});
+    if(trip)groundMotion.fieldCrew={major:VoyageLoadout.draft(trip).major};
+    const marketExit=trip&&voyageTask()==='trade'
+      ?(!trip.leg&&home.x<17&&home.y<17?{x:18.6,y:17.45}:outposts[voyagePort()])
+      :null;
+    Object.assign(player,PlanetSurface.exitPoint(home,settlement(),marketExit),{z:0,vx:0,vy:0,vz:0,pitch:0,bank:0});
     recordGround(home);
     recordGround(player);
     const goal=fieldGoal();groundMotion.facing=groundMotion.yaw=Math.atan2(goal.y-player.y,goal.x-player.x);keys.clear();releaseStick();
@@ -1637,6 +1720,9 @@
     $('labAnalysis').hidden=!kit.analysis;
   }
   function refreshBench(){
+    if(journey?.frontier){
+      $('fieldOps').hidden=false;setText('fieldOps',FrontierUI.caption(trip,true));
+    }
     const {brine=0,quartz=0}=trip.hold;
     $('shipBench').hidden=false;
     setText('benchStock','선내 가공대　/　농축 염수 '+brine+' · 석영 '+quartz+' · 선체 '+player.hull+'%');
@@ -1670,20 +1756,23 @@
     reader.disabled=kit.signatureReader||balance<BrokerDesk.readerCost;
     reader.textContent=kit.signatureReader?'성분 식별기 장착됨':'성분 식별기 장착 · '+BrokerDesk.readerCost+' 아크';
     setText('readerInfo','잔액 '+balance+' 아크 · 분석한 성분은 채집 현장에서 식별합니다.');
-    $('sampleTradeHint').hidden=!unsoldAssays();
+    $('sampleTradeHint').hidden=!unsoldAssays()||sloLost()&&regionId()==='slo';
     if(riverRun){
       $('sampleTradeHint').hidden=!BrokerDesk.state.assays.some(r=>r.key==='slo/liquid'&&!r.sold);
       setText('sampleTradeHint','원수 채취 좌표와 분석 결과를 가지고 나루 시장의 루안에게 가세요.');
       riverOrders();
     }
     if(trip){
-      const site=$('labSite').value,next=Voyage.route[trip.leg+1];
+      const site=$('labSite').value,next=nextPort();
       const reason=Voyage.clearance(trip,BrokerDesk.state,site,kit.mods);
       $('labDepart').disabled=!!reason;
-      for(const opt of $('labSite').options)opt.disabled=opt.value!==regionId()&&opt.value!==next;
+      const roaming=journey&&voyageTask()==='done';
+      for(const opt of $('labSite').options)opt.disabled=!roaming&&opt.value!==regionId()&&opt.value!==next;
       $('voyagePlan').hidden=false;refreshBench();
-      const plan=next?'다음 항로 · '+Markets.ports[next].port:'마지막 정박 · 슬로';
-      setText('voyagePlan',plan+'　/　'+(reason||'회수 장비 '+(trip.hold.equipment?.length||0)+'종'));
+      const plan=roaming?'의뢰 완료 · 자유 항해 또는 정거장 귀환':next?'다음 항로 · '+Markets.ports[next].port:'마지막 정박 · '+Markets.ports[voyagePort()].port;
+      const priority=journey?VoyageGuide.portPlan(BrokerDesk.state):'';
+      setText('voyagePlan',priority||plan+'　/　'+(reason||'회수 장비 '+(trip.hold.equipment?.length||0)+'종'));
+      $('returnPort').classList.toggle('recommended',!!priority);
       $('sampleTradeHint').hidden=true;
       saveVoyage();voyageOrders();
     }
@@ -1708,6 +1797,7 @@
     keys.clear();releaseStick();FieldEnvironment.unload(kit);FieldKit.serviceSuit(kit);pumpSound();
     $('labSite').value=Object.keys(FieldEnvironment.regions).find(id=>FieldEnvironment.regions[id]===kit.region);
     $('labSite').disabled=riverRun;
+    if(journey&&voyageTask()==='depart'&&nextPort())$('labSite').value=nextPort();
     if(riverRun)$('labSite').closest('label').hidden=true;
     for(const [id,input] of Object.entries(modInputs))input.checked=kit.mods[id];
     setLabVisible(true);refreshLab();$('labDepart').focus();
@@ -1730,7 +1820,7 @@
       };
       // The cycle ends at orbital insertion. Only the continuing voyage has
       // another playable leg after Slo.
-      if(campaign&&!cycle&&!trip.contracts?.[trip.leg+1]){
+      if(campaign&&!shortCycle()&&trip.leg<3&&!trip.contracts?.[trip.leg+1]){
         keys.clear();releaseStick();
         RiskMenu.show(trip,trip.leg+1,false,depart,()=>$('labDepart').focus());syncWaveAudio();
       }else depart();
@@ -1762,7 +1852,8 @@
     if(destination)Object.assign(approach,orbits[destination]);
     orbitPitchLatch=keys.has('r')||keys.has('v');
     engine=pitchRate=turnSpeed=strafe=boostGlow=burstTime=0;levelAssist=false;chaseYaw=player.a;
-    if(cycle&&Voyage.finishCycle(BrokerDesk.state,destination,kit?.mods)){settleRisk();pause(true);return}
+    if(journey&&destination){nextFlight();return}
+    if(shortCycle()&&Voyage.finishCycle(BrokerDesk.state,destination,kit?.mods)){settleRisk();pause(true);return}
     message(destination?'항법 · '+Markets.ports[destination].port+' 접근 표지를 따라 비행하세요.':'AI · 대기권 이탈. 궤도 항법으로 전환합니다. W로 추진하고 행성 쪽으로 선회하면 다시 진입합니다.');
   }
   function useTool(selected,aim){
@@ -1780,19 +1871,43 @@
   }
   $('rangedChoice').onchange=e=>equipRanged(e.target.value);
   for(const b of toolsUI)b.onclick=()=>equip(Number(b.dataset.tool));
-  $('useTool').onpointerdown=e=>{if(paused||phase!=='field')return;e.currentTarget.setPointerCapture(e.pointerId);keys.add('f');useTool()};
+  const movementKeys=['w','s','a','d'];
+  function lookAround(dx,dy){
+    const gain=preferences.sensitivity/100;
+    PlanetSurface.look(groundMotion,dx*gain,dy*gain*(preferences.invertY?-1:1));
+  }
+  function gatherKey(){
+    return tr(kit?.autoTarget?'gatherStop':preferences.autoGather?'gatherTapKey':'gatherHoldKey');
+  }
+  function toggleGather(target){
+    keys.delete('f');
+    if(!kit.autoTarget&&(movementKeys.some(key=>keys.has(key))||groundMotion.jump>0||groundMotion.vz>0)){
+      message(tr('gatherMoving'));return;
+    }
+    FieldKit.toggleGather(kit,player,groundMotion,home,target);
+    syncDrillSound();pumpSound();
+  }
+  function pressTool(){
+    if(preferences.autoGather&&(kit.tool===2||kit.tool===3)){toggleGather();return}
+    keys.add('f');useTool();
+  }
+  $('useTool').onpointerdown=e=>{if(paused||phase!=='field')return;e.currentTarget.setPointerCapture(e.pointerId);pressTool()};
   function releaseToolKey(){
     keys.delete('f');
-    if(!stick?.drilling||stick.moved){FieldKit.releaseDrill(kit);syncDrillSound()}
+    if(!kit?.autoTarget&&(!stick?.drilling||stick.moved)){FieldKit.releaseDrill(kit);syncDrillSound()}
     pumpSound();
   }
   $('useTool').onlostpointercapture=releaseToolKey;
   $('collectorGauge').onpointerdown=e=>{
     if(paused||phase!=='field'||kit.tool!==3)return;
-    e.currentTarget.setPointerCapture(e.pointerId);keys.add('f');
+    e.currentTarget.setPointerCapture(e.pointerId);pressTool();
   };
   $('collectorGauge').onlostpointercapture=releaseToolKey;
-  $('useTool').onclick=e=>{if(!e.detail)useTool()};
+  for(const id of ['useTool','collectorGauge'])$(id).onclick=e=>{
+    if(e.detail||paused||phase!=='field')return;
+    if(preferences.autoGather&&(kit.tool===2||kit.tool===3))toggleGather();
+    else if(id==='useTool')useTool();
+  };
   $('refill').onclick=()=>{if(!paused&&phase==='field'){FieldKit.refill(kit);hud();view.focus()}};
   $('upgradeBaton').onclick=()=>{
     if(paused||phase!=='field'||!FieldKit.upgradeBaton(kit))return;
@@ -1829,12 +1944,11 @@
     if(mixed()){setFlightMode(tracking?'route':'signal');hud();return}
     tracking=!tracking;ping(620);hud();
   }
-  const controlHints=new Set(['flightMode','gunFit','pulse','runHint','hint','craftState','frameAbility','craftInfo','act','fieldTask','routeSite']);
+  const controlHints=new Set(['cameraMode','flightMode','gunFit','pulse','runHint','hint','craftState','frameAbility','craftInfo','act','fieldTask','routeSite','useTool','collectorHint','groundKeys','fieldFeedback','track','surveyBearing','levelFlight','weaponHint','routeHint']);
   function setText(id,value){
-    if(PilotInput.pad&&controlHints.has(id)&&typeof value==='string'){
-      if(groundTrial)value=PilotInput.waveHint(value);
-      else if(phase==='flight')value=PilotInput.flightHint(value);
-      else if(onGround())value=PilotInput.fieldHint(value);
+    if(controlHints.has(id)&&typeof value==='string'){
+      const profile=groundTrial?'wave':phase==='flight'?'flight':landing()?'land':'field';
+      value=PilotInput.format(profile,value);
     }
     if($(id).textContent!==value)$(id).textContent=value;
   }
@@ -1864,7 +1978,7 @@
       }else if(kit?.liquidSample||kit?.samples.has('slo/liquid')){
         title='선내 시료 분석';hint=$('fieldLab').hidden?'우주선까지 '+distance+' · 선체 곁에서 E로 시료실 열기':'시료 분석에서 성분 분석 선택 · 결과가 나올 때까지 대기';
       }else{
-        title='강물 시료 채취';hint='물가까지 '+distance+' · 4번 액체 채집기로 물을 향해 F 길게';
+        title='강물 시료 채취';hint='물가까지 '+distance+' · 4번 액체 채집기 · '+gatherKey();
       }
       setText('objective',title);setText('hint',hint);
       setText('fieldTask',title);setText('fieldContract','슬로 강둑 조사');
@@ -1918,7 +2032,7 @@
     setText('suitPressure',suit.pressure.toFixed(1)+' kPa');
     setDial('pressure',suit.pressure/30,$('suitPressure').textContent);
     const risks=FieldEnvironment.hazards(suit.region,suit.mods);
-    const warning=suit.air<=0?'산소 고갈':suit.pressure<18?'내압 위험':risks.length?risks.join(' · ')+' · '+(suit.exposure>6?'체력 감소':'노출 '+Math.floor(suit.exposure)+'초'):suit.durability<=0?'우주복 가동 중단':suit.durability<=25?'우주복 내구도 위험':suit.leaking?'기밀 손상':suit.air<60?'산소 부족':suit.health<25?'체력 위험':suit.winded?'기력 회복 중':'';
+    const warning=suit.air<=0?'산소 고갈':suit.pressure<18?'내압 위험':risks.length?risks.join(' · ')+' · '+(suit.exposure>6?'체력 감소':'노출 '+Math.floor(suit.exposure)+'초'):suit.durability<=0?'우주복 가동 중단':suit.durability<=25?'우주복 내구도 위험':suit.leaking?'기밀 손상':suit.air<90?'산소 약 '+Math.ceil(suit.air/suit.airRate)+'초':suit.health<25?'체력 위험':suit.winded?'기력 회복 중':'';
     setText('suitWarning',warning);$('suitWarning').hidden=!warning;
     setText('durabilityPercent',$('durabilityValue').textContent);
     const level=suit.durability<=25?'critical':suit.durability<=50?'low':'normal';
@@ -1936,6 +2050,17 @@
   function bankInstruments(b){
     if(b.practice)return;
     surfaceInstruments(b.kit,b.p,b.g.facing,b.cabin?.location,b.slo?SloPatrol.goal(b):PlanetSurface.arena?null:b.intakeSite);
+  }
+  function orbitalEntry(){
+    if(flightView!==1||phase!=='flight'||groundTrial)return null;
+    const dx=player.x-approach.x,dy=player.y-approach.y,dz=player.z;
+    const r=Math.max(1,Math.hypot(dx,dy,dz));
+    const alt=Math.max(0,(r*OrbitNav.kmPerUnit-OrbitNav.radiusKm)*1000);
+    if(alt>=1050000)return null;
+    const axis=Lander.rotate([1,0,0],player.pitch,player.bank,player.a);
+    const pitch=Math.asin(Math.max(-1,Math.min(1,(dx*axis[0]+dy*axis[1]+dz*axis[2])/r)));
+    const speed=OrbitNav.velocity((dx*player.vx+dy*player.vy+dz*player.vz)/r);
+    return '고도 '+(alt/1000).toFixed(1)+' km · 기수 '+Math.round(pitch*180/Math.PI)+'° · '+(speed<=0?'하강 ':'상승 ')+Math.abs(speed).toFixed(2)+' km/s';
   }
   function hud(){
     const ground=onGround(),field=phase==='field',all=evidenceReady();
@@ -1984,6 +2109,7 @@
     }
     if(field){
       for(const b of toolsUI)b.setAttribute('aria-pressed',String(Number(b.dataset.tool)===kit.tool));
+      setText('useTool',kit.tool>=2?gatherKey():'F · 장비 사용');
       setText('suitStatus','보호막 '+kit.shield+'%');setText('supply','전지 '+kit.ammo+'개  ·  전도성 광석 '+kit.ore+'개');
       setText('collectorStores',(kit.liquidSample?bottleLabel(kit.liquidSample,kit.liquidLitres):'액체통 비어 있음')+'　·　'+(kit.gasSample?bottleLabel(kit.gasSample,kit.gasFill):'압축통 비어 있음'));
       if(kit.tool===3){
@@ -1996,7 +2122,11 @@
         setText('collectorModule',kit.intake?sampleName(sample):water?'액체 호스':'기체 포집 헤드');
         setText('collectorSample',kit.intake?sample.origin+' · '+sample.temperature+' K'+(known?' · '+material.formula:''):'');
         setText('collectorValue',water?kit.liquidLitres.toFixed(1)+' / 4 L':Math.floor(fill*100)+'%');
-        setText('collectorHint',kit.block||(!kit.intake?'채집 가능한 지점으로 접근':fill>=1?'용기 가득 참':kit.flow?(water?'액체 유입 중':'기체 압축 중'):'F 또는 여기 길게 누르기'));
+        const help=kit.block||(!kit.intake?'채집 가능한 지점으로 접근':fill>=1?'용기 가득 참':
+          kit.autoTarget?tr('sampleActive')+' · '+tr('gatherStop'):kit.flow?(water?'액체 유입 중':'기체 압축 중'):
+          tr(preferences.autoGather?'gatherTapHere':'gatherHoldHere'));
+        setText('collectorHint',help);
+        gauge.setAttribute('aria-label',sampleName(sample)+' · '+$('collectorHint').textContent);
       }
       $('refill').disabled=!kit.ore||paused;
       $('upgradeBaton').hidden=!!kit.coil;
@@ -2022,9 +2152,9 @@
     $('groundKeys').hidden=!surface;$('strafeControls').hidden=surface;$('laserKey').hidden=surface;
     $('afterburner').hidden=surface;$('hullStatus').hidden=ground;$('cameraMode').hidden=!surface||(landing()&&flightView===1);
     setText('cameraMode',landing()?(groundMotion.dynamic?'동적 착륙 시점':'고정 후방 시점'):(groundMotion.first?'1인칭 · V 전환':'3인칭 · V 전환'));
-    setText('groundKeys',landing()?'드래그로 피치·선회 · R/V 수직 추력 · Space 주엔진 · X 감속 / 수평':'1~4 장비 교체 · 4 채집기 · 대상 또는 F 길게 · 드래그 / 방향키 시선 · 휠 확대 · Shift 달리기 · Space 점프 · V 시점 · I 우주복 진단 · M 지도');
+    setText('groundKeys',landing()?'드래그로 피치·선회 · R/V 수직 추력 · Space 주엔진 · X 감속 / 수평':'1~4 장비 교체 · 3 채광 / 4 채집 · '+gatherKey()+' · 드래그 / 방향키 시선 · 휠 확대 · Shift 달리기 · Space 점프 · V 시점 · I 우주복 진단 · M 지도');
     if(surface){
-      const poi=landing()?(groundMotion.target?[{...groundMotion.target,label:'내 표식'}]:[]):[...localSites().filter(s=>s.id!=='ore'),...kit.targets.filter(t=>t.kind==='ore'),{...home,label:'탐사선'}];
+      const poi=landing()?(groundMotion.target?[{...groundMotion.target,label:'내 표식'}]:[]):[...localSites().filter(s=>!s.abandoned&&s.id!=='ore'),...kit.targets.filter(t=>t.kind==='ore'),{...home,label:'탐사선'}];
       const dirs=['앞','오른쪽 앞','오른쪽','오른쪽 뒤','뒤','왼쪽 뒤','왼쪽','왼쪽 앞'];
       const visible=landing()?poi:poi.filter(nearby);
       $('surfaceGuide').hidden=!landing()&&!visible.length;
@@ -2039,7 +2169,7 @@
     if(landing()){
       const g=groundMotion,goal=g.target,meet=ApproachChart.intercept(g,player);
       const floor=meet||player;
-      const unsafe=PlanetSurface.unsafeLanding(floor.x,floor.y,regionId()==='slo');
+      const unsafe=PlanetSurface.unsafeLanding(floor.x,floor.y,settlement());
       $('clearLandingPin').hidden=!goal;
       const outside=meet&&(meet.x<Lander.sector.minX||meet.x>Lander.sector.maxX||meet.y<Lander.sector.minY||meet.y>Lander.sector.maxY);
       const guidance=g.departed&&g.alt>55?'궤도 진입 · 100 km / 수평 '+Lander.orbitSpeed+' m/s / 상승 경로 0~14° / 기수 ±20°':
@@ -2048,7 +2178,7 @@
       setText('approachData',(g.main>.02?'주엔진 '+Math.round(100*g.main)+'% · ':'')+(unsafe?(meet?'예상 접지 지형 주의 · ':'기체 아래 지형 주의 · '):'')+guidance);
       ApproachChart.draw($('landingChart'),player,g);
     }
-    near=field?localSites().find(s=>s.id!=='ore'&&!items.has(s.id)&&dist(player,s)<3.7):null;
+    near=field?nearestSite():null;
     let title,hint,action,enabled=true;
     switch(phase){
       case 'flight':{
@@ -2105,7 +2235,7 @@
           title=FieldEnvironment.regions[regionId()].name+' 착륙 완료';
           if(trip&&!trip.fights[trip.leg])hint=Battlefields.sites[trip.leg].name+' 방어 · 장비실에서 준비하고 후방 출입문으로 나가세요.';
           else if(seekingMerchant())hint='하선 후 보급처 상인에게 탐사 정보를 제시하세요.';
-          else hint='하선해 주변을 조사하거나 '+(PilotInput.pad?PilotInput.buttons[7]:'R')+' 키로 다시 이륙하세요.';
+          else hint='하선해 주변을 조사하거나 '+PilotInput.binding('land','R')+' 키로 다시 이륙하세요.';
         }else if(destination&&groundMotion.contact)hint=Markets.ports[destination].port+'행 · R로 이륙하고 S로 기수를 들어 Space로 가속하세요.';
         else if(groundMotion.contact&&seekingMerchant())hint='E로 하선한 뒤 보급처 상인까지 걸어가 탐사 정보를 제시하세요.';
         enabled=groundMotion.contact&&groundMotion.settled>.55;
@@ -2123,7 +2253,7 @@
       setText('objective','슬로 나루 마을');setText('hint','물지게꾼 헤루에게 시장 위치를 물어보세요. 황토색 차양 아래에서 루안이 탐사 정보를 삽니다.');
     }
     if(field&&entryScene==='collector'&&kit.tool===3){
-      setText('objective','물·기체 채집 시험');setText('hint','물가에서 F를 길게 누르세요. 수증기처럼 피어오르는 분출구로 걸어가면 기체 포집 헤드가 연결됩니다.');
+      setText('objective','물·기체 채집 시험');setText('hint','물가에서 '+gatherKey()+' · 분출구로 걸어가면 기체 포집 헤드가 연결됩니다.');
     }
     if(field&&entryScene==='range'){
       const alive=kit.targets.filter(t=>t.hp);
@@ -2133,17 +2263,17 @@
     }
     if(field&&expedition()){
       setText('objective',kit.region.name+' · '+kit.region.site);
-      setText('hint',unsoldAssays()?'매입상 곁에서 E로 대화하세요. 다른 행성으로 가려면 함선의 시료실에서 목적지를 지정하세요.':'F를 길게 눌러 채취하고 함선 곁에서 E로 시료실을 열어 분석하세요.');
+      setText('hint',unsoldAssays()?'매입상 곁에서 E로 대화하세요. 다른 행성으로 가려면 함선의 시료실에서 목적지를 지정하세요.':'시료 채취 · '+gatherKey()+' · 함선 곁에서 E로 시료실을 열어 분석하세요.');
       setText('act',near?.action||(canBoard()?'E · 선내 시료실':'함선으로 복귀'));$('act').disabled=!(canBoard()||near);
     }
     if(riverRun)riverOrders();
     if(surveyRun)surveyOrders();
     if(field){
-      const prompt=kit.noticeTime?kit.notice:entryScene==='range'?'5 산탄 · 6 정밀 · 7 저소음　|　경계 '+kit.targets.filter(t=>t.hp&&t.alert).length+'기':near||canBoard()?(action.startsWith('E')?action:'E · '+action):
-        kit.focus&&nearby(kit.focus)?kit.focus.name+' · F '+(kit.tool===2?'채굴':'공격'):'';
-      $('fieldFeedback').hidden=!prompt||kit.tool===3;setText('fieldFeedback',prompt);
+      const prompt=kit.autoTarget?.kind==='ore'?tr('miningActive')+' · '+tr('gatherStop'):
+        near?.relic?near.action:kit.noticeTime?kit.notice:entryScene==='range'?'5 산탄 · 6 정밀 · 7 저소음　|　경계 '+kit.targets.filter(t=>t.hp&&t.alert).length+'기':near||canBoard()?(action.startsWith('E')?action:'E · '+action):
+        kit.focus&&nearby(kit.focus)?kit.focus.name+' · '+(kit.tool===2?gatherKey():'F 공격'):'';
+      $('fieldFeedback').hidden=!prompt||kit.tool===3&&!near?.relic;setText('fieldFeedback',prompt);
     }
-    engineSound();
     const drive=FlightCraft.drive(belt,drives[driveIndex]);
     setText('driveLevel',drive.name);setText('accel',(OrbitNav.velocity(drive.accel)*1000/OrbitNav.cruiseRate).toFixed(1)+' m/s²');setText('limit',OrbitNav.velocity(drive.limit).toFixed(2)+' km/s');
     const prefix=belt.craft?tr('statSlots')+' '+FlightCraft.slots(belt)+' / '+FlightCraft.frame(belt).slots+'　':'';
@@ -2180,12 +2310,22 @@
     setText('speed',landing()?(groundMotion.alt<45?groundMotion.alt.toFixed(1)+' m':distanceText(Lander.altitude(groundMotion.alt))):ground?groundMotion.speed.toFixed(1)+' m/s':OrbitNav.velocity(Math.hypot(player.vx,player.vy,player.vz)).toFixed(2)+' km/s');
     $('attitude').hidden=ground;$('pitchControls').hidden=surface;
     const horizontal=landing()?Lander.horizontalSpeed(groundMotion):0;
-    setText('attitude',landing()?'기수 '+Math.round(groundMotion.pitch*180/Math.PI)+'° · 경로 '+Math.round(Lander.pathAngle(groundMotion)*180/Math.PI)+'° · 수평 '+horizontal.toFixed(1)+' m/s · '+(groundMotion.landingSpeed>0?'상승 ':'하강 ')+verticalSpeedText():'피치 '+Math.round(player.pitch*180/Math.PI)+'° · 항로면 '+OrbitNav.distance(player.z*OrbitNav.kmPerUnit)+(levelAssist?' · 복귀 중':''));
+    const entry=orbitalEntry();
+    view.parentElement.classList.toggle('entry-hud',!!entry||landing());
+    setText('attitude',entry||(landing()?'기수 '+Math.round(groundMotion.pitch*180/Math.PI)+'° · 경로 '+Math.round(Lander.pathAngle(groundMotion)*180/Math.PI)+'° · 수평 '+horizontal.toFixed(1)+' m/s · '+(groundMotion.landingSpeed>0?'상승 ':'하강 ')+verticalSpeedText():'피치 '+Math.round(player.pitch*180/Math.PI)+'° · 항로면 '+OrbitNav.distance(player.z*OrbitNav.kmPerUnit)+(levelAssist?' · 복귀 중':'')));
     setText('ws',landing()?'기수 내림 / 올림':ground?'전진 / 후진':'추진 / 역추진');setText('ad',landing()?'좌 / 우 선회':ground?'좌 / 우 이동':'기수 회전');setText('scaleText',landing()&&groundMotion.alt>60?'비행 시간 ×'+(Lander.timeScale(groundMotion.alt)*Lander.approachTempo(groundMotion)).toFixed(1):surface?'지표 기준':'항해 시간 ×'+cruiseClock().toFixed(1));
     if(trip)voyageOrders();
   }
   function interact(){
+    if(!paused&&passage?.mode==='deep'&&DeepSpace.use(passage.deep,player)){
+      ping(820);saveVoyage();hud();return;
+    }
     if(onPassage())return;
+    if(!paused&&phase==='field'&&!BrokerDesk.active)near=nearestSite();
+    if(!paused&&phase==='field'&&near?.relic&&!BrokerDesk.active){
+      if(BrokerDesk.inspectRuin(near.relic)){ping();saveVoyage();hud()}
+      return;
+    }
     if(!paused&&phase==='field'&&near?.id==='resident'&&!BrokerDesk.active){
       keys.clear();releaseStick();BrokerDesk.greetResident();return;
     }
@@ -2242,7 +2382,7 @@
     hud();
   });
   function pause(value){
-    if(RiskMenu.open)return;
+    if(RiskMenu.open||FirstVoyage.active)return;
     if(passageChart?.open)return;
     if(zoneGuide.active)return;
     if(!value&&hybridDemo&&belt?.sortie?.duel&&belt.sortie.result){returnToBay();return}
@@ -2254,21 +2394,38 @@
     if(value&&belt){belt.wind=0;belt.winding=false}
     if(trip){setText('resume',tr('resume'));resetArmed=false;setText('restart',tr('retry'));saveVoyage()}
     clearMissileAim();
-    paused=value;syncWaveAudio();engineSound();keys.clear();releaseStick();$('overlay').hidden=!value;
-    $('waveMix').hidden=!(mixed()||groundTrial?.battle?.enemies);
+    $('testScenes').hidden=true;
+    $('testToggle').setAttribute('aria-expanded','false');
+    $('frameRate').hidden=true;
+    paused=value;syncWaveAudio();keys.clear();releaseStick();$('overlay').hidden=!value;
     $('helm').inert=value;$('brokerDesk').inert=value;
     $('pause').textContent=value?'▷ '+tr('resume'):'Ⅱ '+tr('pause');
     if(value)$('resume').focus();else if(BrokerDesk.talking)($('talkChoices').firstElementChild||$('talkNext')).focus();else if(BrokerDesk.active)$('leaveDesk').focus();else view.focus();
     hud();
-    if(cycle&&value)cycleBrief();
-    if(campaign&&value&&trip.difficulty){
-      const leg=trip.leg+Number(!!destination&&!cycle);
-      $('riskStatus').hidden=false;
-      setText('riskStatus',RiskMenu.describe(Contracts.rules(trip,leg))+
-        (trip.riskResult!=null?'　·　'+RiskMenu.t('unlock')+' '+trip.riskResult:''));
+    if(cycle&&value){
+      cycleBrief();
+      if(sloLost()&&!trip.completed){
+        $('cycleSteps').hidden=true;setText('cycleName',$('runTitle').textContent);
+        setText('cycleNote','나루 시장 철수 · 주민들은 네브 저온 관측소 서쪽에 정착합니다.');
+      }
     }
-    if(passage&&value){
-      $('cycleSteps').hidden=true;setText('cycleNote',RouteChart.label('demo'));
+    if(campaign&&value&&trip.difficulty){
+      const leg=Math.min(3,trip.leg+Number(!!destination&&!cycle));
+      $('riskStatus').hidden=false;
+      const research=journey?StationLab.status(trip):'';
+      const order=journey?StationOrders.status(trip):'';
+      setText('riskStatus',RiskMenu.describe(Contracts.rules(trip,leg))+
+        (trip.riskResult!=null?'　·　'+RiskMenu.t('unlock')+' '+trip.riskResult:'')+
+        (research?'　·　'+research:'')+(order?'　·　'+order:''));
+    }
+    if(journey&&value){
+      $('pauseGoals').hidden=!journey.launched;
+      $('resumeDock').hidden=!trip.dock&&passage.mode!=='deep';
+      if(passage.mode==='deep')setText('resumeDock',DeepSpace.t('back'));
+      $('restart').hidden=true;
+    }
+    if(passage&&!journey&&value){
+      $('cycleSteps').hidden=true;if(!sloLost())setText('cycleNote',RouteChart.label('demo'));
       if(onPassage()){
         setText('cycleName',RouteChart.label(passage.target));setText('cycleLead',$('runHint').textContent);
         setText('resume',tr('resume'));
@@ -2314,6 +2471,23 @@
   const validKeys=['w','s','a','d','z','x','r','v','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'];
   function level(){if(!paused&&!onGround()&&!landing())levelAssist=true}
   $('levelFlight').onclick=()=>{level();view.focus()};
+  function contextualGuides(){
+    if(paused||zoneGuide.active||CrewHud.opened||BrokerDesk.active||!$('fieldLab').hidden)return;
+    const b=groundTrial?.battle;
+    if(campaign&&!groundTrial?.choosing){
+      const descending=!groundTrial&&landing()&&!groundMotion.contact&&!groundMotion.departed&&
+        groundMotion.alt<Lander.stationTop-53&&regionId()==='slo';
+      const trading=!groundTrial&&canTrade()==='slo'&&BrokerDesk.hasStock;
+      const stage=RouteChart.surfaceLesson(b,descending,trading);
+      if(stage&&passageChart.surface(stage,b,resumeCourse)){
+        paused=true;keys.clear();releaseStick();clearMissileAim();$('helm').inert=true;
+        hud();syncWaveAudio();return;
+      }
+      if(groundTrial)return;
+    }
+    if(groundTrial)presentLinkGuide();
+    else if(mixed())presentZoneGuide();
+  }
   function presentLinkGuide(manual=false){
     if(paused||CrewHud.opened||!zoneGuide.beginLink(groundTrial?.battle,view,manual))return;
     paused=true;keys.clear();releaseStick();
@@ -2335,10 +2509,11 @@
     }else zoneGuide.paint(ctx,view.width,view.height,tr);
   }
   addEventListener('keydown',e=>{
+    if($('voyageReceipt'))return;
     if(passageChart?.open){
       if(e.ctrlKey||e.metaKey||e.altKey||e.key==='Tab')return;
       if((e.key==='Enter'||e.key===' ')&&e.target?.closest?.('[data-nav-audio]'))return;
-      if(e.key==='Enter'&&e.target?.closest?.('#passage a,#passage [data-stop]'))return;
+      if(e.key==='Enter'&&e.target?.closest?.('#passage a,#returnRoute,#chartOps,#passage [data-stop]'))return;
       e.preventDefault();e.stopImmediatePropagation();
       if(!e.repeat)passageChart.key(e.key);
       return;
@@ -2362,7 +2537,8 @@
     },{capture:true,passive:false});
   }
   addEventListener('keydown',e=>{
-    const key=e.key.length===1?e.key.toLowerCase():e.key;
+    if($('voyageReceipt'))return;
+    const key=PilotInput.logical(e);
     if(missileCursor&&key==='Escape'){e.preventDefault();clearMissileAim();hud();return}
     if(groundTrial&&CrewHud.opened&&!paused){
       e.preventDefault();if(!e.repeat)CrewHud.key(key);return;
@@ -2408,6 +2584,7 @@
       updateMissilePoint();return;
     }
     if(onGround()&&surfaceShortcut(key,e))return;
+    if(phase==='field'&&(movementKeys.includes(key)||key===' '&&!e.target?.closest?.('button')))FieldKit.stopGather(kit);
     if(phase==='field'&&['5','6','7'].includes(key)&&!e.repeat){equipRanged({'5':'scatter','6':'lance','7':'hush'}[key]);return}
     if(['1','2','3','4'].includes(key)&&!e.repeat){if(phase==='field')equip(Number(key)-1);else if(key!=='4')chooseView(Number(key));return}
     if(onGround()&&key==='v'&&!e.repeat){changeCamera();return}
@@ -2435,25 +2612,54 @@
     if(key==='u'&&!e.repeat)upgradeDrive();
     if(key==='q'&&!e.repeat)launchMissile();
     if(key==='e'&&!e.repeat)interact();
-    if(key==='f'&&phase==='field'){e.preventDefault();keys.add('f');if(!e.repeat)useTool()}else if(key==='f'&&!e.repeat)toggleTracking();
+    if(key==='f'&&phase==='field'){e.preventDefault();if(!e.repeat)pressTool()}else if(key==='f'&&!e.repeat)toggleTracking();
   });
   addEventListener('keyup',e=>{
-    const key=e.key.length===1?e.key.toLowerCase():e.key;
+    const key=PilotInput.logical(e);
     if(key==='f'&&!groundTrial)releaseToolKey();else keys.delete(key);
   });
-  addEventListener('blur',()=>{keys.clear();if(belt){belt.wind=0;belt.winding=false}releaseStick()});document.addEventListener('visibilitychange',()=>{if(document.hidden&&!paused&&!BrokerDesk.active)pause(true)});
+  addEventListener('blur',()=>{keys.clear();if(belt){belt.wind=0;belt.winding=false}releaseStick()});
   for(const b of document.querySelectorAll('[data-key]')){
     let activeKey;
     b.onpointerdown=e=>{
       if(paused)return;
       const move={ArrowLeft:'a',ArrowRight:'d',ArrowUp:'w',ArrowDown:'s'};
       activeKey=onGround()?(move[b.dataset.key]||b.dataset.key):b.dataset.key;
+      if(phase==='field'&&movementKeys.includes(activeKey))FieldKit.stopGather(kit);
       b.setPointerCapture(e.pointerId);keys.add(activeKey);
     };
     b.onlostpointercapture=()=>keys.delete(activeKey);
   }
+  $('testToggle').onclick=()=>{
+    $('testScenes').hidden=!$('testScenes').hidden;
+    $('testToggle').setAttribute('aria-expanded',String(!$('testScenes').hidden));
+  };
+  $('pauseOptions').onclick=()=>{
+    if(!paused)return;
+    SettingsMenu.open($('pauseOptions'),key=>{
+      if(key==='sound'&&sound!==preferences.sound)toggleSound();
+      if(key==='fx'||key==='bgm')mixLevels();
+      if(key==='scale'||key==='quality')resizeView();
+      if(key==='fps'&&!preferences.fps)$('frameRate').hidden=true;
+      if(key==='language'){
+        cycleNames.forEach((_,i)=>cycleNames[i]=tr('step'+i));
+        setText('resume',tr('resume'));setText('restart',tr('retry'));
+        setText('sound',tr('sound')+' '+tr(sound?'on':'off'));
+        setText('pause','▷ '+tr('resume'));
+        DepartureAudio.buttonState();
+      }
+      if(key==='autoGather'||key==='language'||key==='bindings'){
+        hud();
+        if(cycle&&!trip.completed){
+          if(key==='language')cycleBrief();
+          else setText('cycleLead',$('runHint').textContent);
+        }
+      }
+      if(key==='fireModes'||key==='language'||key==='bindings')syncFireModes();
+    },belt?.fireModes);
+  };
   $('pause').onclick=()=>pause(!paused);$('resume').onclick=()=>pause(false);$('restart').onclick=()=>{
-    if(passage){location.reload();return}
+    if(passage&&!journey){location.reload();return}
     if(trip){
       if(hybridDemo&&belt?.sortie?.duel){returnToBay();return}
       if(!resetArmed){resetArmed=true;setText('restart',tr('confirm'));return}
@@ -2524,30 +2730,168 @@
     addEventListener('pointerdown',unlock,true);addEventListener('keydown',unlock,true);
   }
   const pressed=(a,b)=>Number(keys.has(a)||keys.has(b));
+  function dockAtOrigin(){
+    FirstVoyage.inbound(trip,()=>{
+      trip.receipt=trip.returning;delete trip.returning;
+      trip.completed=true;trip.resume=null;
+      saveFailed=!BrokerDesk.checkpoint();
+      if(!saveFailed&&!sloLost()&&trip.fights.length&&BrokerDesk.state.sold&&BrokerDesk.state.assays.some(r=>r.key==='slo/liquid'&&r.sold))Contracts.finish(trip,false);
+      showReceipt();
+    });
+  }
+  function showReceipt(){
+    if(BrokerDesk.stale){
+      paused=true;keys.clear();releaseStick();
+      const notice=document.createElement('section');
+      notice.id='voyageReceipt';notice.setAttribute('role','alertdialog');
+      notice.setAttribute('aria-label',Expedition.text('stale'));
+      notice.innerHTML='<article><p class="accountNote"></p><footer><button></button></footer></article>';
+      notice.querySelector('p').textContent=Expedition.text('stale');
+      const leave=notice.querySelector('button');
+      leave.textContent=Expedition.text('reload');
+      leave.onclick=()=>location.assign('?');
+      $('game').inert=true;document.body.append(notice);leave.focus();
+      return;
+    }
+    Expedition.panel(BrokerDesk.state,receipt=>{
+      trip.returning=receipt;
+      saveFailed=!BrokerDesk.checkpoint();
+      if(saveFailed){
+        delete trip.returning;
+        showReceipt();
+        if(!BrokerDesk.stale)$('voyageReceipt').querySelector('.accountNote').textContent=tr('failed');
+        return;
+      }
+      dockAtOrigin();
+    },()=>{last=undefined},()=>{
+      location.assign('?launch=next');
+    });
+  }
+  function returnToStation(){
+    if(!journey||trip.completed||$('voyageReceipt'))return;
+    if(!['map','lost','earth'].includes(passage.mode)&&$('fieldLab').hidden&&
+        !(paused&&trip.dock&&!groundTrial&&phase!=='flight'&&!destination))return;
+    saveVoyage();keys.clear();releaseStick();showReceipt();
+  }
+  function showEnding(){
+    const ending=journey?.ending;
+    if(!ending||ending.seen||trip.completed||trip.returning)return;
+    keys.clear();releaseStick();
+    Epilogue.show(ending,$('game'),saveVoyage,()=>{last=undefined;keys.clear();releaseStick()});
+  }
+  function crossSpace(id){
+    if(journey.ending||!DeepSpace.choices(passage,journey.fit).includes(id)){passageMap();return}
+    if(id==='jump'){nextFlight(true);return}
+    passage.mode='deep';passage.target='slo';
+    passage.deep=DeepSpace.begin(id,player,belt.rocks);
+    launchPassage();
+  }
+  function nextFlight(solar=false){
+    passage=Expedition.next(trip,destination);
+    if(solar)passage.deepLeg=true;
+    passage.contractLeg=solar?0:Math.min(3,trip.leg+1);
+    passageChart.setRoute(passage);
+    const carry=belt;
+    belt=new DebrisField();
+    FlightCraft.equip(belt,trip.craft);
+    StationAccount.embark(trip,belt);
+    Object.assign(belt,{cargo:carry.cargo,fireModes:carry.fireModes,auxLaser:!!BrokerDesk.state.shipLaser});
+    belt.sortie={...HybridFlight.start(),overhead:true,assisted:carry.sortie?.assisted,
+      encounter:'inbound',rules:Contracts.flightRules(trip,passage.contractLeg)};
+    HybridFlight.channel(belt);
+    Object.assign(approach,{x:passage.graph.slo.x,y:0});
+    Object.assign(player,{x:0,y:85,z:0,vx:0,vy:0,vz:0,a:0,pitch:0,bank:0});
+    flightView=1;chaseYaw=0;recharge=0;
+    $('game').classList.add('passage-flight');passageMap();
+  }
+  function retrySector(abort=false){
+    if(!journey||passage.mode!=='lost')return;
+    if(!abort)trip.attempts++;
+    delete passage.deep;
+    delete passage.recorder;
+    const start=passage.start;
+    Object.assign(player,start.player);
+    belt=new DebrisField();
+    Object.assign(belt,structuredClone(start.belt));
+    Object.assign(passage,start.progress);
+    passage.mode='map';passage.target=null;passage.exit=null;delete passage.start;
+    burstTime=recharge=0;passageMap();
+  }
+  function initFrontier(){
+    if(!journey?.launched||trip.completed||trip.returning)return;
+    if(!journey.frontier){
+      let a;
+      try{a=StationAccount.read()}catch{return}
+      Frontier.start(trip,a);
+    }
+    Frontier.tune(trip,belt);
+  }
+  function showOps(){
+    if(!journey?.frontier)return;
+    FrontierUI.show(trip,belt,player,regionId(),()=>{
+      if(!$('fieldLab').hidden)refreshLab();
+      else if(!FrontierUI.active)passageMap();
+      else saveVoyage();
+      return !saveFailed;
+    });
+  }
+  $('fieldOps').onclick=showOps;
   function passageMap(){
+    initFrontier();
+    if(journey?.frontier)Frontier.loss(trip);
     // Load only this route's hull while the player is looking at the chart.
     if(passage.path.length===1)FlagshipModels.preload(passage.boss);
     paused=true;keys.clear();releaseStick();clearMissileAim();
-    $('helm').inert=true;engineSound();
+    $('helm').inert=true;
+    if(journey)saveVoyage();
     passageChart.show(belt,player);syncWaveAudio();
+    if(journey?.frontier&&passage.mode==='map')FrontierUI.mount(trip,showOps,belt,player);
   }
   function launchPassage(){
     // Retain the ship, momentum, debris, cooldowns and all earned modules.
     // Encounter-local hazards and aim locks cannot follow across sectors.
     const prev=belt.sortie;
+    if(journey){
+      // A wreck on the way to the exit must also roll back the just-earned reward.
+      const {path,rewards,range,kills,level,streak,reserve,lastGain}=passage;
+      const progress={path:[...path],rewards:[...rewards],range,kills,level,streak,reserve,lastGain:lastGain||null};
+      passage.start={player:{...player},belt:JSON.parse(JSON.stringify(belt)),progress};
+    }
     belt.sortie={...HybridFlight.start(),rules:prev.rules,overhead:flightView===1,assisted:prev.assisted,channel:true,encounter:'inbound'};
+    if(passage.mode==='deep')belt.sortie.mode='free';
     SloRoute.corridor(passage,belt,player);
     belt.pellets=[];belt.missile=null;belt.locks=[];belt.wind=0;belt.winding=false;
     lookX=lookY=0;burstTime=0;last=undefined;
     DepartureAudio.scene('launch',belt.sortie.rules?.risk||0);
     pause(false);DepartureAudio.cue('launch');
   }
-  function stepPassage(dt){
+  function resumeCourse(){
+    paused=false;last=undefined;keys.clear();releaseStick();
+    $('helm').inert=false;view.focus({preventScroll:true});
+    hud();syncWaveAudio();
+  }
+  function stepPassage(dt,previous){
     const before=passage.mode;
+    if(before==='deep'&&player.hull>0){
+      const d=passage.deep,stage=d.stage,trace=d.trace;
+      DeepSpace.step(d,player,dt);
+      if(d.stage==='arrived'){
+        passage.mode='earth';journey.earth=d.kind;
+        journey.ending={kind:'visit',route:d.kind,step:0,...(journey.fit?.earthBuyer?{buyer:journey.fit.earthBuyer}:{})};
+        Expedition.arrive(trip,'earth');delete passage.start;
+        DepartureAudio.scene('');DepartureAudio.cue('tune');passageMap();showEnding();
+      }else if(d.stage!==stage||d.trace!==trace){
+        if(d.stage==='transit')DepartureAudio.cue('launch');
+        else if(d.stage==='trace'||d.stage==='align')DepartureAudio.cue('tune');
+        else ping(990);
+        saveVoyage();
+      }
+      return;
+    }
     const reserve=passage.reserve;
     SloRoute.advance(passage,belt,player,dt,
       n=>BrokerDesk.state.samples.length>=n||BrokerDesk.surveyRoute(player,belt.rocks),
-      (formation,boss)=>HybridFlight.patrol(belt.sortie,player,belt.rocks,formation,boss));
+      (formation,boss)=>HybridFlight.patrol(belt.sortie,player,belt.rocks,formation,boss),previous);
     if(reserve&&!passage.reserve){
       passageChart.loadout();
       message(RouteChart.label('reserve')+' +'+reserve);
@@ -2561,10 +2905,15 @@
       ping(915);message(belt.sortie.clearNotice+' · '+RouteChart.label('enterGate'));
     }
     if(passage.mode==='map'||passage.mode==='lost'){
+      if(journey&&passage.mode==='map'){
+        if(journey.frontier)Frontier.exit(trip);
+        delete passage.start;
+      }
       ping(passage.mode==='map'?905:165);passageMap();
     }
   }
   function cruiseClock(){
+    if(passage?.mode==='deep')return OrbitNav.cruiseRate;
     const dx=player.x-approach.x,dy=player.y-approach.y,dz=player.z,r=Math.hypot(dx,dy,dz);
     const t=Math.max(0,Math.min(1,(r-entryRadius)*OrbitNav.kmPerUnit/680));
     const outbound=Math.max(0,Math.min(1,(dx*player.vx+dy*player.vy+dz*player.vz)/(Math.max(1,r)*20)));
@@ -2578,14 +2927,16 @@
     return cruise+(Math.min(cruise,approachRate)-cruise)*local;
   }
   function advance(dt){
-    if(zoneGuide.active)return;
+    if(zoneGuide.active||passageChart?.open)return;
     if(groundTrial){
       groundTrial.advance(dt);
       if(groundTrial.battle){clock+=dt;bankInstruments(groundTrial.battle)}
       return;
     }
+    if(phase==='field'&&haven())camp.step(dt,player,PlanetSurface.walkable,BrokerDesk.intakeOnline);
     const rate=phase==='flight'?cruiseClock():landing()?Lander.timeScale(groundMotion.alt)*Lander.approachTempo(groundMotion):1;
     clock+=dt;shipSeconds+=dt*rate;
+    if(passage?.mode==='deep'&&passage.deep.stage==='transit'){stepPassage(dt);return}
     const lr=pressed('d','ArrowRight')-pressed('a','ArrowLeft'),ud=pressed('w','ArrowUp')-pressed('s','ArrowDown');
     burn=false;
     if(landing()){
@@ -2594,7 +2945,7 @@
       const forward=ud||stick?.pitch||0,side=lr||stick?.yaw||0;
       const g=groundMotion;
       corridor.cameraLag=(corridor.cameraLag||0)*Math.exp(-9*dt);
-      PlanetSurface.descend(g,player,dt,forward,side,vertical,keys.has('Shift'),keys.has(' '),keys.has('x'),regionId()==='slo');
+      PlanetSurface.descend(g,player,dt,forward,side,vertical,keys.has('Shift'),keys.has(' '),keys.has('x'),settlement());
       if(g.inbound&&(g.alt<Lander.stationTop-53||g.landingSpeed>1))g.inbound=false;
       if(g.alt>Lander.stationTop-53){
         corridor.offsetX+=g.vx*.035*dt;corridor.offsetY+=g.vy*.035*dt;
@@ -2609,7 +2960,7 @@
         message(groundMotion.damage?'AI · 강한 접지. 외장 '+groundMotion.damage+'% 손상.':'AI · 착륙 다리 접지 확인.');
       }
     }else if(!onGround()){
-      const manualExit=onPassage()&&passage.mode==='exit';
+      const manualExit=onPassage()&&['exit','deep'].includes(passage.mode);
       const assisted=belt.sortie?.assisted&&flightView===1&&(belt.sortie.mode==='combat'||manualExit);
       if(!assisted&&ud<0&&burstTime>0&&FlightCraft.swift(belt))burstTime=0;
       const boosting=burstTime>0;
@@ -2629,9 +2980,14 @@
         sortie.hullScale=scale+Math.max(-dt,Math.min(dt,target-scale));
       }
       const drive=FlightCraft.drive(belt,drives[driveIndex]);
+      exitAge=flightView===1&&passage?.mode==='exit'?exitAge+dt:0;
+      if(!guided||passage?.mode!=='travel')blockage=0;
       if(guided){
         const site=onPassage()?(passage.mode==='approach'?null:passage.graph[passage.target]):firstSurvey();
         strafe=lr||stick?.yaw||Number(keys.has('x'))-Number(keys.has('z'));
+        const stalled=flightView===1&&passage?.mode==='travel'&&ud>=0&&Math.hypot(player.vx,player.vy)<drive.limit*.22
+          &&belt.rocks.some(o=>Math.hypot(o.x-player.x,o.y-player.y)<o.r+110);
+        blockage=stalled?Math.min(2.5,blockage+dt):Math.max(0,blockage-dt*1.3);
         const control=HybridFlight.guide(player,site||approach,!!site,drive,
           {side:strafe,lift:pitchInput,forward:ud,boost:boosting},travelDt);
         turnSpeed=control.turn;engine=control.burn;pitchRate=0;levelAssist=false;
@@ -2691,7 +3047,7 @@
         if(!flagship&&f.amount<.002)delete sortie.focus;
       }
       const boss=flightView===1&&flagship;
-      const gate=manualExit&&passage.exit;
+      const gate=manualExit&&(passage.exit||DeepSpace.target(passage.deep,player));
       const zoom=boss?Math.min(.86,452/(Math.abs(boss.y-player.y)+235),535/(Math.abs(boss.x-player.x)+275)):
         gate?Math.min(1,300/(Math.abs(gate.y-player.y)*.66+114),430/(Math.abs(gate.x-player.x)*.66+114)):1;
       orbitZoom+=(Math.max(.62,zoom)-orbitZoom)*(1-Math.exp(-dt*3));
@@ -2734,8 +3090,13 @@
         if(sortie.encounter==='clear'&&!onPassage()){ping(915);message(tr(sortie.duel?'bossWin':'hyClear'))}
       }
       if(onPassage()){
-        stepPassage(dt);
+        stepPassage(dt,previous);
         if(passageChart.open)return;
+        if(passageChart.teach(belt,player,resumeCourse)){
+          paused=true;keys.clear();releaseStick();clearMissileAim();
+          $('helm').inert=true;hud();syncWaveAudio();
+          return;
+        }
       }
       if(sortie?.duel&&(!player.hull||sortie.encounter==='clear'&&!sortie.after)){
         sortie.result=player.hull?'bossWin':'bossLost';
@@ -2771,27 +3132,31 @@
       if(phase==='flight'&&(!onPassage()||passage.mode==='approach')&&(!trip||BrokerDesk.routeReady)&&dist(player,approach)<=entryRadius&&
         (player.x-approach.x)*player.vx+(player.y-approach.y)*player.vy+player.z*player.vz<0)enterAtmosphere();
     }else if(phase==='field'){
-      PlanetSurface.look(groundMotion,(Number(keys.has('ArrowRight'))-Number(keys.has('ArrowLeft')))*dt*1.8,(Number(keys.has('ArrowDown'))-Number(keys.has('ArrowUp')))*dt);
+      lookAround((Number(keys.has('ArrowRight'))-Number(keys.has('ArrowLeft')))*dt*1.8,(Number(keys.has('ArrowDown'))-Number(keys.has('ArrowUp')))*dt);
       const swing=kit.fx?.tool===0?1-kit.fx.life/FieldKit.tools[0].interval:1;
       const footing=groundMotion.jump===0&&swing<.72?.24:1;
       const forward=Number(keys.has('w'))-Number(keys.has('s')),side=Number(keys.has('d'))-Number(keys.has('a'));
+      if(forward||side||groundMotion.jump>0)FieldKit.stopGather(kit);
       const running=keys.has('Shift')&&!kit.winded&&kit.stamina>0&&Boolean(forward||side);
-      PlanetSurface.walk(groundMotion,player,dt,forward,side,running,home,footing,regionId()==='slo');
+      const previous=groundMotion.fieldCrew&&{x:player.x,y:player.y};
+      PlanetSurface.walk(groundMotion,player,dt,forward,side,running,home,footing,settlement(),null,haven()?camp.people:null);
+      if(previous)CrewSuit.advanceField(groundMotion,player,kit,previous,dt,{forward,side});
       FieldKit.advanceSuit(kit,dt,running&&groundMotion.speed>.2);
       if(!kit.health){recoverCrew();return}
       FieldKit.advance(kit,player,groundMotion,home,dt,clock,effect,recoverCrew);
       if(phase!=='field')return;
       if(kit.tool===3){
-        const held=keys.has('f')||Boolean(stick?.source&&!stick.moved);
+        const held=!preferences.autoGather&&(keys.has('f')||Boolean(stick?.source&&!stick.moved));
         const matched=FieldKit.collect(kit,player,groundMotion.yaw,held,stick?.moved?null:stick?.source,dt,groundMotion.jump);
         if(matched&&BrokerDesk.recordAssay(matched))message('현장 식별 · '+matched.origin+' 분석 기록 보관');
         if(kit.flow)groundMotion.facing=Math.atan2(kit.intake.y-player.y,kit.intake.x-player.x);
       }
       PlanetSurface.updateCollectionCamera(groundMotion,kit,dt);
-      if(stick?.vein&&!stick.moved){
+      if(kit.autoTarget?.kind==='ore')useTool(kit.autoTarget);
+      else if(stick?.vein&&!stick.moved){
         stick.held+=dt;
         if(stick.held>=.10&&stick.vein.hp){stick.drilling=true;useTool(stick.vein)}
-      }else if(keys.has('f'))useTool();
+      }else if(keys.has('f')&&(!preferences.autoGather||kit.tool<2))useTool();
     }
     if(phase==='research'){
       timer-=dt;
@@ -2808,12 +3173,12 @@
     ctx.save();Art.space(ctx,camera,clock,player,boostGlow,frame);
     ctx.save();ctx.translate(-camera.x,-camera.y);
     if(belt.impact>0){
-      const kick=belt.impact*18;ctx.translate(Math.sin(clock*95)*kick,Math.cos(clock*83)*kick);
+      const kick=belt.impact*18*preferences.shake/100;ctx.translate(Math.sin(clock*95)*kick,Math.cos(clock*83)*kick);
     }
     const dx=approach.x-player.x,dy=approach.y-player.y;
     const alt=descent?Math.max(0,Lander.altitude(descent.alt)):Math.max(0,(Math.hypot(dx,dy,player.z)*OrbitNav.kmPerUnit-OrbitNav.radiusKm)*1000);
     ctx.save();ctx.translate(camera.x+frame.left,camera.y+frame.top);
-    TopDownEntry.planet(ctx,frame.width,frame.height,dx,dy,alt,surfacePoint,lookX,lookY,clock,(destination||regionId())==='slo');
+    if(!passage?.deepLeg&&!passage?.deep)TopDownEntry.planet(ctx,frame.width,frame.height,dx,dy,alt,surfacePoint,lookX,lookY,clock,(destination||regionId())==='slo');
     ctx.restore();
     if(!descent)belt.draw(ctx,player,clock,camera,frame);
     if(flying&&(belt.sortie||belt.craft)){
@@ -2828,6 +3193,7 @@
     if(flying){
       const site=surveyRun||onPassage()?null:firstSurvey();
       if(onPassage()&&passage.exit)RouteChart.paintExit(ctx,passage.exit,clock);
+      if(passage?.mode==='deep')DeepDisplay.paint(ctx,passage.deep,player,clock);
       if(surveyRun||onPassage()&&passage.mode==='travel'){const g=orbitGoal();Art.marker(ctx,g.point.x,g.point.y,42,g.color,g.label,clock)}
       if(site)Art.marker(ctx,site.x,site.y,38,'#ffcb82',site.label,clock);
       if(detected&&dist(player,beacon)<identifyRange){
@@ -2871,16 +3237,6 @@
       }
     }
     ctx.restore();
-    if(flying&&alt<1050000&&!separateHull){
-      const r=Math.max(1,Math.hypot(dx,dy,player.z));
-      const radial=(-dx*player.vx-dy*player.vy+player.z*player.vz)/r;
-      const axis=Lander.rotate([1,0,0],player.pitch,player.bank,player.a);
-      const pitch=Math.asin(Math.max(-1,Math.min(1,(-dx*axis[0]-dy*axis[1]+player.z*axis[2])/r)));
-      ctx.save();ctx.translate(frame.left,frame.top);
-      ctx.globalAlpha=TopDownEntry.smooth((1050000-alt)/220000);
-      TopDownEntry.readout(ctx,frame.height,alt,pitch,OrbitNav.velocity(radial)*1000,null);
-      ctx.restore();
-    }
     if(separateHull)return {x:player.x-camera.x,y:player.y-camera.y,size:117,
       az:-Math.PI/2-player.a,el:Math.PI/2,pitch:player.pitch,bank:player.bank};
   }
@@ -2896,14 +3252,19 @@
       approach,beacon,detected,tracking,goal:orbitGoal(),flying,separateHull,probes:patrol(),scan:phase==='scan',burstTime,recharge});
     if(z!==1)ctx.restore();
     if(flying&&!separateHull){
-      const hudFrame=OrbitFeedback.layout(view.clientWidth||w,view.clientHeight||h);
+      const hudFrame=OrbitFeedback.layout(view.clientWidth||w,view.clientHeight||h,preferences.hudScale/100);
       const combat=OrbitFeedback.active(pose,belt);
       ctx.save();
       ctx.setTransform(w/hudFrame.width,0,0,h/hudFrame.height,0,0);
       ctx.translate(-hudFrame.left,-hudFrame.top);
-      if(orbitMapOpen)OrbitFeedback.map(ctx,pose,belt,hudFrame,approach,entryRadius,destination||regionId(),orbitGoal(),tr,combat);
+      if(orbitMapOpen){
+        const goal=orbitGoal(),deep=passage?.mode==='deep';
+        OrbitFeedback.map(ctx,pose,belt,hudFrame,deep?goal.point:approach,deep?0:entryRadius,
+          deep?goal.label:passage?.deepLeg?DeepSpace.t('course'):destination||regionId(),goal,tr,combat);
+      }
       if(combat)OrbitFeedback.instruments(ctx,pose,belt,hudFrame,burstTime,recharge,FlightCraft.drive(belt,drives[driveIndex]),tr,keys.has(' '),orbitMapOpen);
       ctx.restore();
+      if(passage?.mode==='deep'&&passage.deep.stage==='transit')DeepDisplay.transit(ctx,passage.deep,w,h);
     }
     return hull;
   }
@@ -2928,13 +3289,13 @@
     }else if(onGround()||landing()){
       ctx.setTransform(scale,0,0,scale,0,0);
       if(BrokerDesk.talking){
-        const sites=localSites(),npc=BrokerDesk.visitingResident?carrier:sites.find(s=>s.id==='merchant');
-        const angle=BrokerDesk.visitingResident?-.5:regionId()==='slo'?-.24:.18;
+        const sites=localSites(),settler=BrokerDesk.settler,npc=settler?camp[settler]:BrokerDesk.visitingResident?carrier:sites.find(s=>s.id==='merchant');
+        const angle=settler?npc.yaw-.15:BrokerDesk.visitingResident?-.5:regionId()==='slo'?-.24:.18;
         const isRuan=!BrokerDesk.visitingResident&&regionId()==='slo';
         const distance=isRuan?1.32:1.7;
         const camera={x:npc.x+distance*Math.cos(angle),y:npc.y+distance*Math.sin(angle)};
         const shot={...groundMotion,conversation:true,ruanExpression:isRuan?Conversation.expression:undefined,
-          first:true,yaw:Math.PI+angle,tilt:isRuan?.136:.18,jump:PlanetSurface.height(npc.x,npc.y)-PlanetSurface.height(camera.x,camera.y),collectBlend:0};
+          first:true,yaw:Math.PI+angle,tilt:settler==='heru'?.28:isRuan?.136:.18,jump:PlanetSurface.height(npc.x,npc.y)-PlanetSurface.height(camera.x,camera.y),collectBlend:0};
         PlanetSurface.render(ctx,camera,shot,false,sites,items,home,clock,w/scale,h/scale,null);
         return;
       }
@@ -2990,7 +3351,7 @@
   }
   function resizeView(){
     if(!view.clientWidth||!view.clientHeight)return;
-    const dpr=Math.min(devicePixelRatio||1,2);
+    const dpr=Math.min(devicePixelRatio||1,2*preferences.quality)*preferences.scale;
     const w=Math.max(1,Math.round(view.clientWidth*dpr)),h=Math.max(1,Math.round(view.clientHeight*dpr));
     if(w===view.width&&h===view.height)return;
     view.width=w;view.height=h;draw();
@@ -3002,9 +3363,31 @@
     },{once:true});
   }
   watchDensity();
+  const waterPanel=campaign?SloStatus.mount(BrokerDesk):null;
+  let fpsStart=0,fpsFrames=0;
+  let pausedFlightInput;
   function frame(now){
-    if(RiskMenu.open){last=now;requestAnimationFrame(frame);return}
-    if(passageChart?.open){passageChart.hints();requestAnimationFrame(frame);return}
+    if(FrontierUI.active||Epilogue.active){last=now;requestAnimationFrame(frame);return}
+    if(preferences.fps&&!paused){
+      if(!fpsFrames)fpsStart=now;
+      fpsFrames++;
+      if(now-fpsStart>=500){
+        setText('frameRate',Math.round(1000*(fpsFrames-1)/(now-fpsStart))+' FPS');
+        $('frameRate').hidden=false;fpsFrames=0;
+      }
+    }else fpsFrames=0;
+    waterPanel?.update(!paused&&!BrokerDesk.active&&!RiskMenu.open&&!FirstVoyage.active&&!passageChart?.open&&!zoneGuide.active&&$('fieldLab').hidden);
+    if(RiskMenu.open||FirstVoyage.active||$('voyageReceipt')){last=now;requestAnimationFrame(frame);return}
+    if(passageChart?.open){
+      // Refresh the frozen instruments too when changing devices inside a lesson.
+      const input=PilotInput.buttons[0]+'/'+PilotInput.pad+'/'+PilotInput.revision;
+      if(input!==pausedFlightInput&&onPassage()&&phase==='flight'&&passage.mode!=='map'&&passage.mode!=='lost'){
+        hud();draw();
+      }
+      pausedFlightInput=input;last=now;
+      passageChart.hints();requestAnimationFrame(frame);return;
+    }
+    pausedFlightInput=undefined;
     // Landing integrates its suspension and engines in 120 Hz substeps, so a
     // late display frame can still cover the elapsed approach time safely.
     const dt=Math.min(groundTrial?.timed?.25:landing()?.10:.05,(now-(last??now))/1000);last=now;
@@ -3018,14 +3401,20 @@
       SurfaceHud.hints();
       syncWaveAudio();requestAnimationFrame(frame);return;
     }
-    if(trip&&!paused&&!document.hidden){
-      if(voyageTask()!=='done')trip.seconds+=dt;
+    const playing=!paused&&!document.hidden&&!BrokerDesk.active&&$('fieldLab').hidden;
+    if(trip&&playing){
+      if(journey||voyageTask()!=='done')trip.seconds+=dt;
+      if(journey?.frontier){
+        const news=Frontier.tick(trip);
+        if(news){Frontier.tune(trip,belt);message(news);ping(925);saveVoyage()}
+      }
       if(trip.seconds-lastSave>5)saveVoyage();
-      if(groundTrial||!$('fieldLab').hidden)voyageOrders();
+      if(groundTrial)voyageOrders();
     }
+    if(trip&&!paused&&!$('fieldLab').hidden)voyageOrders();
     if(!paused&&BrokerDesk.talking){clock+=dt;Conversation.tick(dt);draw()}
     else if(!paused&&!BrokerDesk.active){
-      BrokerDesk.radioTick(dt);
+      if(playing)BrokerDesk.radioTick(dt);
       if(radioCaptionSeconds>0){
         radioCaptionSeconds=Math.max(0,radioCaptionSeconds-dt);
         $('radioCaption').hidden=!radioCaptionSeconds||!$('fieldLab').hidden;
@@ -3038,7 +3427,7 @@
           if(complete){refreshLab();if(riverRun)riverOrders()}else $('labAnalysis').value=3-kit.analysis.remaining;
         }
       }
-      if($('fieldLab').hidden){advance(dt);draw();if(groundTrial)presentLinkGuide();else if(mixed())presentZoneGuide()}
+      if($('fieldLab').hidden){advance(dt);draw();contextualGuides()}
     }
     syncWaveAudio();syncDrillSound();pumpSound();requestAnimationFrame(frame);
   }
@@ -3046,7 +3435,7 @@
     if(onPassage())return;
     if(paused||onGround())return;
     clearMissileAim();
-    keys.clear();releaseStick();BrokerDesk.open();engineSound();
+    keys.clear();releaseStick();BrokerDesk.open();
   }
   $('openDesk').onclick=openDesk;
   $('buyDrive').onclick=()=>{
@@ -3055,7 +3444,8 @@
   function readRadio(id){
     if(!sound)return;
     ping(620);
-    if(window.speechSynthesis){
+    // Native speech may bypass the browser audio mixer on Windows.
+    if(!navigator.webdriver&&window.speechSynthesis){
       const voice=speechSynthesis.getVoices().find(v=>v.lang.startsWith('ko'));
       if(voice){const line=new SpeechSynthesisUtterance(Markets.messages[id].text);line.voice=voice;line.lang='ko-KR';speechSynthesis.speak(line)}
     }
@@ -3079,10 +3469,12 @@
     setText('radioCaption',news.from+'　“'+news.text+'”');radioCaptionSeconds=12;
     $('radioCaption').hidden=!$('fieldLab').hidden;message('우주 라디오 · '+news.from+' · '+news.text);readRadio(id);
   }
-  BrokerDesk.init({message,canTrade,refit:()=>{showFitting('surveyor');message('선수 쌍수신기 개조 완료 · 외곽 교차 관측 가능')},nearResident:()=>phase==='field'&&!paused&&regionId()==='slo'&&dist(player,carrier)<3.7,dialogue:visible=>{
+  BrokerDesk.init({message,canTrade,ending:showEnding,refit:()=>{showFitting('surveyor');message('선수 쌍수신기 개조 완료 · 외곽 교차 관측 가능')},nearRuin:id=>phase==='field'&&!paused&&nearestSite()?.relic===id,
+    nearSettler:()=>phase==='field'&&!paused&&haven()&&nearestSite()?.name,
+    nearResident:()=>!sloLost()&&phase==='field'&&!paused&&regionId()==='slo'&&dist(player,carrier)<3.7,dialogue:visible=>{
     view.inert=visible;$('instrumentDeck').inert=visible;$('fieldDeck').parentElement.inert=visible;
     keys.clear();releaseStick();draw();
-  },radio:id=>{
+  },paid:()=>DepartureAudio.cue('tune'),radio:id=>{
     showRadio();presentRadio(id);
   },portRoute:()=>{
     fieldRoute=false;tracking=false;message('항법 · 첫 행성 착륙지의 슬로 보급처를 표시했습니다.');hud();
@@ -3099,23 +3491,58 @@
   }});
   document.documentElement.classList.remove('loading-cycle');
   reset();showRadio();draw();
+  if(trip)addEventListener('pagehide',saveVoyage);
+  document.addEventListener('visibilitychange',()=>{if(document.hidden&&!paused&&!BrokerDesk.active)pause(true)});
   function readyVoyage(){
-    if(campaign&&belt.sortie)belt.sortie.rules=Contracts.flightRules(trip);
+    if(campaign&&belt.sortie)belt.sortie.rules=Contracts.flightRules(trip,journey?.route.contractLeg??trip.leg);
+    if(journey){
+      StationAccount.embark(trip,belt);
+      if(!journey.launched){
+        paused=true;keys.clear();releaseStick();saveFailed=!BrokerDesk.checkpoint();
+        FirstVoyage.station(trip,false,()=>{
+          StationAccount.embark(trip,belt);
+          journey.launched=true;passage.ruanJob=true;last=undefined;openChart();
+        });
+      }else if(onPassage()){
+        $('game').classList.add('passage-flight');
+        if(['map','lost','earth'].includes(passage.mode)){
+          $('overlay').hidden=true;passageMap();
+        }
+      }else if(!paused)pause(true);
+      return;
+    }
     if(campaign&&!passage)BrokerDesk.checkpoint();
     settleRisk();
+    if(campaign&&cycle&&(!passage||fromTitle)&&!trip.seconds&&!trip.dock&&!trip.completed&&!BrokerDesk.state.samples.length){
+      paused=true;keys.clear();releaseStick();
+      FirstVoyage.station(trip,!!passage,()=>{
+        last=undefined;
+        if(passage){
+          passage.ruanJob=true;
+          openChart();
+        }else pause(false);
+      });
+      syncWaveAudio();return;
+    }
+    openChart();
+  }
+  function openChart(){
     if(passage){
       $('game').classList.add('passage-flight');
       belt.sortie.encounter='inbound';
       passageMap();
     }else if((cycle||trip&&mixed()&&!trip.seconds)&&!paused)pause(true);
   }
-  if(campaign&&!trip.difficulty)RiskMenu.show(trip,0,!!passage,()=>{
+  if(journey&&trip.returning){paused=true;dockAtOrigin()}
+  else if(journey&&trip.completed){paused=true;showReceipt()}
+  else if(campaign&&!trip.difficulty)RiskMenu.show(trip,0,!!passage&&!journey,()=>{
     FlightCraft.equip(belt,trip.craft);
     ExpeditionVessel.setCraft(belt.craft);
     preferences.craft=belt.craft;Origin.save();
     readyVoyage();
   },()=>location.assign('?'));
   else readyVoyage();
+  if(journey?.launched){initFrontier();showEnding()}
   if(titleContext&&preferences.sound)toggleSound();
   if(hybridDemo&&mixed()&&!trip.seconds&&(refitQuery.get('fit')==='max'||belt.sortie.duel)){
     const id=refitQuery.get('hull');

@@ -129,7 +129,7 @@ const PersonalFx=(()=>{
       facet(left.concat(right.reverse()),color);
     }
     function haze(q,r,color,alpha){
-      if(!q)return;
+      if(!q||!Number.isFinite(r)||r<=0)return;
       const [x,y]=q,g=ctx.createRadialGradient(x,y,0,x,y,r);
       g.addColorStop(0,'rgba('+color+','+alpha+')');
       g.addColorStop(.47,'rgba('+color+','+alpha*.46+')');
@@ -1056,9 +1056,82 @@ const PersonalFx=(()=>{
       }
       return muzzle;
     };
+    function evolved(v,u){
+      const {form,p,z,yaw,size:r,rank}=v;
+      const age=now-v.time,t=Math.min(1,age/v.travel);
+      const rim=rank>=3?'#ffdc93':'#dcfaff',hot='#fff9ee';
+      ctx.save();
+      ctx.globalAlpha=Math.min(1,(v.life-age)/.21);
+      const head=mix(p,z,t),side=yaw+tau/4;
+      if(v.circle){
+        const impact=form==='crush'||form==='collapse';
+        const center=at(p,.19);
+        if(center){
+          if(form==='orbit'||form==='collapse'){
+            const radius=at(off(p,0,.51),.19);
+            if(radius){
+              const scale=Math.hypot(radius[0]-center[0],radius[1]-center[1]);
+              const reach=Math.max(k*7,scale*(form==='orbit'?.95:1.65));
+              const g=ctx.createRadialGradient(...center,0,...center,reach);
+              g.addColorStop(0,'#08051d');g.addColorStop(.26,'#171231');
+              g.addColorStop(.33,rim);g.addColorStop(.46,rgb(.83));g.addColorStop(1,rgb(0));
+              ctx.fillStyle=g;ctx.fillRect(center[0]-reach,center[1]-reach,reach*2,reach*2);
+            }
+            for(let j=0;j<3;j++){
+              const spiral=v=>at(off(p,tau*(j/3+v*.57+age*.84),r*(.15+.84*v)*(.5+.5*t)),.24+.27*(1-v));
+              line(curve(21,spiral),1.1,rim);dot(spiral(1-u),2.6,hot,11);
+            }
+          }
+          if(impact){
+            for(let i=0;i<12;i++){
+              const a=tau*i/12+.09*sin(i*27),len=r*t*(.68+.31*sin(i*7.1)**2);
+              const tip=off(p,a,len);
+              line([at(off(p,a,.22),.13),at(off(p,a+.14,len*.55),.21),at(tip,.13)],1.6,rim);
+              dot(at(tip,.24+sin(u*3.14)*(.36+i%4*.22)),1.6,hot,8);
+            }
+            line([at(p,.08),at(p,2.9*(1-u)+.1)],3.5,rim);
+          }
+          if(form!=='orbit'){
+            for(let j=0;j<6;j++)line(curve(10,f=>{
+              const a=(j+f*.89)*tau/6+age;
+              return at(off(p,a,r*t*(form==='shard'?1-.16*sin(f*3.14):1)),.1+.12*sin(f*3.14));
+            }),impact?1.8:1.2,rim);
+            bits(p,.25,r*t,impact?15:7,u);
+          }
+        }
+      }else if(form==='fault'){
+        const ground=f=>off(mix(p,z,t*f),side,.105*sin(f*19));
+        const seam=curve(13,f=>at(ground(f),.075));
+        line(seam,7,'#2c1934',false);line(seam,2.3,rim);
+        for(let j=0;j<8;j++){
+          const base=ground((j+.4)/8),sign=j%2?1:-1;
+          const tip=off(base,side,sign*r*(.47+.46*sin(j*4.4)**2));
+          line([at(base,.11),at(off(mix(base,tip,.64),yaw,-.22),.17),at(tip,.11)],1,rim);
+          dot(at(tip,.1+.57*sin(u*3.14)),1.6,hot,6);
+        }
+        dot(at(head,.12),3.4,hot,25);
+      }else if(form==='shield'||form==='clamp'||form==='blade'){
+        for(const h of [.32,.64]){
+          line(curve(14,f=>at(off(off(head,side,r*(f*2-1)),yaw,-r*.42*(f*2-1)**2),
+            h+(form==='blade'?f*.76:0))),h<.5?2.5:1.15,rim);
+        }
+        bits(head,.5,r,5,u);
+      }else{
+        const tail=mix(p,z,Math.max(0,t-(form==='needle'?.95:.44)));
+        line(curve(13,f=>at(off(mix(tail,head,f),side,form==='vine'?.21*sin(f*12):0),.76)),1.5,rim);
+        dot(at(head,.76),2,hot,11);
+        if(form==='disc')line(curve(14,f=>at(off(head,tau*f,.53),.72+.24*sin(tau*f+20*age))),1.6,rim);
+        if(form==='ice')bits(head,.48,r,7,u);
+      }
+      ctx.restore();
+    }
     for(const v of w.fx){
+      // Regroup advances the world clock without ticking weapons. Old
+      // effects may survive in the queue until the next combat update.
       const u=(now-v.time)/v.life,{p,z,size,yaw}=v;
+      if(!(v.life>0&&u>=0&&u<1))continue;
       ctx.globalAlpha=Math.min(1,(1-u)*2);
+      if(v.kind==='evolution'){evolved(v,u);continue}
       if(v.kind==='finish'){finishFx(v,u);continue}
       if(['tech','lunge','echoEdge','intercept','break','crash','deflect'].includes(v.kind)){
         linked(v,u);continue;

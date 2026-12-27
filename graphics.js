@@ -349,6 +349,8 @@ const SceneGraphics=(()=>{
     uniform vec3 disturbance;
     uniform int droneCount;
     uniform vec4 droneCaster[6];
+    uniform vec4 ledge[8];
+    uniform int ledgeCount;
     uniform vec3 entrySun;
     uniform vec4 heatFlow;
     uniform vec3 groundDrive;
@@ -357,6 +359,7 @@ const SceneGraphics=(()=>{
     uniform float castShadows;
     uniform float village, surfaceClimate, titleLight;
     uniform vec2 residents[3];
+    uniform vec3 campObjects[8];
     uniform float time, ortho,space;
     uniform vec3 echoTint;
     uniform vec4 linkAura;
@@ -600,6 +603,29 @@ const SceneGraphics=(()=>{
         vec2 uv=pos.xy*.15;
         vec3 t=texture2D(soil,uv).rgb, b=texture2D(soil,vec2(-uv.y,uv.x)*.36+.21).rgb;
         base=mix(t,b,.26)*vec3(.97,.90,.89);
+        if(surfaceClimate<.5){
+          // Wind sorts dark gravel into troughs between pale fans of silt.
+          float bend=terrainNoise(vec3(pos.xy*.14,.52));
+          vec2 drift=vec2(dot(pos.xy,vec2(.4,.91)),dot(pos.xy,vec2(-.91,.4)));
+          vec2 sand=drift*vec2(.16,.62)+bend*.43;
+          float grit=texture2D(soil,sand).g;
+          float wash=smoothstep(.29,.73,bend+.55*(grit-.4)+.3*(b.g-.42));
+          float ridge=sin(drift.y*18.+bend*33.+grit*4.);
+          float nearDetail=1.-smoothstep(5.,17.,length(eye-pos));
+          base*=mix(vec3(.72,.74,.82),vec3(1.09,1.22,1.31),wash);
+          base*=1.+nearDetail*(.64*(grit-.39)+.055*ridge*wash);
+          base+=vec3(.085,.074,.058)*smoothstep(.56,.69,grit)*nearDetail;
+          float shade=0.;
+          for(int i=0;i<8;i++){
+            if(i>=ledgeCount)break;
+            vec4 rock=ledge[i];
+            vec2 rel=(pos.xy-rock.xy)/rock.z;
+            vec2 tail=rel-vec2(.42,.58)*rock.w/rock.z;
+            float shadow=.41*(1.-smoothstep(.44,1.32,length(rel)))+.34*(1.-smoothstep(.38,1.21,length(tail)));
+            shade=max(shade,shadow*(1.-smoothstep(9.,17.,distance(rock.xy,walker.xy))));
+          }
+          base*=1.-shade*vec3(.97,.85,.69);
+        }
         if(surfaceClimate>.5){
           float grain=dot(base,vec3(.38,.48,.14));
           float warp=terrainNoise(vec3(uv*.85,.42));
@@ -664,13 +690,38 @@ const SceneGraphics=(()=>{
       }else if(mat>1.5&&mat<2.5){
         float v=texture2D(soil,pos.xy*.43+pos.z*.14).g;
         base*=.78+.47*v+.07*sin(26.*pos.z+v*6.);
-        if(mat>2.1){
+        if(mat>2.30&&mat<2.39){
+          // Project onto the dominant cliff plane to keep seams continuous on vertical cuts.
+          vec2 uv=vec2(dot(pos.xy,vec2(.73,.68)),pos.z)+pos.yx*.13;
+          float grain=texture2D(soil,uv*1.57).g;
+          float coarseness=texture2D(soil,vec2(pos.x-pos.y,pos.z)*.62).r;
+          float worn=smoothstep(.32,.92,N.z+.31*(grain-.4));
+          float layer=pos.z*5.8+dot(pos.xy,vec2(.42,-.21))+.63*v+.122*grain+.16*sin(pos.x*8.+pos.y);
+          float cut=abs(fract(layer)-.5);
+          float crack=1.-smoothstep(.01,.125,cut);
+          float quartz=1.-smoothstep(.016,.085,abs(cut-.14));
+          base*=.43+1.38*grain+.30*coarseness;
+          if(mat<2.34){
+            base*=1.-.29*crack*(1.-worn);
+            base+=vec3(.135,.083,.041)*(worn+quartz*coarseness);
+          }else{
+            base+=vec3(.22,.33,.30)*smoothstep(.25,.57,grain)*quartz+vec3(.125,.11,.092)*coarseness;
+            base+=vec3(.48,.235,.106)*smoothstep(.56,.79,coarseness)*crack;
+            base*=.66+.34*smoothstep(.35,.87,length(local.xy));
+            spec=.28*pow(max(0.,dot(N,H)),19.)*coarseness;
+          }
+          base*=.79+.21*smoothstep(-.22,.6,N.z);
+        }else if(mat>2.1){
           vec2 st=pos.xy+vec2(.47,-.71)*pos.z;
           float fine=texture2D(soil,st*2.1).r;
           float layers=sin(dot(pos,vec3(3.,-1.5,24.))+8.*v+1.5*fine+3.*sin(pos.x+pos.z*3.));
           float crust=smoothstep(.45,.95,N.z);
           base*=.71+.46*fine+.095*layers+.09*crust;
           base+=vec3(.11,.066,.035)*crust+.041*smoothstep(.91,1.,layers);
+        }
+        if(surfaceClimate>.5&&surfaceClimate<1.5){
+          float frost=smoothstep(.44,.86,N.z+.66*(v-.41));
+          base=mix(base*vec3(.64,.93,1.26),vec3(.62,.75,.81)*(.62+v),frost);
         }
       }else if(mat>3.05&&mat<3.45){
         // Fleet paint, brushed hardware and canopy glass share a hull-space panel grid.
@@ -884,6 +935,33 @@ const SceneGraphics=(()=>{
         base*=1.+.4*clamp(relief,-.18,.18);
         spec=(mat< -3.5?.21:mat< -2.5?.14:.045)*pow(max(0.,dot(N,H)),mat< -3.5?33.:18.);
       }
+      else if(mat>11.53&&mat<11.98){
+        // Body-space machining marks travel with the spindle. Reflections
+        // stay in world space as the flats turn past the sky and sun.
+        vec2 uv=vec2(local.x+.31*local.z,local.y+.57*local.z);
+        float wear=texture2D(soil,uv*9.).r;
+        float grit=texture2D(soil,uv*21.).g;
+        float grazing=pow(1.-min(1.,abs(dot(N,V))),3.);
+        float shine=max(0.,dot(N,H));
+        if(mat<11.7){
+          vec3 reflection=reflect(-V,N);
+          float polishing=.5+.5*sin(2100.*local.x+grit*9.);
+          float sky=smoothstep(-.3,.34,reflection.z+grit*.09);
+          vec3 env=mix(vec3(.47,.34,.31),vec3(.74,.88,1.13),sky);
+          float streak=exp(-abs(reflection.z-.28)*14.)+.42*exp(-abs(reflection.z+.37)*25.);
+          base*=env*(.77+.41*wear+.12*polishing)+vec3(streak*.62);
+          spec=.13*grazing+.09*streak+pow(shine,mat>11.59?78.:32.)*.81;
+          if(mat>11.64)base*=vec3(1.32,.99,.75);
+        }else if(mat<11.79){
+          base=mix(base,vec3(.48,.48,.45),smoothstep(.64,.85,wear+.2*(grit-.3)));
+          base*=.71+.48*grit;
+          spec=.23*pow(shine,19.);
+        }else if(mat<11.9){
+          float weave=sin(uv.x*1670.)*sin(uv.y*2090.);
+          base*=.67+.46*wear+.33*grit+.079*weave;
+          spec=.046*grazing+.067*pow(shine,11.);
+        }else{base*=1.65;spec=.14;}
+      }
       else if(mat>11.5){
         vec2 uv=abs(N.z)>.65?pos.xy:vec2(abs(N.x)>abs(N.y)?pos.y:pos.x,pos.z);
         float patina=texture2D(soil,uv*.39).g,grain=texture2D(soil,uv*2.6).r;
@@ -933,7 +1011,45 @@ const SceneGraphics=(()=>{
             vec2 q=(pos.xy-pot)/vec2(.168,.132);
             base*=1.-.61*exp(-dot(q,q))-.24*exp(-.46*dot(q-.93,q-.93));
           }
+        }else if(mat>=15.02&&mat<=15.22){
+          // Naru workshop finishes. Use local coordinates for moving fittings.
+          vec3 axis=abs(N*attitude);
+          vec2 sheet=axis.z>max(axis.x,axis.y)?local.xy:axis.x>axis.y?local.yz:local.xz;
+          float brushed=texture2D(soil,sheet*vec2(.68,7.8)).g;
+          float spots=texture2D(soil,sheet*.83).r;
+          float steel=step(15.15,mat),paint=step(15.05,mat)-steel;
+          float rim=pow(1.-clamp(dot(N,V),0.,1.),3.);
+          float sky=smoothstep(-.24,.58,reflect(-V,N).z);
+          base*=.74+.36*spots+.12*brushed;
+          base=mix(base,vec3(.39,.32,.26),paint*.36*smoothstep(.61,.77,spots)*smoothstep(.38,.61,brushed));
+          base+=steel*(vec3(.095,.137,.16)*sky+.11*(brushed-.5));
+          spec=(.06+.25*paint+.64*steel)*pow(max(0.,dot(N,H)),18.+27.*steel)+rim*(.036+.118*steel);
         }else base*=.65+.43*grain+.27*patina;
+      }
+      else if(mat>11.34&&mat<11.45){
+        vec3 R=reflect(-V,N);
+        vec2 uv=vec2(local.x-.7*local.y,local.z+.24*local.y);
+        float grain=texture2D(soil,uv*2.8).g;
+        float edge=pow(1.-min(1.,abs(dot(V,N))),3.);
+        float flare=pow(max(0.,dot(N,H)),78.);
+        float sky=smoothstep(.04,.36,R.z);
+        float band=exp(-abs(R.z-.28)*21.);
+        if(mat>11.405){
+          base*=.53+.47*sky+.41*grain;
+          base+=vec3(1.,.68,.31)*(.42*band+.28*edge);
+          spec=flare;
+        }else{
+          // Growth planes behind the polished exterior, parallax relative to its edges.
+          float plane=uv.y*7.+uv.x*3.4+dot(V,vec3(.32,.09,.45))+.29*grain;
+          float split=1.-smoothstep(.0,.073,abs(fract(plane)-.5));
+          float silk=smoothstep(.91,1.,sin(uv.x*223.+uv.y*18.+grain*4.));
+          float clear=smoothstep(.25,1.23,local.z);
+          base*=.46+.39*clear+.36*grain+.23*sky;
+          base*=.53+.47*smoothstep(.30,.62,local.z);
+          base+=vec3(.26,.91,.83)*(.21*clear+.17*split+.08*silk+.38*edge);
+          base=mix(base,vec3(.76,1.,.97),.31*band+(mat>11.38?.15:0.));
+          spec=.15*edge+.9*flare+.17*band;
+        }
       }
       else if(mat>10.5){
         vec2 uv=vec2(local.x+.47*local.y,local.z-.21*local.y);
@@ -1125,23 +1241,36 @@ const SceneGraphics=(()=>{
         }
         rgb=mix(rgb,base*vec3(.19,.23,.29),shade*.86);
       }
-      if(village>.5 && (abs(mat-1.)<.1 || abs(mat-15.)<.1)){
+      if(village>.5 && (abs(mat-1.)<.1 || (village<1.5&&abs(mat-15.)<.01))){
         float shade=0.;
         for(int k=0;k<3;k++){
           vec2 d=pos.xy-residents[k];
           vec2 s=(d-vec2(.32,.42))/vec2(.52,.77);
           shade=max(shade,.32*exp(-dot(s,s)*1.8)+.30*exp(-dot(d,d)*12.));
         }
-        vec2 a=(pos.xy-vec2(24.,13.3))/vec2(2.65,2.8);
-        vec2 b=(pos.xy-vec2(31.9,12.2))/vec2(2.,1.9);
-        vec2 c=(pos.xy-vec2(32.8,19.1))/vec2(2.4,2.);
-        shade=max(shade,.40*exp(-min(dot(a,a),min(dot(b,b),dot(c,c)))));
-        vec2 canopy=abs(pos.xy-vec2(24.15,18.5))-vec2(1.95,1.65);
-        shade=max(shade,.31*(1.-smoothstep(-.35,.43,max(canopy.x,canopy.y))));
-        vec2 bench=abs(vec2(pos.x-29.,abs(pos.y-18.3)-3.8));
-        shade=max(shade,.48*(1.-smoothstep(-.11,.33,max(bench.x-.91,bench.y-.42))));
-        shade=max(shade,.44*(1.-smoothstep(1.38,2.15,distance(pos.xy,vec2(31.,11.3)))));
-        shade=max(shade,.36*(1.-smoothstep(1.7,2.9,distance(pos.xy,vec2(32.,18.3)))));
+        if(village>1.5){
+          // Neve uses the same footprints as the pedestrian navigation graph.
+          for(int k=0;k<8;k++){
+            vec3 o=campObjects[k];
+            vec2 d=(pos.xy-o.xy)/o.z;
+            float contact=1.-smoothstep(.76,1.25,length(d));
+            vec2 projected=(d-vec2(.33,.47))/vec2(1.13,1.2);
+            shade=max(shade,.34*contact+.31*(1.-smoothstep(.75,1.31,length(projected))));
+          }
+          vec2 roof=abs(pos.xy-vec2(31.34,17.71));
+          shade=max(shade,.34*(1.-smoothstep(1.36,2.06,max(roof.x,roof.y))));
+        }else{
+          vec2 a=(pos.xy-vec2(24.,13.3))/vec2(2.65,2.8);
+          vec2 b=(pos.xy-vec2(31.9,12.2))/vec2(2.,1.9);
+          vec2 c=(pos.xy-vec2(32.8,19.1))/vec2(2.4,2.);
+          shade=max(shade,.40*exp(-min(dot(a,a),min(dot(b,b),dot(c,c)))));
+          vec2 canopy=abs(pos.xy-vec2(24.15,18.5))-vec2(1.95,1.65);
+          shade=max(shade,.31*(1.-smoothstep(-.35,.43,max(canopy.x,canopy.y))));
+          vec2 bench=abs(vec2(pos.x-29.,abs(pos.y-18.3)-3.8));
+          shade=max(shade,.48*(1.-smoothstep(-.11,.33,max(bench.x-.91,bench.y-.42))));
+          shade=max(shade,.44*(1.-smoothstep(1.38,2.15,distance(pos.xy,vec2(31.,11.3)))));
+          shade=max(shade,.36*(1.-smoothstep(1.7,2.9,distance(pos.xy,vec2(32.,18.3)))));
+        }
         rgb*=1.-shade;
       }
       if(mat>2.5&&mat<4.5)rgb+=vec3(.09,.13,.16)*pow(1.-abs(dot(N,V)),3.);
@@ -1153,6 +1282,32 @@ const SceneGraphics=(()=>{
     }
     void main(){
       shadeSurface();
+      if(bayState.w>1.5){
+        vec2 d=pos.xy-bayState.xy;
+        vec2 bay=(pos.xy-vec2(7.,4.3))/vec2(6.3,2.5);
+        vec2 radio=pos.xy-vec2(-8.,1.3);
+        vec3 grade=vec3(.85,.94,1.06)+vec3(0.,.23,.31)*exp(-.1*dot(radio,radio))
+          +vec3(.27,.1,.02)*exp(-abs(pos.x-7.)*.55);
+        if(pos.z<.04){
+          grade*=1.-.72*exp(-dot(bay,bay));
+          if(village>.5){
+            float shadow=0.;
+            for(int i=0;i<3;i++){
+              vec2 offset=pos.xy-residents[i];
+              shadow=max(shadow,.77*exp(-dot(offset,offset)*4.8));
+            }
+            vec2 desk=pos.xy-vec2(-10.95,1.14);
+            grade*=1.-max(shadow,.69*exp(-dot(desk,desk)*5.));
+          }
+        }
+        if(abs(pos.z-bayState.z)<.095)grade*=1.-.85*exp(-dot(d,d)*3.7);
+        if(pos.z>bayState.z+.10){
+          float key=exp(-dot(d,d)*1.36);
+          grade+=key*vec3(.58,.49,.44);
+          gl_FragColor.rgb+=vec3(.04,.052,.064)*key*gl_FragColor.a;
+        }
+        gl_FragColor.rgb*=grade;
+      }
       if(enemyStyle.x>0.)gl_FragColor*=1.-enemyStyle.x;
       if(enemyStyle.y>0.)gl_FragColor.rgb+=vec3(.10,.062,.018)*enemyStyle.y*gl_FragColor.a;
       // Shade only the pilot's suit and weapon. Keep fabric and painted
@@ -1204,6 +1359,16 @@ const SceneGraphics=(()=>{
   const studioLight=gl.getUniformLocation(pg,'fittingRoom');
   const bootUniform=gl.getUniformLocation(pg,'bootContact[0]'),noFeet=new Float32Array(8);
   function bootShadows(v){gl.uniform4fv(bootUniform,v)}
+  const ledgeCount=gl.getUniformLocation(pg,'ledgeCount'),ledge=gl.getUniformLocation(pg,'ledge[0]');
+  function rockShadows(rocks,p,targets){
+    const d=r=>(r.x-p.x)**2+(r.y-p.y)**2;
+    const near=rocks.filter(r=>d(r)<289);
+    for(const t of targets)if(t.kind==='ore'&&d(t)<289)near.push({x:t.x,y:t.y,r:t.hp?1.12:.86,h:t.hp?.96:.22});
+    near.sort((a,b)=>d(a)-d(b));
+    if(near.length>8)near.length=8;
+    gl.uniform1i(ledgeCount,near.length);
+    if(near.length)gl.uniform4fv(ledge,near.flatMap(r=>[r.x,r.y,r.r,r.h]));
+  }
   function droneShadows(targets){
     const values=[];
     for(const t of targets){
@@ -1215,7 +1380,11 @@ const SceneGraphics=(()=>{
   }
   const shadowFlag=gl.getUniformLocation(pg,'castShadows'),casters=gl.getUniformLocation(pg,'orbitCasters[0]');
   function orbitShadows(spheres){gl.uniform1f(shadowFlag,1);gl.uniform4fv(casters,spheres)}
-  function villageShadows(actors){gl.uniform1f(villageFlag,1);gl.uniform2fv(villagers,actors)}
+  const campObjects=gl.getUniformLocation(pg,'campObjects[0]');
+  function villageShadows(actors,footprints){
+    gl.uniform1f(villageFlag,footprints?2:1);gl.uniform2fv(villagers,actors);
+    if(footprints)gl.uniform3fv(campObjects,footprints);
+  }
   // Reuse the hull sampler during the flagship draw on 8-unit WebGL devices.
   let defaultPanels;
   function armorTexture(atlas){
@@ -1305,11 +1474,46 @@ const SceneGraphics=(()=>{
   }
   let carrierTextureReady=false,crawlerTextureReady=false,surveyTextureReady=false,bayTextureReady=false;
   const bayState=gl.getUniformLocation(pg,'bayState');
+  function berthLighting(x,y,z){gl.uniform4f(bayState,x,y,z,2)}
   function cabinLighting(x,y,open){gl.uniform4f(bayState,x,y,open,1)}
   // Reuse a staging buffer for animated meshes. bufferData copies its
   // contents on upload, so the next frame can overwrite this storage.
   let animatedVertices=new Float32Array(0);
-  function build(faces,existing,refine){
+  // Blender exports share vertex indices. Remap within one material only:
+  // a seam can reuse positions while changing the tint or finish.
+  const indexedField=gl.getExtension('OES_element_index_uint');
+  const remaps=new WeakMap();
+  function remap(indices){
+    let entry=remaps.get(indices);
+    if(!entry){
+      const ids=new Map(),order=new Uint32Array(indices.length);
+      for(let i=0;i<indices.length;i++){
+        const id=indices[i];
+        if(!ids.has(id))ids.set(id,ids.size);
+        order[i]=ids.get(id);
+      }
+      entry={unique:Uint32Array.from(ids.keys()),order};
+      remaps.set(indices,entry);
+    }
+    return entry;
+  }
+  function prepareIndices(mesh,groups){
+    const prev=mesh.groups;
+    if(prev?.length===groups.length&&groups.every((g,i)=>g===prev[i]))return;
+    let total=0;
+    for(const group of groups)total+=group.order.length;
+    const ids=new Uint32Array(total);
+    let offset=0,start=0;
+    for(const group of groups){
+      for(const i of group.order)ids[start++]=i+offset;
+      offset+=group.unique.length;
+    }
+    mesh.elements??=gl.createBuffer();
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,mesh.elements);
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,ids,gl.STATIC_DRAW);
+    mesh.groups=groups;mesh.elementCount=total;
+  }
+  function build(faces,existing,refine,field=false){
     const mapped=!!faces.eva?.length||faces.some(f=>f.uv);
     let count=0;
     let silk=0;
@@ -1319,7 +1523,12 @@ const SceneGraphics=(()=>{
       if(face.mat===8.25&&face.wear)silk+=size;
     }
     const parts=faces.eva||[];
-    for(const part of parts)for(const batch of part.batches)count+=batch.indices.length;
+    const prefix=count;
+    const groups=field&&indexedField&&parts.length&&!refine?[]:null;
+    for(const part of parts)for(const batch of part.batches){
+      if(groups){const g=remap(batch.indices);groups.push(g);count+=g.unique.length}
+      else count+=batch.indices.length;
+    }
     const length=count*(mapped?13:10);
     if(existing&&length>animatedVertices.length) animatedVertices=new Float32Array(length);
     const raw=existing?animatedVertices.subarray(0,length):new Float32Array(length);
@@ -1365,9 +1574,11 @@ const SceneGraphics=(()=>{
     }
     // Stream the skinned Blender geometry from indexed vertex channels.
     // Avoid allocating temporary face objects and arrays on every stride.
+    let group=0;
     for(const {p,n,batches,tint,ao,uv,wear,raon,name} of parts){
       const finishOffset=raon||name?.startsWith('rush.')?6:0;
-      for(const {indices,color,mat} of batches){
+      for(const batch of batches){
+        const {color,mat}=batch,indices=groups?groups[group++].unique:batch.indices;
         const c=tint||color;
         for(let i=0;i<indices.length;i++){
           const j=indices[i],v=p[j],normal=n[j],shade=(mat===6?1:ao[j*3])/255;
@@ -1388,6 +1599,8 @@ const SceneGraphics=(()=>{
       silk=0;
       while(silk<mesh.count&&vertices[silk*13+9]===-48.25)silk+=3;
     }
+    mesh.indexed=!!groups;
+    if(groups){mesh.prefix=prefix;prepareIndices(mesh,groups)}
     mesh.filmCount=silk;
     if(silk){
       const size=silk/3;
@@ -1484,7 +1697,7 @@ const SceneGraphics=(()=>{
     waterWake(0,0,0);
     gl.uniform1f(U.space,space?1:0);
     gl.uniform4f(bayState,0,0,0,0);
-    surfaceClimate();gl.uniform1f(villageFlag,0);gl.uniform1i(droneCount,0);bootShadows(noFeet);
+    surfaceClimate();gl.uniform1f(villageFlag,0);gl.uniform1i(droneCount,0);gl.uniform1i(ledgeCount,0);bootShadows(noFeet);
     groundShip(0,0);
     gl.uniform1f(shadowFlag,0);
     if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h}
@@ -1520,7 +1733,20 @@ const SceneGraphics=(()=>{
       studioPass??=makeStudioPass();
       studioPass(first,mesh.count-first,attitude,scale);
     }
-    gl.drawArrays(gl.TRIANGLES,first,mesh.count-first);
+    if(mesh.indexed){
+      if(mesh.prefix>first)gl.drawArrays(gl.TRIANGLES,first,mesh.prefix-first);
+      // Local indices keep the topology reusable when procedural faces vary.
+      const base=mesh.prefix*stride;
+      for(let i=0;i<attrs.length;i++)gl.vertexAttribPointer(attrs[i],i===3?1:3,gl.FLOAT,false,stride,base+i*12);
+      gl.vertexAttribPointer(texCoord,3,gl.FLOAT,false,stride,base+40);
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,mesh.elements);
+      gl.drawElements(gl.TRIANGLES,mesh.elementCount,gl.UNSIGNED_INT,0);
+      // The translucent coat uses indices into the leading section.
+      if(first){
+        for(let i=0;i<attrs.length;i++)gl.vertexAttribPointer(attrs[i],i===3?1:3,gl.FLOAT,false,stride,i*12);
+        gl.vertexAttribPointer(texCoord,3,gl.FLOAT,false,stride,40);
+      }
+    }else gl.drawArrays(gl.TRIANGLES,first,mesh.count-first);
     if(first)drawFilm(mesh.film,attitude,scale);
   }
   const linkAura=gl.getUniformLocation(pg,'linkAura');
@@ -1631,5 +1857,5 @@ const SceneGraphics=(()=>{
       console.warn('Ground atmosphere disabled',error);
     }
   }
-  return {fadeHostiles,battleAir,armorTexture,clearLayer,drawChargedSuit,drawEcho,drawRuan,merchantPose,materialReady,inspectMaterials,endInspection,surfaceClimate,build,start,draw,drawVent,cabinLighting,exhaust,entrySheath,heatFlow,glowPass,groundShip,waterWake,villageShadows,droneShadows,bootShadows,orbitShadows,canvas,get available(){return !gl.isContextLost()}};
+  return {fadeHostiles,battleAir,armorTexture,clearLayer,drawChargedSuit,drawEcho,drawRuan,merchantPose,materialReady,inspectMaterials,endInspection,surfaceClimate,build,start,draw,drawVent,cabinLighting,berthLighting,exhaust,entrySheath,heatFlow,glowPass,groundShip,waterWake,villageShadows,rockShadows,droneShadows,bootShadows,orbitShadows,canvas,get available(){return !gl.isContextLost()}};
 })();

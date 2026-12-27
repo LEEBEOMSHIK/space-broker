@@ -178,6 +178,7 @@ const RiskMenu=(()=>{
       }
       go.onclick=()=>{
         if(step===1){DepartureAudio.cue('advance');step='ship';render();return}
+        if(leg===0&&v.journey&&!VoyageLoadout.valid(draft))return;
         if(!Contracts.sign(v,tier,leg,[...selected],cap))return;
         if(leg===0){
           v.sloPatrol=patrol;

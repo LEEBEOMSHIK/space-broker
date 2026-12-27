@@ -140,9 +140,11 @@ const SloPatrol=(()=>{
     // Apply signed modifiers once, on neutral multipliers. Flight tier scaling
     // must not shorten the patrol's warnings or double the Hunter penalties.
     const risk=contracts.length?Contracts.rules({leg:0,difficulty:'normal',contracts:{0:contracts}}):{};
-    const easy=difficulty==='easy';
-    return {...risk,tier:difficulty,tell:1,damage:(easy ? .60 : 1)*(risk.damage??1),
-      supply:(easy ? 1.3 : 1)*(risk.supply??1),repair:easy?10:5,recharge:easy?20:10};
+    const easy=difficulty==='easy',normal=difficulty==='normal';
+    const scale=risk.damage??1;
+    return {...risk,tier:difficulty,tell:1,damage:(easy ? .52 : normal ? .76 : 1)*scale,
+      shieldDamage:(easy ? .80 : normal ? .90 : 1)*scale,
+      supply:(easy ? 1.3 : 1)*(risk.supply??1),repair:easy?6:5,recharge:easy?12:10};
   }
   function start(b,difficulty='normal',contracts=[]){
     b.rules=rules(difficulty,contracts);
@@ -159,6 +161,10 @@ const SloPatrol=(()=>{
   }
   function near(b){
     return b.slo.nodes.find(n=>!n.taken&&distance(n,b.p)<2.25);
+  }
+  function gatherTarget(b){
+    if(!b?.slo||b.mode!=='roam'||b.g.trike?.riding||inside(b)?.bonus||nearbySite(b,2.5))return;
+    return near(b);
   }
   function inSeal(b,x,y){
     const z=b.slo.active;
@@ -256,6 +262,7 @@ const SloPatrol=(()=>{
     const f=b.slo;
     f.guards=[];f.active=z;f.round=0;f.release=null;
     round(b,begin);
+    b.onZoneEntry?.(b);
   }
   function walk(b,begin){
     const f=b.slo;
@@ -339,7 +346,7 @@ const SloPatrol=(()=>{
       if(z?.bonus){enter(b,z,GasDefense.begin);return 'challenge'}
       const site=nearbySite(b,2.5);
       if(site)return salvage(b,site);
-      const n=near(b);
+      const n=gatherTarget(b);
       if(n){
         n.taken=true;
         b.drops.push({x:n.x,y:n.y,type:n.type,amount:3,lift:.4});
@@ -357,10 +364,12 @@ const SloPatrol=(()=>{
   }
   function unlock(b){
     const f=b.slo,s=b.swarm;
+    delete b.zoneEntry;
     f.active.done=true;f.release={site:f.active,time:b.time};f.watch=null;
     f.active=null;f.prize=null;f.guards=[];s.form=null;s.zoneSeconds=null;
     s.age=0;b.mode='roam';
-    b.kit.durability=Math.min(100,b.kit.durability+b.rules.repair);
+    // Field patches stabilize damaged suits. Only full servicing erases all wear.
+    b.kit.durability+=Math.min(b.rules.repair,Math.max(0,75-b.kit.durability));
     b.kit.shield=Math.min(100,b.kit.shield+b.rules.recharge);
   }
   function goal(b){
@@ -392,6 +401,8 @@ const SloPatrol=(()=>{
       }
       if(exposed)return '돌파 · 반격에 취약';
       if((notice?.echo||notice?.trait)&&notice.until>b.time)return notice.text;
+      const recovery=b.swarm.recovery;
+      if(recovery&&b.time-recovery.time<.85)return '시료 회수 · 보호막 +'+recovery.gain;
       if(crew?.major==='bot'&&b.kit.shield>0){
         const drain=FieldCrew.droneLoad(b);
         if(drain)return '드론 가동 · 피격 시 보호막 추가 −'+drain;
@@ -695,7 +706,7 @@ const SloPatrol=(()=>{
         c.font='bold '+Math.round(13*scale)+'px sans-serif';
         c.textAlign='center';c.textBaseline='middle';
         const alternate=inside(b)?.bonus||nearbySite(b,2.5)||near(b)||canBoard(b);
-        const key=globalThis.PilotInput?.pad?PilotInput.buttons[alternate?3:0]:alternate?'R':'E';
+        const key=globalThis.PilotInput?.binding?.('wave',alternate?'R':'E')??(alternate?'R':'E');
         const label=(atBike(b)?key+'  ':'')+'트라이크';
         const width=c.measureText(label).width+20*scale;
         c.fillStyle='#071728e6';c.fillRect(-width/2,-13*scale,width,26*scale);
@@ -735,5 +746,5 @@ const SloPatrol=(()=>{
     c.restore();
   }
   return {rules,packs,leader,bypass,separate,get bounds(){return PlanetSurface.patrolBounds},required:sites.length,
-    start,clearSite,upgradeMap,atBike,toggleRide,drive,walk,contain,entrance,constrain,inSeal,cleared,interact,release,goal,hint,terrain,overlay,map};
+    start,clearSite,upgradeMap,atBike,toggleRide,drive,walk,contain,entrance,constrain,inSeal,cleared,interact,gatherTarget,release,goal,hint,terrain,overlay,map};
 })();

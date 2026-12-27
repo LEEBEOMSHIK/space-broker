@@ -244,6 +244,25 @@ const Battlefields=(()=>{
       const gateY=max(y,abs(x-26)<7?7.6:4);
       return {x:p.x+flank*max(abs(x-p.x),Math.sqrt(max(0,range*range-(gateY-p.y)**2))),y:gateY};
     }
+    // Ranged guards can already be inside their firing radius on the far
+    // side of cover. Follow one contour until the actual sight ray clears.
+    function flankCover(e,p,dt,move,visible){
+      const dx=p.x-e.x,dy=p.y-e.y,d=hypot(dx,dy);
+      if(d<.1)return false;
+      for(let i=0;i<blocks.length;i++){
+        const o=blocks[i],x=o.x-e.x,y=o.y-e.y;
+        const along=(x*dx+y*dy)/d,cross=x*dy-y*dx;
+        if(along<=0||along>=d||along>o.r+3.5||abs(cross)>d*(o.r+.35))continue;
+        if(visible()){delete e.coverTurn;return false}
+        if(e.coverTurn?.index!==i)e.coverTurn={index:i,sign:cross>0?-1:1};
+        const angle=Math.atan2(-y,-x)+e.coverTurn.sign*.46;
+        const radius=o.r+.58;
+        move(e,o.x+radius*cos(angle),o.y+radius*sin(angle),2.65,dt);
+        return true;
+      }
+      delete e.coverTurn;
+      return false;
+    }
     function separate(e){
       for(const o of blocks){
         const dx=e.x-o.x,dy=e.y-o.y,r=o.r+(e.small?.24:.42);
@@ -255,7 +274,7 @@ const Battlefields=(()=>{
         e.x=o.x+cos(a)*r;e.y=o.y+sin(a)*r;
       }
     }
-    return {...site,leg,height,meshHeight,blocks,faces:q.faces,cover,entrance,separate};
+    return {...site,leg,height,meshHeight,blocks,faces:q.faces,cover,entrance,separate,flankCover};
   }
   function forLeg(leg){
     if(!leg)return null;

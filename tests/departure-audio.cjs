@@ -19,6 +19,26 @@ function fixture(stage='difficulty'){
   audio.scene(stage);audio.connect(ctx);audio.update(true,true);
   return {ctx,audio,sounds,gains,ready:new Promise(ok=>setImmediate(ok))};
 }
+test('Arken life support winds down on blackout, skip and loss of audio focus',async()=>{
+  const {audio,ctx,ready}=fixture('title');
+  await ready;
+  const motors=[];
+  ctx.createOscillator=()=>({
+    frequency:{setTargetAtTime(value){this.value=value}},
+    connect(bus){this.bus=bus},start(){motors.push(this)},stop(t){this.end=t}
+  });
+  audio.scene('lifeSupport');
+  assert.equal(motors.length,4);
+  audio.update(true,false);
+  assert.ok(motors.every(m=>m.end>0&&m.bus.output.gain.value===0));
+  audio.update(true,true);
+  assert.equal(motors.length,8);
+  audio.scene('blackout');
+  assert.ok(motors.every(m=>m.end>0&&m.frequency.value===35));
+  audio.scene('lifeSupport');
+  audio.scene('difficulty');
+  assert.ok(motors.every(m=>m.end>0));
+});
 test('hangar changes hull voices and passes the same bar into difficulty and launch',async()=>{
   const {ctx,audio,sounds,ready}=fixture('title');await ready;
   const [bed,drums,title]=sounds;
@@ -87,4 +107,56 @@ test('hiding or muting pauses both loops, suppresses cues and preserves beat',as
   ctx.currentTime=35;audio.update(false,true);audio.cue('chart');
   assert.equal(sounds.length,4);audio.update(true,true);
   assert.equal(sounds[4].offset,7);
+});
+test('entry, shore, market and launch share a score but fade the drive independently',async()=>{
+  const {ctx,audio,sounds,ready}=fixture('title');await ready;
+  const oscillators=[];
+  const param=()=>({setTargetAtTime(value){this.value=value}});
+  ctx.sampleRate=8000;
+  ctx.createBuffer=(channels,length)=>({getChannelData:()=>new Float32Array(length)});
+  ctx.createBiquadFilter=()=>({Q:{},frequency:param(),connect(node){this.output=node}});
+  ctx.createOscillator=()=>{
+    const osc={frequency:param(),connect(node){this.output=node},start(){},stop(t){this.end=t}};
+    oscillators.push(osc);return osc;
+  };
+  const [strings,beat,piano]=sounds;
+  audio.surface('descent',{main:.1,plasma:.4});
+  const pitch=oscillators[0].frequency.value;
+  const wind=sounds.at(-1),filter=wind.output;
+  assert.ok(wind.loop&&filter.frequency.value>0);
+  assert.ok(strings.output.gain.value>0);
+  ctx.currentTime=1;audio.surface('shore',{});
+  assert.equal(oscillators[0].output.output.gain.value,0);
+  const shore=piano.output.output.gain.value;
+  ctx.currentTime=2;audio.surface('market',{});
+  assert.ok(piano.output.output.gain.value>0&&piano.output.output.gain.value<shore);
+  ctx.currentTime=3;audio.surface('ascent',{main:1});
+  assert.ok(oscillators[0].frequency.value>pitch);
+  assert.ok(beat.output.output.gain.value>0);
+  assert.equal(sounds.filter(s=>s.loop).length,4);
+  ctx.currentTime=4;audio.surface('');
+  assert.ok(wind.end>4&&strings.end>4&&oscillators.every(o=>o.end>4));
+  audio.scene('chart');audio.surface('');
+  assert.equal(sounds.at(-1).end,undefined);
+});
+
+test('a received message lowers music relative to the user setting and restores on close', async()=>{
+  const {audio,gains,ready,sounds}=fixture('title');await ready;
+  const music=gains[2].gain,before=sounds.filter(v=>v.loop).length;
+  audio.levels(.8,.4);
+  audio.epilogue('sale',2);
+  assert.ok(music.value<.14);
+  audio.epilogue('visit',0);
+  assert.ok(music.value>.14&&music.value<.4);
+  audio.epilogue();
+  assert.equal(music.value,.4);
+  assert.equal(sounds.filter(v=>v.loop).length,before);
+});
+
+test('the epilogue does not unmute a silent score',async()=>{
+  const {audio,gains,ready}=fixture('title');await ready;
+  audio.levels(1,0);audio.epilogue('visit',1);
+  assert.equal(gains[2].gain.value,0);
+  audio.epilogue();
+  assert.equal(gains[2].gain.value,0);
 });

@@ -4,11 +4,23 @@ const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
 const { runInNewContext } = require('node:vm');
 
-const source = ['world-assets.js','field-environment.js', 'assets/motion/slo-takes.js', 'assets/motion/slo-actions.js', 'assets/motion/slo-suit.js', 'surveyor.js', 'field-kit.js', 'planet.js'].map(name =>
+const source = ['assets/geology/slo-geology.js','assets/borer/slo-borer.js','assets/borer/slo-collector.js','borer.js','world-assets.js','field-environment.js', 'assets/motion/slo-takes.js', 'assets/motion/slo-actions.js', 'assets/motion/slo-suit.js', 'surveyor.js', 'field-kit.js', 'planet.js'].map(name =>
   readFileSync(join(__dirname, '..', name), 'utf8')).join('\n');
-const { planet, gear,rig,env,suit,actions } = runInNewContext(source + '\n;({planet:PlanetSurface,gear:FieldKit,rig:Surveyor,env:FieldEnvironment,suit:SloSuit,actions:SloActions})',
+const { planet, gear,rig,env,suit,actions,borer,asset } = runInNewContext(source + '\n;({planet:PlanetSurface,gear:FieldKit,rig:Surveyor,env:FieldEnvironment,suit:SloSuit,actions:SloActions,borer:SloBorer,asset:BorerAsset})',
   { Image: class {}, SceneGraphics: null });
 const home = { x: 0, y: 0 };
+
+test('the drill intersects exposed mineral faces before the core from every approach',()=>{
+  const t={x:51,y:14},z=planet.height(t.x,t.y);
+  for(let i=0;i<36;i++){
+    const angle=i*Math.PI/18;
+    const eye=[t.x+2.2*Math.cos(angle),t.y+2.2*Math.sin(angle),z+1.18];
+    const aim=[t.x,t.y,z+.42],hit=planet.oreContact(t,eye,aim);
+    assert.ok(hit[2]>aim[2]&&hit[2]<eye[2],String(i));
+    const k=(hit[2]-aim[2])/(eye[2]-aim[2]);
+    for(let j=0;j<2;j++)assert.ok(Math.abs(hit[j]-aim[j]-k*(eye[j]-aim[j]))<1e-6);
+  }
+});
 
 test('wearable displays refresh on visible level changes and reader installation',()=>{
   const k=gear.start(home,home);
@@ -114,6 +126,85 @@ test('Slo vent approach keeps the camera on the market side of the drying nets',
     assert.ok(Math.sin(g.yaw+g.collectYaw)>.9);
     assert.equal(g.facing,facing);
   }
+});
+
+test('sampling uses the same two articulated hands and outlet in both cameras',()=>{
+  const p={x:17,y:planet.creek(17)-2.5},k=gear.start(p,p),g=planet.start();
+  gear.select(k,3);
+  for(const gas of [false,true]){
+    if(gas)Object.assign(p,gear.vent);
+    const step=(held,dt)=>gear.collect(k,p,0,held,null,dt);
+    step(true,.06);
+    const start=borer.sampling(k);
+    assert.ok(start.right[0]>.6 && start.left[3]===0);
+    step(true,.3);
+    const pose=rig.mount(g,k),state=pose.borer;
+    assert.equal(state.module,gas?'compressor':'siphon');
+    assert.equal(state.fill,gas?k.gasFill:k.liquidLitres/4);
+    assert.ok(state.left.every(v=>v>.4));
+    for(const first of [false,true]){
+      const queue=[];
+      rig.model([],[0,0,0],{...g,first,borerParts:queue},k,first,0);
+      const tool=queue.find(item=>item.pressure);
+      assert.equal(tool.pressure.module,state.module);
+      assert.deepEqual(tool.at(state.nozzle),rig.collectorNozzle(g,k));
+      assert.equal(queue.filter(item=>item.cuffScale).length,first?2:0);
+    }
+    const frame=rig.instrumentState(k);
+    step(false,.04);
+    assert.equal(k.flow,0);
+    assert.notEqual(frame,rig.instrumentState(k));
+    assert.ok(k.motor>0 && k.valve<1);
+    step(false,2);
+    assert.equal(k.motor,0);
+    assert.equal(borer.sampling(k).right[0],0);
+  }
+});
+
+test('one press locks a sample source until stopped, full, blocked or out of reach',()=>{
+  const p={x:17,y:planet.creek(17)-2.5},k=gear.start(p,p),g=planet.start();
+  const step=dt=>gear.collect(k,p,g.yaw,false,null,dt);
+  const tap=target=>gear.toggleGather(k,p,g,home,target);
+  gear.select(k,3);step(.2);assert.equal(k.liquidLitres,0);
+  tap();const source=k.autoTarget;
+  g.yaw=Math.PI;step(.5);
+  assert.equal(k.intake,source);
+  assert.equal(k.liquidSample.x,source.x);
+  tap();step(.5);
+  assert.equal(k.liquidLitres,.45);
+  assert.equal(k.flow,0);
+  tap();step(5);
+  assert.equal(k.liquidLitres,4);
+  assert.ok(!k.autoTarget);
+  tap();assert.ok(!k.autoTarget);
+  Object.assign(p,gear.vent);
+  tap(gear.vent);step(.3);const gas=k.gasFill;
+  assert.ok(gas>0);
+  p.y-=10;step(.1);step(.1);
+  assert.ok(!k.autoTarget);
+  assert.equal(k.gasFill,gas);
+  tap();assert.ok(k.block&&!k.autoTarget);
+  Object.assign(p,gear.vent);tap();step(.1);
+  gear.select(k,2);assert.ok(!k.autoTarget&&!k.flow);
+});
+
+test('auto mining keeps partial damage on cancel and stops at the first depleted vein',()=>{
+  const p={x:80,y:64},g=planet.start(),k=gear.start(p,p),vein=k.targets[0];
+  const frame=()=>{
+    gear.advance(k,p,g,home,.05,1,()=>{},()=>{});
+    if(k.autoTarget)gear.use(k,p,g,home,()=>{},()=>{},k.autoTarget);
+  };
+  gear.toggleGather(k,p,g,home,vein);frame();
+  assert.equal(vein.hp,5);
+  gear.toggleGather(k,p,g,home);
+  assert.ok(k.fx.released);
+  for(let i=0;i<8;i++)frame();
+  assert.equal(vein.hp,5);
+  gear.toggleGather(k,p,g,home);
+  for(let i=0;i<48;i++)frame();
+  assert.ok(!k.autoTarget);
+  assert.equal(k.ore,3);
+  assert.equal(k.targets[1].hp,6);
 });
 
 test('one collector swaps intakes, retains partial fills, and stops at capacity or out of reach',()=>{
@@ -230,6 +321,68 @@ test('drill tip stays on the cut as the player shifts and the last cut fractures
   }
   assert.deepEqual(sounds,['fracture']);
   assert.equal(k.ore,3);
+});
+
+test('the Blender drive is stationary around a coasting cutter and both glove mounts stay rigid',()=>{
+  const p={x:80,y:64},g=planet.start(),k=gear.start(p,p),vein=k.targets[0];
+  const step=dt=>gear.advance(k,p,g,home,dt,1,()=>{},()=>{});
+  const bite=()=>gear.use(k,p,g,home,()=>{},()=>{},vein);
+  const parts=()=>{
+    const queue=[];
+    rig.model([],[0,0,0],{...g,first:true,borerParts:queue},k,true,0);
+    assert.equal(queue.filter(p=>p.cuffScale>0).length,2);
+    const drive=queue.find(p=>p.length);
+    assert.ok(drive);
+    const d=Math.hypot(...drive.at(.214,-.217,-.057).map((v,i)=>v-drive.at(0,0,-.146)[i]));
+    assert.ok(Math.abs(d-Math.hypot(.214,.217,.089))<1e-6);
+    return drive;
+  };
+  bite();step(.1);
+  const a=parts();
+  assert.ok(a.angle>0);
+  assert.ok(Math.hypot(...a.at(a.length).map((v,i)=>v-k.fx.socketTarget[i]))<1e-6);
+  step(.14);const before=k.drillAngle;bite();assert.equal(parts().angle,before);
+  const speed=k.drillSpeed;
+  gear.releaseDrill(k);step(.06);
+  assert.ok(k.drillSpeed>0&&k.drillSpeed<speed);
+  assert.notEqual(parts().angle,before);
+  for(let i=0;i<24;i++)step(.05);
+  const rest=parts().angle;
+  step(.05);assert.equal(parts().angle,rest);
+});
+
+test('the drill trigger leads the support grip and a bite loads the wrist before the elbow',()=>{
+  const press=(runTime,age,life=.32)=>borer.response({fx:{vein:{cut:{age}},life,runTime},drillSpeed:20.6,drillAngle:.5});
+  const early=press(.05,.05),steady=press(.4,.03);
+  assert.ok(early.right[0]>.6 && early.left[0]<.05);
+  assert.ok(early.left[1]>early.left[3]);
+  assert.equal(steady.right[0],1);
+  assert.ok(steady.kick>steady.wrist && steady.wrist>0 && steady.elbow===0);
+  assert.ok(press(.43,.06).elbow>0);
+  assert.equal(press(.5,.13,0).right[0],0);
+});
+
+test('both skinned drill gloves flex around their grips without deforming the drive',()=>{
+  for(const name of ['right','left']){
+    const [rest,,skin]=asset.parts[name];
+    assert.equal(skin.pivots.length,15);
+    assert.equal(skin.weights.length,rest.length);
+    assert.equal(new Set(skin.weights.flat().map(([i])=>i)).size,15);
+  }
+  function frame(pressure){
+    const parts=[];
+    borer.model((x,y,z)=>[x,y,z],.86,0,null,(faces,place)=>{
+      parts.push(faces.flatMap(face=>face.p.map(v=>place(v))));
+    },pressure);
+    return parts;
+  }
+  const open=frame(borer.response({}));
+  const closed=frame(borer.response({fx:{vein:{cut:{age:.03}},life:.32,runTime:.3}}));
+  const motion=i=>open[i].reduce((d,p,k)=>Math.max(d,Math.hypot(...p.map((v,j)=>v-closed[i][k][j]))),0);
+  assert.equal(motion(0),0);
+  assert.ok(Math.abs(motion(1)-.011)<1e-6);
+  for(const i of [3,4])assert.ok(motion(i)>.008 && motion(i)<.06);
+  assert.deepEqual(frame(borer.response({}))[3],open[3]);
 });
 
 test('a held drill keeps its rotation through cuts and restarts after release',()=>{
@@ -670,4 +823,22 @@ test('each dedicated track has a distinct guard, returns to guard and keeps its 
   assert.deepEqual(at(0).hip([0,0,.94]),at(1).hip([0,0,.94]));
  }
  assert.equal(guards.size,4);
+});
+
+test('market disembarkation and a reload preserve boss damage until ship service',()=>{
+  const field={ammo:6},battle={shield:12,health:73,durability:75,ammo:52};
+  gear.serviceSuit(field);
+  Object.assign(field,gear.suitCondition(battle));
+  const saved=JSON.parse(JSON.stringify(gear.suitCondition(field)));
+  assert.deepEqual(saved,{shield:12,health:73,durability:75});
+  assert.equal(field.ammo,6);
+  gear.serviceSuit(field);
+  Object.assign(field,saved);
+  gear.damageSuit(field,18);
+  assert.equal(field.shield,0);
+  assert.equal(field.durability,69);
+  gear.serviceSuit(field);
+  assert.equal(field.durability,100);
+  assert.equal(field.health,100);
+  assert.equal(field.shield,100);
 });

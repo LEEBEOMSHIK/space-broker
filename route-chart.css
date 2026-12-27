@@ -12,6 +12,68 @@
   font:500 clamp(13px,1vw,19px)/1.45 system-ui,sans-serif;text-align:left;letter-spacing:0;
 }
 #game #passage[hidden]{display:none}
+#game #passage.receiving{display:block;padding:0;background:#030b14}
+#passage.receiving>:not(.pass-signal){display:none!important}
+#passage .pass-signal{
+  position:absolute;inset:0;isolation:isolate;overflow:auto;
+  display:grid;grid-template-rows:auto 1fr auto;padding:5vh 5vw;gap:3vh;
+  background:linear-gradient(90deg,#030c18 0%,#050e1fdb 31%,transparent 76%),url(assets/slo-limb.png) center/cover;
+}
+#passage .pass-signal canvas{position:absolute;inset:0;width:100%;height:100%;z-index:-1}
+#passage .pass-signal header,#passage .pass-signal footer{display:flex;align-items:center;gap:1.1em}
+#passage .pass-signal header{
+  justify-content:space-between;border-bottom:1px solid var(--rule);padding-bottom:1em;
+  font:600 1em/1.4 monospace;color:var(--ice);letter-spacing:.1em;
+}
+#passage .pass-signal article{align-self:center;max-width:min(44vw,42em);word-break:keep-all;text-wrap:pretty}
+#passage .pass-signal small{color:var(--gold);letter-spacing:.13em;font-weight:700;font-size:1.04em}
+#passage .pass-signal h1{font-size:clamp(26px,4vw,78px);line-height:1.15;margin:.38em 0 .55em;letter-spacing:-.05em}
+#passage .pass-signal p{font-size:clamp(15px,1.47vw,32px);color:#d2e3ef;line-height:1.75}
+#passage .pass-signal article div:not(:empty){margin-top:1.4em;line-height:1.65;color:var(--gold)}
+#passage .pass-signal strong{display:block;font-size:1.15em;color:var(--ice);margin-top:1.8em;line-height:1.65;
+  padding-left:1em;border-left:2px solid var(--ice)}
+#passage .pass-signal footer{justify-content:flex-end;border-top:1px solid var(--rule);padding-top:1.3em}
+#passage .pass-signal button{font-size:1.02em;border:1px solid var(--rule);padding:.9em 1.45em;background:#051325cc;color:#daecf8}
+#passage .pass-signal button:not(:disabled):hover{border-color:var(--ice)}
+#passage .pass-signal .next{color:#031824;background:var(--ice);font-weight:800}
+#passage .pass-signal kbd{color:inherit;border:1px solid currentColor;padding:.15em .35em;background:none}
+@media (max-aspect-ratio: 1/1){
+  #passage .pass-signal canvas{height:55%;width:130%;left:-47%;top:0}
+  #passage .pass-signal article{align-self:end;max-width:none;background:#030d1abc;padding:1em}
+  #passage .pass-signal footer{gap:.3em;flex-wrap:wrap}
+  #passage .pass-signal button{padding:.7em}
+}
+#game #passage.receiving.in-flight{
+  display:flex;align-items:center;justify-content:flex-end;padding:3vh 3vw;
+  background:linear-gradient(90deg,#010a120d,#010a122b 50%,#010a12b8);
+}
+#game #passage.receiving.guide-left{
+  justify-content:flex-start;background:linear-gradient(270deg,#010a120d,#010a122b 50%,#010a12b8);
+}
+#passage.in-flight .pass-signal{
+  position:relative;inset:auto;display:block;width:clamp(310px,32vw,590px);
+  max-width:100%;max-height:94vh;padding:0;border:1px solid #8dcecf88;
+  border-top:2px solid var(--ice);box-shadow:0 14px 56px #010811c9;
+  background:linear-gradient(145deg,#112a3e,#071422 65%);
+}
+#passage.in-flight .pass-signal header{display:none}
+#passage.in-flight .pass-signal :is(canvas,video){
+  object-fit:contain;
+  position:static;display:block;width:100%;height:clamp(94px,21vh,270px);
+  background:linear-gradient(#03131b36,#04122555),url(assets/orbit/slo-nebula.png) center/cover;
+  border-bottom:1px solid var(--rule);
+}
+#passage.in-flight .pass-signal article{max-width:none;padding:1.4em 1.55em;background:none}
+#passage.in-flight .pass-signal h1{font-size:1.75em}
+#passage.in-flight .pass-signal p{font-size:1.08em;line-height:1.55}
+#passage.in-flight .pass-signal strong{margin-top:1em;font-size:1.03em;padding-left:.75em}
+#passage.in-flight .pass-signal article div:not(:empty){margin-top:.8em}
+#passage.in-flight .pass-signal footer{padding:1em 1.55em}
+#passage.in-flight .pass-signal button{width:100%;padding:.7em}
+@media(max-height:540px){
+  #passage.in-flight .pass-signal article,#passage.in-flight .pass-signal footer{padding:.7em 1em}
+  #passage.in-flight .pass-signal h1{font-size:1.4em}
+}
 #passage :is(h1,h2,b,small,span,strong,p){margin:0;line-height:1.35}
 #passage small{display:block;color:var(--dim);font-size:.86em}
 #passage .pass-head,#passage .pass-foot,#passage .pass-head section,#passage .pass-key,#passage .pass-key b,

@@ -29,6 +29,15 @@ const HybridFlight=(()=>{
       const z=rim?(Math.random()-.5)*120:(Math.random()<.5?-1:1)*(70+Math.random()*66);
       place(x,y,z,rim?22+Math.random()*36:13+Math.random()*21,Math.floor(Math.random()*5));
     }
+    // Loose shards are persistent targets. Lay them out once, in world space,
+    // including a few on the outbound leg where the pilot learns to fire.
+    for(const [x,y] of [[570,92],[764,47],[883,130],[1060,-85],[1230,270]]){
+      place(x,y,0,10,0);
+    }
+    for(let i=0;i<76;i++){
+      const x=1370+i*47+Math.random()*33,y=85+(Math.random()-.5)*930;
+      place(x,y,0,7+Math.random()*4.8,i%3);
+    }
   }
   function start(){
     return {mode:'route',blend:0,encounter:'pending',enemies:[],bolts:[],kills:0,hit:0};

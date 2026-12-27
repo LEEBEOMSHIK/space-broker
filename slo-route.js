@@ -71,23 +71,25 @@ const SloRoute=(()=>{
   }
   // Open a stationary passage towards the next leg, off the ship's drift line.
   // Check both the mouth and the approach lane against nearby debris.
-  function placeExit(graph,sector,p,rocks){
+  function placeExit(graph,sector,p,rocks,flat){
     const next=sector.next.map(id=>graph[id]);
     const bearing=Math.atan2(next.reduce((y,o)=>y+o.y-p.y,0),next.reduce((x,o)=>x+o.x-p.x,0));
     const speed=Math.hypot(p.vx,p.vy),radius=76;
     let best,score=-Infinity;
-    for(let i=0;i<24;i++){
-      const angle=bearing+i*Math.PI/12,c=Math.cos(angle),s=Math.sin(angle);
+    for(let i=0;i<48;i++){
+      const angle=bearing+i*Math.PI/24,c=Math.cos(angle),s=Math.sin(angle);
       if(speed&&(p.vx*c+p.vy*s)>.78*speed)continue;
       const length=270-52*Math.abs(s);
       let value=Math.cos(angle-bearing)-.4*Math.abs(s);
       for(const o of rocks){
-        if(Math.abs(o.z||0)>o.r+40)continue;
+        if(!flat&&Math.abs(o.z||0)>o.r+40)continue;
         const dx=o.x-p.x,dy=o.y-p.y;
         const along=Math.max(0,Math.min(length,dx*c+dy*s));
-        const lane=Math.hypot(dx-along*c,dy-along*s)-o.r;
-        const mouth=Math.hypot(dx-length*c,dy-length*s)-o.r;
-        value-=Math.max(0,48-lane)*.1+Math.max(0,radius+18-mouth)*.3;
+        // Check a short drift envelope, including rocks above and below the 2D plane.
+        const margin=Math.min(38,Math.hypot(o.vx||0,o.vy||0)*3);
+        const lane=Math.hypot(dx-along*c,dy-along*s)-o.r-margin;
+        const mouth=Math.hypot(dx-length*c,dy-length*s)-o.r-margin;
+        value-=Math.max(0,68-lane)*.22+Math.max(0,radius+32-mouth)*.35;
       }
       if(value>score){
         best={x:p.x+length*c,y:p.y+length*s,radius};
@@ -153,11 +155,11 @@ const SloRoute=(()=>{
     }
     r.kills+=b.sortie.kills;r.rewards.push(item);r.path.push(sector.id);
     b.sortie.mode='free';
-    r.exit=placeExit(r.graph,sector,p,b.rocks);
+    r.exit=placeExit(r.graph,sector,p,b.rocks,b.sortie.overhead);
     r.mode='exit';
     return true;
   }
-  function advance(r,b,p,dt,scan,engage){
+  function advance(r,b,p,dt,scan,engage,previous){
     if(r.mode==='map'||r.mode==='lost')return;
     if(!p.hull){r.mode='lost';r.exit=null;return}
     if(r.mode==='approach')return;
@@ -167,7 +169,10 @@ const SloRoute=(()=>{
     }
     if(r.mode==='exit'){
       // Match the visible 2D footprint even while auto-levelling in depth.
-      if(Math.hypot(r.exit.x-p.x,r.exit.y-p.y)<=r.exit.radius){
+      const dx=(previous?.x??p.x)-p.x,dy=(previous?.y??p.y)-p.y;
+      const x=r.exit.x-p.x,y=r.exit.y-p.y;
+      const u=Math.min(1,Math.max(0,(dx*x+dy*y)/(dx*dx+dy*dy||1)));
+      if(Math.hypot(x-u*dx,y-u*dy)<=r.exit.radius){
         r.exit=null;r.target=null;r.mode='map';
       }
       return;

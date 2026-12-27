@@ -9,11 +9,13 @@ const {swarm,arms,game,cabin,events,signals,guard,kit,voyage,world,fields,region
 // Paired control for the contact timing change. Only the headless simulation
 // gets this override. Keep the boss timings, spawn tables and pilot unchanged.
 if(process.argv.includes('--short-contact'))signals.contact.windup=.4;
-const personal=process.argv.includes('--personal');
+// --surface exercises Neve and Tal separately. Add --convoy to isolate the return defense.
+const surface=process.argv.includes('--surface');
+const personal=surface||process.argv.includes('--personal');
 const evadeChiefs=process.argv.includes('--evade-chiefs');
 const compare=process.argv.includes('--compare');
 // Optional counterplay comparison. The standard --crew policy stays unchanged.
-const react=process.argv.includes('--react');
+const react=surface||process.argv.includes('--react');
 // --ranged chooses sync, the equipped receiver's part, then class specialization.
 const ranged=process.argv.includes('--ranged');
 const receiver=process.argv.find(arg=>arg.startsWith('--receiver='))?.slice(11)||'pulse';
@@ -33,6 +35,7 @@ function play(seed,loadout,cadence,useGuard,leg,choice){
   const b=game.start(6),s=b.swarm;
   cabin.board(b);
   if(rules)b.rules=rules;
+  if(surface){b.cellFraction=0;b.onZoneEntry=voyage.checkpointZone;s.buffer=true}
   if(leg!==undefined){
     s.leg=leg;s.form=voyage.forms[leg];b.kit.region=regions[voyage.route[leg]];
     Object.assign(b.kit.mods,{thermal:true,cryo:true,pressure:true});
@@ -103,7 +106,7 @@ function play(seed,loadout,cadence,useGuard,leg,choice){
   ][leg??0]:[]).map(([x,y])=>({x,y}));
 
   let shots=0,blocks=0,damage=0,wear=0,dry=0,hits=0,shieldMin=100,input;
-  const bySource={};
+  const bySource={},waveDamage=Array.from({length:4},()=>({hits:0,droneDrain:0,wear:0,bySource:{}}));
   const contact={tells:0,overlap:0,pincers:0,minAngle:180,strikes:0};
   // Count releases, not warnings. A defeat during wind-up is not an attack.
   const boss={arrival:null,defeat:null,waves:0,rushes:0,slams:0};
@@ -243,7 +246,7 @@ function play(seed,loadout,cadence,useGuard,leg,choice){
     if(personal&&choice&&enemy&&dist<6&&arms.finishReady(b))arms.castFinish(b);
     return next;
   }
-  for(let i=0;i<600*60&&['combat','intermission'].includes(b.mode);i++){
+  for(let i=0;i<(surface?960:600)*60&&['combat','intermission'].includes(b.mode);i++){
     if(choice&&b.mode==='intermission'&&run.offer(b)){
       const options=s.run.options;
       const pick=ranged?['sync',run.receivers[receiver].part,'specialize'][s.wave]:build?[loadout==='hammer'?'aftershock':'fork','master','specialize'][s.wave]:'master';
@@ -281,6 +284,13 @@ function play(seed,loadout,cadence,useGuard,leg,choice){
     if(b.impact?.time===b.time){
       hits++;damage+=b.impact.damage;wear+=b.impact.wear;
       bySource[b.lastHit]=(bySource[b.lastHit]||0)+b.impact.damage;
+      if(surface){
+        const row=waveDamage[s.wave];
+        row.hits++;
+        row.droneDrain+=b.impact.droneDrain||0;
+        row.wear+=b.impact.wear;
+        row.bySource[b.lastHit]=(row.bySource[b.lastHit]||0)+b.impact.damage;
+      }
     }
   }
   assert.equal(route.length,0);
@@ -288,6 +298,7 @@ function play(seed,loadout,cadence,useGuard,leg,choice){
   if(loadout!=='crate')assert.equal(opened.length,0);
   for(const c of opened)assert.ok(s.reserve.includes(c.item));
   if(pair)assert.equal(events.secondary(b.kit),loadout);
+  if(surface)history.waveDamage=waveDamage;
   const reports=leg===undefined?[]:voyage.reports(b);
   if(choice){
     assert.ok(['won','lost'].includes(b.mode),'timeout '+JSON.stringify({choice,seed,mode:b.mode,kills:s.total,clock:s.clock}));
@@ -301,6 +312,17 @@ const campaign=process.argv.includes('--voyage');
 const legs=campaign?voyage.route.map((_,i)=>i):[undefined];
 // node tools/wave-balance.cjs 7 --crew > playtest/crew.json
 // Rotate each legal minor once per seven runs. Keep the same seed and input cadence across majors.
+if(surface){
+  const level=process.argv.includes('--easy')?'easy':process.argv.includes('--hard')?'hard':'normal';
+  const defenses=process.argv.includes('--convoy')?[3]:[1,2];
+  for(let i=0;i<Number(process.argv[2]||2);i++)for(const leg of defenses)for(const major of crew.ids){
+    rules=contracts.rules({difficulty:level,leg});
+    const r=play((i+1)*7351,'base',[7,10,13][i%3],true,leg,{major});
+    const {mode,wave,seconds,kills,hits,damage,durability,shield,shieldMin,dry,seed,bySource}=r;
+    console.log(JSON.stringify({level,leg,seed,major,mode,wave,seconds,kills,hits,damage,durability,shield,shieldMin,dry,bySource,waveDamage:r.waveDamage}));
+  }
+  return;
+}
 if(process.argv.includes('--difficulty')){
   for(const level of ['easy','normal','hard'])for(const list of [[],['flank','armor','shortage'],contracts.ids]){
     rules=contracts.rules({difficulty:level,leg:0,contracts:{0:list}});

@@ -1,0 +1,711 @@
+{
+  "version": 1,
+  "ships": [
+    {
+      "id": "A",
+      "unlock": 0,
+      "speed": 1.22,
+      "accel": 1.36,
+      "turn": 1.19,
+      "armor": 85,
+      "slots": 5,
+      "active": 1.25,
+      "cycle": 5,
+      "range": 115,
+      "delay": 0.55,
+      "portrait": "assets/orbit/portraits/A.png"
+    },
+    {
+      "id": "B",
+      "unlock": 0,
+      "speed": 1.04,
+      "accel": 1.08,
+      "turn": 1.09,
+      "armor": 95,
+      "slots": 8,
+      "active": 2.2,
+      "cycle": 8,
+      "range": 540,
+      "delay": 0.37,
+      "portrait": "assets/orbit/portraits/B.png"
+    },
+    {
+      "id": "C",
+      "unlock": 0,
+      "speed": 1,
+      "accel": 1,
+      "turn": 1,
+      "armor": 115,
+      "slots": 12,
+      "active": 3,
+      "cycle": 9,
+      "range": 650,
+      "delay": 0.145,
+      "portrait": "assets/orbit/portraits/C.png"
+    },
+    {
+      "id": "D",
+      "unlock": 1,
+      "speed": 0.82,
+      "accel": 0.71,
+      "turn": 0.79,
+      "armor": 145,
+      "slots": 18,
+      "active": 2.8,
+      "cycle": 8,
+      "range": 315,
+      "delay": 0.72,
+      "portrait": "assets/orbit/portraits/D.png"
+    },
+    {
+      "id": "F",
+      "unlock": 1,
+      "speed": 0.94,
+      "accel": 0.91,
+      "turn": 1.04,
+      "armor": 122,
+      "slots": 8,
+      "active": 3,
+      "cycle": 9,
+      "range": 490,
+      "delay": 0.65,
+      "portrait": "assets/orbit/portraits/F.png"
+    },
+    {
+      "id": "G",
+      "unlock": 1,
+      "speed": 1.18,
+      "accel": 1.24,
+      "turn": 1.28,
+      "armor": 82,
+      "slots": 6,
+      "active": 2,
+      "cycle": 7,
+      "range": 470,
+      "delay": 0.32,
+      "portrait": "assets/orbit/portraits/G.png"
+    },
+    {
+      "id": "H",
+      "unlock": 1,
+      "speed": 0.95,
+      "accel": 0.89,
+      "turn": 0.93,
+      "armor": 106,
+      "slots": 14,
+      "active": 3,
+      "cycle": 10,
+      "range": 960,
+      "delay": 0.9,
+      "portrait": "assets/orbit/portraits/H.png"
+    },
+    {
+      "id": "I",
+      "unlock": 2,
+      "speed": 0.86,
+      "accel": 1.05,
+      "turn": 1.32,
+      "armor": 139,
+      "slots": 10,
+      "active": 3,
+      "cycle": 8,
+      "range": 325,
+      "delay": 0.59,
+      "portrait": "assets/orbit/portraits/I.png"
+    },
+    {
+      "id": "J",
+      "unlock": 2,
+      "speed": 1.16,
+      "accel": 0.93,
+      "turn": 0.88,
+      "armor": 94,
+      "slots": 11,
+      "active": 3,
+      "cycle": 9,
+      "range": 650,
+      "delay": 0.56,
+      "portrait": "assets/orbit/portraits/J.png"
+    },
+    {
+      "id": "K",
+      "unlock": 2,
+      "speed": 1.26,
+      "accel": 1.21,
+      "turn": 0.91,
+      "armor": 90,
+      "slots": 7,
+      "active": 2,
+      "cycle": 9,
+      "range": 620,
+      "delay": 0.66,
+      "portrait": "assets/orbit/portraits/K.png"
+    },
+    {
+      "id": "L",
+      "unlock": 2,
+      "speed": 0.91,
+      "accel": 0.88,
+      "turn": 1.07,
+      "armor": 101,
+      "slots": 9,
+      "active": 3,
+      "cycle": 10,
+      "range": 515,
+      "delay": 0.79,
+      "portrait": "assets/orbit/portraits/L.png"
+    }
+  ],
+  "crew": [
+    {
+      "id": "rush",
+      "unlock": 0,
+      "name": "라온",
+      "role": "선봉대원",
+      "color": "#ff9361",
+      "skill": "돌파",
+      "description": "전방 5 m를 돌파하며 경로의 적을 벤다.",
+      "cooldown": 7,
+      "melee": "플라즈마 쌍검",
+      "ranged": "양손 기관권총",
+      "combo": "좌우 · 교차 · 회전 돌파",
+      "trigger": "좌우 교대 연사"
+    },
+    {
+      "id": "gun",
+      "unlock": 0,
+      "name": "시온",
+      "role": "사격 전문가",
+      "color": "#ffe494",
+      "skill": "삼중 관통",
+      "description": "전지 3개로 정면에 관통 광선 3회 연속 방출.",
+      "cooldown": 9,
+      "melee": "고주파 단검",
+      "ranged": "전자기 레일건",
+      "combo": "찌르기 · 역수 · 급소",
+      "trigger": "길게 눌렀다 놓기"
+    },
+    {
+      "id": "bot",
+      "unlock": 1,
+      "name": "모라",
+      "role": "로봇공학자",
+      "color": "#73dcff",
+      "skill": "쌍성 편대",
+      "description": "드론 두 기가 6초간 전방을 요격한다. 보스는 핵 노출 중에만 공격한다.",
+      "cooldown": 14,
+      "melee": "변형 기계팔",
+      "ranged": "드론 지휘 발사기",
+      "combo": "강타 · 견인 · 분쇄",
+      "trigger": "표적 지정 · 교차 사격"
+    },
+    {
+      "id": "matter",
+      "unlock": 1,
+      "name": "이솔",
+      "role": "물질공학자",
+      "color": "#81fff0",
+      "skill": "상전이",
+      "description": "마지막 처치가 석영이면 결정 폭발, 그 외에는 서리 지대를 만든다.",
+      "cooldown": 10,
+      "melee": "결정 대낫",
+      "ranged": "극저온 분사기",
+      "combo": "횡베기 · 되베기 · 회전",
+      "trigger": "회전하며 연속 분사"
+    },
+    {
+      "id": "well",
+      "unlock": 0,
+      "name": "베가",
+      "role": "중력 연구원",
+      "color": "#cca0ff",
+      "skill": "인력 우물",
+      "description": "전방에 2초간 작은 적을 끌어모은 뒤 중심을 붕괴시킨다.",
+      "cooldown": 12,
+      "melee": "중력 철퇴",
+      "ranged": "특이점 발사기",
+      "combo": "횡타 · 회전 · 지면 분쇄",
+      "trigger": "다시 눌러 고정"
+    },
+    {
+      "id": "life",
+      "unlock": 2,
+      "name": "나리",
+      "role": "생명공학자",
+      "color": "#a5f284",
+      "skill": "생명 고리",
+      "description": "최대 4체 · 2체당 보호막 +1(최대 2). 피격 후 2초간 기술 회복 중단.",
+      "cooldown": 14,
+      "melee": "생체 채찍",
+      "ranged": "기생 포자 발사기",
+      "combo": "채찍 · 휘감기 · 포자 폭발",
+      "trigger": "곡사 · 포자 지대"
+    },
+    {
+      "id": "wall",
+      "unlock": 1,
+      "name": "테오",
+      "role": "방어 전문가",
+      "color": "#ffbd62",
+      "skill": "반발 장벽",
+      "description": "보호막이 흡수한 피해를 모아 방출한다. 충전량에 따라 범위와 위력이 커진다. 지면 피격 시 충전 6을 써서 피해 6을 줄인다.",
+      "cooldown": 10,
+      "melee": "충격 방패",
+      "ranged": "개틀링건",
+      "combo": "가격 · 밀치기 · 돌진",
+      "trigger": "연사 가속 · 선회 감소"
+    },
+    {
+      "id": "time",
+      "unlock": 2,
+      "name": "루미",
+      "role": "시공간 연구원",
+      "color": "#ffa8d7",
+      "skill": "시간 잔상",
+      "description": "분홍 선이 모일 때 범위 안의 적을 맞히면 최대 3명을 벤다. 첫 적중 지점 주변 4.25m의 일반 적도 0.8초간 멈춘다.",
+      "cooldown": 12,
+      "melee": "시간 분열검",
+      "ranged": "시간차 차크람",
+      "combo": "사선 · 올려베기 · 연참",
+      "trigger": "이동으로 회수 경로 조절"
+    }
+  ],
+  "planets": [
+    {
+      "id": "slo",
+      "name": "슬로",
+      "site": "온대 강변",
+      "temperature": 289,
+      "pressure": 90,
+      "liquid": "water",
+      "liquidK": 286,
+      "vent": "carbon",
+      "ventK": 307,
+      "ambient": "air",
+      "guild": "나루 급수 조합",
+      "chart": "범람원 지하수 지도",
+      "value": 84,
+      "weather": [
+        "수위 하강",
+        "염류 범람"
+      ],
+      "boss": "나루의 조수핵",
+      "tip": "밀려오는 물결 사이로 이동하세요.",
+      "reply": "옛 물길 아래에 우물이 남아 있었어요. 아이들이 물통을 두고 학교에 갑니다.",
+      "earthBid": 640,
+      "commission": "slo/liquid",
+      "bonus": 35
+    },
+    {
+      "id": "neve",
+      "name": "네브",
+      "site": "극저온 수로",
+      "temperature": 81,
+      "pressure": 101.3,
+      "liquid": "liquidNitrogen",
+      "liquidK": 75,
+      "vent": "nitrogen",
+      "ventK": 91,
+      "ambient": "nitrogen",
+      "guild": "관측 연합",
+      "chart": "빙하 균열의 진동 기록",
+      "value": 112,
+      "weather": [
+        "극야",
+        "빙정 폭풍"
+      ],
+      "boss": "빙하의 쌍날",
+      "tip": "두 번 연속 돌진합니다. 첫 돌진 뒤에 멈추지 마세요.",
+      "reply": "빙판이 갈라지기 전에 관측소를 옮겼습니다. 망원경도, 야간 근무자도 무사합니다.",
+      "earthBid": 780,
+      "commission": "neve/vent",
+      "bonus": 70
+    },
+    {
+      "id": "tal",
+      "name": "탈",
+      "site": "고압 분지",
+      "temperature": 298,
+      "pressure": 310,
+      "liquid": "water",
+      "liquidK": 295,
+      "vent": "carbon",
+      "ventK": 318,
+      "ambient": "carbon",
+      "guild": "수송 길드",
+      "chart": "감압 통로 기압표",
+      "value": 140,
+      "weather": [
+        "정압기 점검",
+        "압력 역전"
+      ],
+      "boss": "분지의 압력종",
+      "tip": "기압 파동이 넓게 퍼집니다. 바깥쪽 틈으로 빠지세요.",
+      "reply": "격벽을 열 시간이 생겼어요. 마지막 수송선까지 안전하게 지나갔습니다.",
+      "earthBid": 920,
+      "commission": "neve/liquid",
+      "bonus": 110
+    }
+  ],
+  "operations": [
+    {
+      "id": "convoy",
+      "name": "실종된 선단",
+      "goal": "교전 구역 두 곳을 돌파해 선단의 발신기를 찾으세요.",
+      "target": 2
+    },
+    {
+      "id": "drift",
+      "name": "유령 주파수",
+      "goal": "구역 세 곳의 출구를 통과해 간섭파를 삼각 측량하세요.",
+      "target": 3
+    },
+    {
+      "id": "salvage",
+      "name": "무인 구조정",
+      "goal": "전투 없이 통과할 수 있는 구역의 출구에서 구조 신호를 회수하세요.",
+      "target": 1
+    }
+  ],
+  "devices": [
+    {
+      "id": "vector",
+      "name": "벡터 노즐",
+      "effect": "최고 속도 +10%",
+      "synergy": "가속 코일과 함께 +18%"
+    },
+    {
+      "id": "barrage",
+      "name": "분할 급탄기",
+      "effect": "미사일 재장전 시간 −20%",
+      "synergy": "벡터 노즐과 함께 −42%"
+    },
+    {
+      "id": "shell",
+      "name": "편광 장갑",
+      "effect": "선체 피해 −10%",
+      "synergy": "축전 셀과 함께 −18%"
+    },
+    {
+      "id": "cell",
+      "name": "축전 셀",
+      "effect": "전투 시료 12개마다 보호막 +3",
+      "synergy": "편광 장갑과 함께 8개마다 +3"
+    },
+    {
+      "id": "tether",
+      "name": "견인 렌즈",
+      "effect": "지상 회수 반경 +1.4 m",
+      "synergy": "축전 셀과 함께 +2.4 m"
+    },
+    {
+      "id": "prism",
+      "name": "분광 격자",
+      "effect": "대함 피해 +9% · 현상 측정 시간 절반",
+      "synergy": "중계기와 함께 +18% · 공명탄 주기 3발"
+    }
+  ],
+  "phenomena": [
+    {
+      "planet": "slo",
+      "name": "역류하는 염수",
+      "report": "염수 이동 시각표",
+      "effect": "물결 위에서 시료를 더 멀리서 끌어옵니다.",
+      "price": 65
+    },
+    {
+      "planet": "neve",
+      "name": "빙정 응결",
+      "report": "빙정 응결 온도 분포",
+      "effect": "빙정 안의 일반 적은 이동이 느려집니다.",
+      "price": 90
+    },
+    {
+      "planet": "tal",
+      "name": "감압 분출",
+      "report": "감압 분출 주기",
+      "effect": "맥동이 일반 적을 바깥으로 밀어냅니다.",
+      "price": 115
+    }
+  ],
+  "materials": [
+    {
+      "id": "water",
+      "name": "원수",
+      "formula": "H₂O 주성분",
+      "phase": "액체",
+      "use": "정수 → 식수"
+    },
+    {
+      "id": "liquidNitrogen",
+      "name": "액체질소",
+      "formula": "N₂",
+      "phase": "액체",
+      "use": "분광 검출기 냉각",
+      "cryo": true
+    },
+    {
+      "id": "nitrogen",
+      "name": "질소 기체",
+      "formula": "N₂",
+      "phase": "기체",
+      "use": "분석실의 시료관 퍼지"
+    },
+    {
+      "id": "air",
+      "name": "혼합 대기",
+      "formula": "N₂ 78% · O₂ 21% · Ar 1%",
+      "phase": "기체",
+      "use": "분리 → 산소 비축"
+    },
+    {
+      "id": "carbon",
+      "name": "이산화탄소",
+      "formula": "CO₂",
+      "phase": "기체",
+      "use": "재배실 탄소 공급"
+    }
+  ],
+  "encounters": [
+    {
+      "leg": 0,
+      "planet": "slo",
+      "seconds": [
+        73,
+        80,
+        90,
+        96
+      ],
+      "hp": [
+        13,
+        0,
+        16,
+        34
+      ]
+    },
+    {
+      "leg": 1,
+      "planet": "neve",
+      "seconds": [
+        78,
+        85,
+        95,
+        101
+      ],
+      "hp": [
+        14,
+        0,
+        18,
+        38
+      ]
+    },
+    {
+      "leg": 2,
+      "planet": "tal",
+      "seconds": [
+        83,
+        90,
+        100,
+        106
+      ],
+      "hp": [
+        15,
+        0,
+        18,
+        38
+      ]
+    },
+    {
+      "leg": 3,
+      "planet": "slo",
+      "seconds": [
+        88,
+        95,
+        105,
+        111
+      ],
+      "hp": [
+        16,
+        0,
+        20,
+        44
+      ]
+    }
+  ],
+  "difficulties": [
+    {
+      "id": "easy",
+      "damage": 0.7,
+      "hp": 0.9,
+      "tell": 1.25,
+      "rate": 0.85,
+      "supply": 1.3,
+      "pay": 0
+    },
+    {
+      "id": "normal",
+      "damage": 1,
+      "hp": 1,
+      "tell": 1,
+      "rate": 1,
+      "supply": 1,
+      "pay": 10
+    },
+    {
+      "id": "hard",
+      "damage": 1.25,
+      "hp": 1.1,
+      "tell": 0.95,
+      "rate": 1.15,
+      "supply": 0.85,
+      "pay": 25
+    }
+  ],
+  "contracts": [
+    {
+      "id": "flank",
+      "cost": 1
+    },
+    {
+      "id": "elite",
+      "cost": 1
+    },
+    {
+      "id": "shortage",
+      "cost": 2
+    },
+    {
+      "id": "armor",
+      "cost": 2
+    },
+    {
+      "id": "tempo",
+      "cost": 3
+    },
+    {
+      "id": "drain",
+      "cost": 3
+    },
+    {
+      "id": "lethal",
+      "cost": 4
+    },
+    {
+      "id": "crown",
+      "cost": 4
+    }
+  ],
+  "shipUpgrades": [
+    {
+      "id": "drive",
+      "cost": [
+        90,
+        180,
+        350
+      ]
+    },
+    {
+      "id": "plate",
+      "cost": [
+        110,
+        210,
+        400
+      ]
+    },
+    {
+      "id": "focus",
+      "cost": [
+        140,
+        260,
+        480
+      ]
+    },
+    {
+      "id": "rack",
+      "cost": [
+        60,
+        120,
+        220
+      ]
+    },
+    {
+      "id": "collector",
+      "cost": [
+        100,
+        200,
+        360
+      ]
+    }
+  ],
+  "technologies": [
+    {
+      "id": "atlas",
+      "price": 80,
+      "data": 1
+    },
+    {
+      "id": "lens",
+      "price": 140,
+      "data": 1
+    },
+    {
+      "id": "jump",
+      "price": 240,
+      "data": 2
+    }
+  ],
+  "models": [
+    {
+      "path": "assets/borer/slo-borer.blend",
+      "source": true
+    },
+    {
+      "path": "assets/borer/slo-collector.blend",
+      "source": true
+    },
+    {
+      "path": "assets/eva/field-arms.blend",
+      "source": true
+    },
+    {
+      "path": "assets/eva/field-arms.glb",
+      "source": false
+    },
+    {
+      "path": "assets/eva/field-crew.blend",
+      "source": true
+    },
+    {
+      "path": "assets/eva/field-crew.glb",
+      "source": false
+    },
+    {
+      "path": "assets/eva/slo-eva.blend",
+      "source": true
+    },
+    {
+      "path": "assets/eva/slo-eva.glb",
+      "source": false
+    },
+    {
+      "path": "assets/frontier/frontier.blend",
+      "source": true
+    },
+    {
+      "path": "assets/frontier/frontier.glb",
+      "source": false
+    },
+    {
+      "path": "assets/geology/slo-geology.blend",
+      "source": true
+    },
+    {
+      "path": "assets/slo-carrier/Slo Water Carrier.blend",
+      "source": true
+    },
+    {
+      "path": "assets/slo-carrier/slo-carrier.glb",
+      "source": false
+    }
+  ]
+}

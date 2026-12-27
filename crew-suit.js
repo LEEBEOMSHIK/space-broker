@@ -690,14 +690,20 @@ const CrewSuit=(()=>{
       lean:m*(body.lean-.21+.09*run)+.108*s.pitch+.118*load,
       sway:.019*m*cos(T*s.phase)+.041*s.bank+.038*s.transfer};
   }
+  // Exploration shares the selected pilot's rig and footwork, but not a live
+  // encounter, combat weapons or a circular reference to the ground pose.
+  function advanceField(g,p,kit,previous,dt,input){
+    if(!g.fieldCrew)return;
+    advance({g,p,kit,swarm:{crew:g.fieldCrew}},previous,dt,input);
+  }
   function motion(g,k){
-    const b=g.gasBattle,crew=b?.swarm?.crew,id=crew?.major;
+    const b=g.gasBattle,crew=b?.swarm?.crew??g.fieldCrew,id=crew?.major;
     if(!patterns[id]||g.first)return null;
     const [rise,hips,chest,arm,boot,length,lift,tilt,sway,dye,accent]=patterns[id];
-    const t=b.time||0,speed=g.speed||0;
+    const t=b?.time??g.clock??0,speed=g.speed||0;
     const state=g.crewStep?.id===id&&!g.airborne?g.crewStep:null;
     const loco=state?locomotion(state,g.facing+(k?.fx?.spin||0)):null;
-    const gaitKit=b.swarm.personal?state?.gaitKit:k;
+    const gaitKit=b?.swarm?.personal?state?.gaitKit:k;
     const take=state&&!crew.active&&k?.tool===1&&typeof SloRanged!=='undefined'?SloRanged.sample(state,gaitKit):null;
     const track=state?.track;
     if(track?.melee&&track.id===(gaitKit?.meleeId||(k?.coil?'coil':'baton'))&&k?.tool===0){
@@ -751,7 +757,7 @@ const CrewSuit=(()=>{
     const recoil=id==='gun'&&a?max(0,sin((age%.138)/.138*PI))**3*cast:0;
     // Holster angle and guard height vary at rest, returning to aim on use.
     const carry={rush:-.47,gun:.018,bot:-.32,matter:-.2,well:-.39,life:-.32,wall:-.14,time:-.49}[id];
-    const carryPitch=k?.fx?0:carry*(1-(state?.ready??b.swarm.aimFocus??0))*(1+gait*.32+cast*.25)*smooth((t-(b.swarm.launch?.time??-1)-.53)/.35);
+    const carryPitch=k?.fx?0:carry*(1-(state?.ready??b?.swarm?.aimFocus??0))*(1+gait*.32+cast*.25)*smooth((t-(b?.swarm?.launch?.time??-1)-.53)/.35);
     const bounce=id==='well'?.037+.028*sin(t*2.9)+.035*sustained:
       id==='wall'?-.04*max(0,step):id==='time'?.04*gait+.039*step:.017*step;
     const settle=cast*(id==='wall'?cos(PI*min(1,age/.42)):1);
@@ -1528,5 +1534,5 @@ const CrewSuit=(()=>{
     }
     return {torso,sleeve,gauntlet,leg(sign,...points){knees.push(points[1]);leg(sign,...points)}};
   }
-  return {advance,motion,tailor,gesture};
+  return {advance,advanceField,motion,tailor,gesture};
 })();

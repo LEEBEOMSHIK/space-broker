@@ -12,6 +12,10 @@ const { launch } = require(helper);
 // The fixture emulates a browser with no network, account or real profile.
 const fake = String.raw`
   const fs = require('node:fs'), path = require('node:path');
+  for (const flag of ['--mute-audio','--disable-speech-api']) {
+    require('node:assert/strict').equal(process.argv.filter(x => x === flag).length, 1);
+  }
+  require('node:assert/strict').ok(!process.argv.includes('--enable-speech-api'));
   const base = process.argv.find(a => a.startsWith('--user-data-dir=')).split('=').slice(1).join('=');
   const put = (file) => {
     const p = path.join(base,file);
@@ -38,7 +42,7 @@ const fake = String.raw`
   process.exitCode=Number(process.env.FAIL_FIXTURE || 0);
 `;
 function start(extra={}) {
-  return launch(process.execPath,['-e',fake,'--'],{env:{...process.env,...extra},stdio:['ignore','pipe','inherit']});
+  return launch(process.execPath,['-e',fake,'--','--mute-audio','--enable-speech-api'],{env:{...process.env,...extra},stdio:['ignore','pipe','inherit']});
 }
 function cleaned(dir) {
   assert.equal(fs.existsSync(dir), false, dir);
@@ -85,6 +89,19 @@ test('nonzero exit disposes only its own temporary profile',async()=>{
   const c=start({FAIL_FIXTURE:'7'});
   assert.equal((await once(c,'close'))[0],7);
   cleaned(c.testProfile);
+});
+test('only the Chrome No-Vary-Search directory accepts a pending snapshot',async t=>{
+  const file='Default/Cache/No_Vary_Search/snapshot-new.baf';
+  const c=start({PROOF_FIXTURE:file});
+  t.after(()=>disposeFixture(c.testProfile));
+  assert.equal((await once(c,'close'))[0],0);
+  cleaned(c.testProfile);
+  const other='Default/Cache/snapshot-new.baf';
+  const mixed=start({PROOF_FIXTURE:other});
+  t.after(()=>disposeFixture(mixed.testProfile));
+  assert.equal((await once(mixed,'close'))[0],0);
+  assert.equal(fs.readFileSync(path.join(mixed.testProfile,other),'utf8'),'fixture');
+  assert.ok(!fs.existsSync(mixed.testProfile+'.pending'));
 });
 test('disposes Chrome prediction models only in their exact cache layout', async t=>{
   const c=start({MODEL_FIXTURE:'1'});

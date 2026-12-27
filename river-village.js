@@ -760,7 +760,7 @@ const RiverVillage=(()=>{
       }
     }
     const [dx,dy,r]=tank,x=market.x+dx,y=market.y+dy,z=height(x,y);
-    const cistern=WorldAssets.get('buildings','cistern');
+    const cistern=WorldAssets.get('buildings','cistern')||WorldAssets.get('props','cistern');
     if(cistern)WorldAssets.place(faces,cistern,x,y,z);
     else{
       turned(faces,[x,y,z],[[-1.3,r],[.28,r],[.37,r*.97],[2.76,r*.97],[2.93,r*.943],[3.14,r*.74],[3.24,.51],[3.24,0]],teal,13,40);
@@ -953,7 +953,7 @@ const RiverVillage=(()=>{
   }
   function model(name,pose){
     if(name==='carrier'&&typeof SloCarrierModel!=='undefined')SloCarrierModel.prepare();
-    const replacement=WorldAssets.get('residents',name);
+    const replacement=WorldAssets.get('residents',name)||WorldAssets.get('props',name);
     if(replacement)return replacement;
     if(name==='expression.ruan')return expressionMesh(pose);
     if(models.has(name))return models.get(name);
@@ -1025,6 +1025,29 @@ const RiverVillage=(()=>{
         const a=i*Math.PI/8;
         beam(mesh,[.258*Math.cos(a),.258*Math.sin(a),.112],[.283*Math.cos(a),.283*Math.sin(a),.393],.004,[141,86,52]);
       }
+    }else if(name==='meter'){
+      profile(mesh,0,0,0,[[-.044,.097,.106],[0,.137,.16],[.035,.122,.15],[.035,0,0]],navy,8);
+      profile(mesh,0,0,.036,[[0,.095,.113],[.008,.095,.113],[.008,0,0]],[75,225,230],8,lamp);
+      for(const t of [-1,1])beam(mesh,[.11,.126*t,.01],[.21,.126*t,.05],.014,copper);
+      for(let i=-2;i<3;i++)beam(mesh,[-.06,i*.03,.046],[.038+.018*Math.cos(i*4),i*.03,.046],.008,navy);
+    }else if(name==='filterHead'){
+      const light=[86,244,255];
+      for(let j=0;j<3;j++){
+        const a=j*2*Math.PI/3,cap=[.207*Math.cos(a),.207*Math.sin(a),-.76];
+        turned(mesh,cap,[[0,.146],[.08,.149],[.14,.116],[.62,.116],[.68,.145],[.78,.145],[.84,.084],[.84,0]],[206,207,185]);
+        for(const h of [.17,.32,.47])turned(mesh,cap,[[h,.123],[h+.096,.123]],light,6);
+      }
+      turned(mesh,[0,0,0],[[0,.41],[.07,.41],[.15,.29],[.18,0]],teal);
+      turned(mesh,[0,0,0],[[.035,.42],[.07,.42]],light,6);
+    }else if(name==='tapBarrel'){
+      beam(mesh,[-1,0,0],[1,0,0],1,[179,132,82],12);
+    }else if(name==='filterTray'){
+      for(const h of [-.076,.067])beam(mesh,[0,-.30,h],[0,.30,h],.044,copper,8);
+      for(const s of [-1,1])beam(mesh,[-.53,s*.26,-.046],[0,s*.26,-.046],.034,navy);
+      for(let i=-1;i<=1;i++){
+        profile(mesh,-.12,i*.18,-.08,[[0,.085,.085],[.16,.085,.085],[.19,.066,.066],[.19,0,0]],i?jade:saffron,12);
+        beam(mesh,[-.12,i*.18,.104],[-.12,i*.18,.14],.049,navy);
+      }
     }else if(name==='bail'){
       cord(mesh,t=>[.278*Math.cos(t*Math.PI),0,.404+.306*Math.sin(Math.PI*t)],.018,dark,18);
       beam(mesh,[-.096,0,.708],[.096,0,.708],.031,[139,74,42],12);
@@ -1062,7 +1085,8 @@ const RiverVillage=(()=>{
     if(u>1-ramp)return 1-(1-u)**2/(2*ramp*(1-ramp));
     return (u-ramp/2)/(1-ramp);
   }
-  function life(time,height,submit,expression){
+  // The station and the market share body proportions, limb IK and planted feet.
+  function performers(time,height,submit,expression){
     let owner;
     const draw=(name,pos,size,pitch,yaw,roll)=>submit(name,pos,size,pitch,yaw,roll,owner);
     function point(x,y,z,yaw,f,r,h){
@@ -1072,7 +1096,7 @@ const RiverVillage=(()=>{
       const [dx,dy,dz]=b.map((v,i)=>v-a[i]);
       draw(name,a.map((v,i)=>(v+b[i])/2),[Math.hypot(dx,dy,dz)/2+r*.45,r,r],Math.atan2(dz,Math.hypot(dx,dy)),Math.atan2(dy,dx));
     }
-    function person(name,x,y,yaw,step,lift,grips,bend=0,feet=null,fingers=null,counterLean=0,gesture=0){
+    function person(name,x,y,yaw,step,lift,grips,bend=0,feet=null,fingers=null,counterLean=0,gesture=0,look=0){
       owner=name;
       const accessory=part=>WorldAssets.get('residents',part+'.'+name)?part+'.'+name:part;
       const rig=builds[name],ground=height(x,y),z=ground+lift-bend*.16;
@@ -1080,7 +1104,7 @@ const RiverVillage=(()=>{
       const bodyPitch=-bend*.12+counterLean,twist=step*(name==='buyer'?.15:.075),breath=.009*Math.sin(time*2.2+(name==='buyer'?2:0));
       draw(name,local(bend*.17,0,breath),unit,bodyPitch,yaw-twist,step*.035);
       const headPos=local(bend*.17-rig.neck*Math.sin(bodyPitch),0,rig.neck*Math.cos(bodyPitch)+breath);
-      let pitch=bodyPitch*.32+.017*step,angle=yaw+twist*.32+.035*Math.sin(time*1.16),roll=0;
+      let pitch=bodyPitch*.32+.017*step,angle=yaw+look+twist*.32+.035*Math.sin(time*1.16),roll=0;
       if(name==='ruan'&&expression){
         const {read,scan,assess,bid}=expression;
         pitch-=.31*read*read+.045*assess-.035*bid;
@@ -1169,6 +1193,10 @@ const RiverVillage=(()=>{
         return {pos:[x,y,height(x,y)+.085+clearance*rise],yaw,pitch:slope+rise*(swing-.42)*.54};
       };
     }
+    return {point,person,footfalls,draw,link};
+  }
+  function life(time,height,submit,expression){
+    const {point,person,footfalls,draw,link}=performers(time,height,submit,expression);
     // Empty pail under the tap, full pail to the doorstep, empty pail back.
     const t=time%19,out=walkProgress(t,4.35,9.65),back=walkProgress(t,13.75,17.15),trip=out-back;
     const cx=blend(28.75,26.4,trip),cy=blend(11.3,12.3,trip),cz=height(cx,cy);
@@ -1268,5 +1296,228 @@ const RiverVillage=(()=>{
     draw('lineCoil',netHand(-1),unit,-.15,fa);
     draw('rotor',[30.32,11.3,height(31,11.3)+4.55],unit,0,0,time*.52);
   }
-  return {market,occupied,build,counter,life,model};
+  function campLife(time,height,submit,expression,people,lift=0){
+    const {person,point,draw,footfalls,link}=performers(time,height,submit,expression);
+    const well=SloSettlement.west;
+    const wind=SloSettlement.stops.weather;
+    if(WorldAssets.get('props','anemometer'))
+      draw('anemometer',[wind.x,wind.y,height(wind.x,wind.y)+1.95],unit,0,time*2.4+.31*Math.sin(time*1.27));
+    if(lift>0)draw('filterHead',[well.x,well.y,height(well.x,well.y)+1.08+.94*ease(lift,0,1)],unit,0,0);
+    const locker=SloSettlement.stops.stock;
+    const checking=people.find(a=>a.visit==='stock'&&a.mode==='tend');
+    const elapsed=checking?2.9-checking.wait:0;
+    const drawer=ease(elapsed,.52,1.06)*(1-ease(elapsed,1.83,2.42));
+    const closed=WorldAssets.get('props','filterTray') ? .406 : .67;
+    const handle=[locker.x+blend(closed,.88,drawer),locker.y,height(locker.x,locker.y)+.78];
+    draw('filterTray',handle,unit,0,0);
+    for(const a of people){
+      const {name,x,y,yaw,steps,pace,water}=a,z=height(x,y);
+      const stride=Math.min(1,pace*1.4),step=Math.sin(steps*Math.PI)*stride;
+      if(name==='ruan'){
+        person(name,x,y,yaw,0,.04,s=>point(x,y,z,yaw,.4+.055*Math.sin(time*2.2),s*.18,1.08+.05*s),.11);
+        continue;
+      }
+      const feet=footfalls(steps+4,steps+8,k=>{
+        const beat=k-4,print=a.prints?.[beat%2];
+        if(print?.beat===beat)return [print.x,print.y,print.yaw];
+        return point(x,y,0,yaw,(beat-steps)*.37*stride,0,yaw);
+      },builds[name].stance,.095*stride);
+      const {parked,handling}=a;
+      // Lower and lift use the same motion in reverse. The hands release
+      // after ground contact, and close before the base starts to rise.
+      const phase=handling==='lower'?a.progress:handling==='raise'?1-a.progress:parked?1:0;
+      const down=ease(phase,0,.53),held=1-ease(phase,.56,.92);
+      const crouch=down*(1-ease(phase,.62,1));
+      const free=1-held,task=a.mode==='tend'?a.visit:null;
+      const length=task==='heat'?3.8:2.9,elapsed=length-a.wait;
+      const work=task&&!a.talking?ease(elapsed,.06,.62)*ease(a.wait,0,.48):0;
+      const clock=elapsed*2*Math.PI;
+      const heat=task==='heat'?work:0,stock=task==='stock'?work:0;
+      const read=task==='weather'?work:0;
+      const talk=a.talking?a.gesture:0;
+      const bend=(a.mode==='fill'?.28:a.mode==='pour'?.4:water*.18)+
+        crouch*1.05+.31*heat+.65*stock+.21*read;
+      const tilt=a.mode==='pour'?-.8*Math.sin(Math.PI*Math.min(1,a.wait/1.6)):.036*step;
+      const raised=point(x,y,z,yaw,.52+.31*Math.sin(tilt),0,
+        (name==='heru'?.24:.35)+.04*step*step-(handling?0:bend*.19));
+      let pail=raised;
+      if(parked){
+        const ground=point(parked.x,parked.y,0,parked.yaw,.52,0,0);
+        ground[2]=height(ground[0],ground[1])+.006;
+        pail=ground.map((v,i)=>blend(raised[i],v,down));
+      }
+      const rig=builds[name],waist=rig.hip+.11;
+      const warming=ease(elapsed,.76,1.23)*(1-ease(elapsed,2.42,2.84));
+      const mixPoint=(u,v,t)=>u.map((q,i)=>blend(q,v[i],t));
+      const local=(f,r,h)=>point(x,y,z,yaw,f,r,h);
+      const reader=local(.47,-.115,waist+.21+.025*Math.sin(clock));
+      const grip=s=>{
+        const carry=point(...pail,parked?.yaw??yaw,-Math.sin(tilt)*.36,s*.255,.36*Math.cos(tilt));
+        if(!free)return carry;
+        const swing=step*s;
+        let hand=local(.13-.225*swing,s*(.37+.025*stride),waist+.04*swing*swing);
+        if(talk)hand=mixPoint(hand,local(s<0?.5:.31,s*(.26+.05*Math.sin(time*5)),
+          waist+(s<0?.4+.06*Math.sin(time*8):.18)),talk);
+        if(heat){
+          // Spread palms toward the grate, then rub them together and repeat.
+          const rub=Math.sin(clock*2.15);
+          hand=mixPoint(hand,local(.65-warming*(.29+s*.07*rub),
+            s*blend(.21,.069,warming),waist+.14+.07*warming+.03*s*rub),heat);
+        }
+        if(read){
+          // Stabilise the instrument with one hand and tap its face with the other.
+          const tap=(1+Math.cos(clock*1.9))*.5;
+          hand=mixPoint(hand,point(...reader,yaw,s<0?-.04:.012,
+            s<0?-.093:.069+.11*tap,s<0?-.045:.068+.128*tap),read);
+        }
+        if(stock){
+          const inspect=ease(elapsed,1,1.35)*(1-ease(elapsed,1.65,2));
+          hand=mixPoint(hand,s>0?[handle[0]+.04,handle[1]-.13,handle[2]]:
+            mixPoint(local(.54,-.24,waist+.16),[handle[0]-.065,handle[1]+.095,handle[2]+.135],inspect),stock);
+        }
+        if(task==='outlook'&&s<0)hand=mixPoint(hand,local(.36,-.15,rig.neck+.24),work);
+        return mixPoint(carry,hand,free);
+      };
+      const lift=step*step*.03-.14*crouch-.094*stock;
+      const open=free*clamp01(heat+read+talk+stock);
+      person(name,x,y,yaw,step,lift,grip,bend,feet,free>.005?
+        s=>1-free*(.6+.32*heat+.22*read-(s>0?.33*stock:0)):null,.1*water,open,a.look);
+      if(read>.01)draw('meter',mixPoint(grip(-1),reader,read),[read,read,read],-.42,yaw);
+      draw('pail',pail,unit,tilt,parked?.yaw??yaw);
+      if(a.mode==='fill'&&a.source){
+        const tap=a.source,h=height(tap.x,tap.y)+1.16;
+        const t=ease(water,0,.14)*ease(a.wait,0,.23);
+        // Swing out from the manifold toward the actual rim, even on a slope.
+        const r=Math.hypot(pail[0]-tap.x,pail[1]-tap.y);
+        const travel=blend(tap.r*.78,r,t)/Math.max(.01,r);
+        const nozzle=[tap.x+(pail[0]-tap.x)*travel,tap.y+(pail[1]-tap.y)*travel,h];
+        link('tapBarrel',[tap.x,tap.y,h],nozzle,.049);
+        link('tapBarrel',nozzle,[nozzle[0],nozzle[1],h-.13],.064);
+        if(t>.89){
+          const top=pail[2]+.1+.28*water;
+          link('water',[nozzle[0],nozzle[1],h-.13],[pail[0],pail[1],top],.035+.006*Math.sin(time*28));
+          for(let j=0;j<5;j++){
+            const f=(time*4+j*.2)%1;
+            draw('water',[pail[0]+.11*f*Math.cos(j*5),pail[1]+.11*f*Math.sin(j*5),top+.32*f*(1-f)],[.014,.014,.023],0,0);
+          }
+        }
+      }
+      if(water>.02)draw('water',point(...pail,yaw,-Math.sin(tilt)*.28,0,(.1+.28*water)*Math.cos(tilt)),[.21,.21,.018],tilt,yaw);
+    }
+  }
+  function camp(faces,height,box,online=false){
+    const brass=[193,125,64],ivory=[206,207,185],steel=[56,76,90],lamp=[255,187,74];
+    // A radiant stove, wind instrument and spare-filter locker at the actual
+    // navigation targets. All three footprints participate in path finding.
+    for(const [key,site] of Object.entries(SloSettlement.stops)){
+      const {x,y}=site,z=height(x,y),base=[x,y,z];
+      if(WorldAssets.placeProp(faces,key,...base))continue;
+      const dark=[40,62,74],hot=[254,138,43],dial=[106,241,218];
+      if(key==='heat'){
+        turned(faces,base,[[-.45,.38],[.1,.41],[.16,.34],[.28,.32],[.35,.37],[.39,.34]],steel);
+        turned(faces,base,[[.39,.28],[.93,.28]],hot,lamp);
+        for(let j=0;j<12;j++){
+          const t=j*Math.PI/6;
+          box(faces,base,t,.32,0,.36,.055,.036,.62,dark);
+        }
+        for(const h of [.44,.67,.9])turned(faces,base,[[h,.335],[h+.03,.335]],brass);
+        turned(faces,base,[[.96,.4],[1.03,.39],[1.14,.2],[1.19,.2],[1.19,0]],dark);
+        turned(faces,base,[[1.14,.14],[1.38,.14],[1.42,.2],[1.45,0]],brass);
+      }else if(key==='weather'){
+        turned(faces,base,[[-.4,.38],[.25,.41],[.48,.23],[.6,.17],[1.2,.15]],teal);
+        beam(faces,[x,y,z+.45],[x,y,z+2.25],.062,ivory);
+        for(let j=0;j<4;j++){
+          const t=j*Math.PI/2;
+          box(faces,base,t,.2,0,.81,.11,.37,.46,dark);
+          box(faces,base,t,.26,0,.91,.02,.27,.15,dial);
+          box(faces,base,t,.18,0,1.92,.38,.034,.038,steel);
+          box(faces,base,t,.37,0,1.86,.12,.19,.14,brass);
+        }
+        lantern(faces,[x,y,z+2.16],.49);
+      }else{
+        box(faces,base,0,0,0,-.32,.62,.8,1.43,steel);
+        for(let i=0;i<3;i++){
+          box(faces,base,0,.32,0,.13+.32*i,.04,.72,.29,teal);
+          box(faces,base,0,.36,0,.31+.32*i,.064,.3,.052,ivory);
+        }
+        box(faces,base,0,0,0,1.09,.68,.83,.095,brass);
+        lantern(faces,[x,y-.24,z+1.18],.68);
+      }
+    }
+    for(const {x,y} of SloSettlement.shelters){
+      const z=height(x,y),o=[x,y,z];
+      if(WorldAssets.placeProp(faces,'shelter',...o))continue;
+      profile(faces,x,y,z,[[-1,1.6,1.6],[.3,1.66,1.66],[1.83,1.61,1.61],[2.14,1.47,1.47],[2.5,.82,.82],[2.52,0,0]],ivory,28,12);
+      for(const h of [.29,1.58,2.12])profile(faces,x,y,z,[[h,1.72,1.72],[h+.13,1.69,1.69]],h>2?teal:brass,28);
+      for(let i=0;i<12;i++){
+        const t=i*Math.PI/6,c=Math.cos(t),s=Math.sin(t);
+        beam(faces,[x+c*1.69,y+s*1.69,z-.35],[x+c*1.6,y+s*1.6,z+2.21],.047,steel);
+        beam(faces,[x+c*1.6,y+s*1.6,z+2.21],[x+c*.43,y+s*.43,z+2.57],.04,steel);
+        if(i)box(faces,o,t,1.64,0,1.1,.08,.54,.27,[44,118,129]);
+      }
+      box(faces,o,0,1.58,0,0,.25,1.22,1.85,steel);
+      box(faces,o,0,1.72,0,1.65,.05,1,.09,lamp);
+      lantern(faces,[x+1.79,y+.69,z+1.48],.74);
+    }
+    const {x,y}=SloSettlement.pump,z=height(x,y);
+    if(!WorldAssets.placeProp(faces,'intake',x,y,z)){
+      profile(faces,x,y,z,[[-.75,.73,.73],[.23,.78,.78],[.45,.61,.61],[2.14,.6,.6],[2.35,.31,.31],[2.38,0,0]],teal,24,12);
+      for(let i=0;i<5;i++)profile(faces,x,y,z,[[.35+i*.43,.67,.67],[.44+i*.43,.67,.67]],brass);
+    }
+    // A second, visibly idle well becomes a filter bank when the salvage arrives.
+    const west=SloSettlement.west,base=[west.x,west.y,height(west.x,west.y)];
+    if(!WorldAssets.placeProp(faces,online?'westOn':'westOff',...base)){
+      const signal=online?[86,244,255]:[206,98,41];
+      turned(faces,base,[[-.65,.47],[.11,.53],[.19,.49],[.24,.4],[.89,.39],[1,.44],[1.21,.4],[1.29,.34],[1.3,0]],steel);
+      for(const h of [.15,.91,1.21])turned(faces,base,[[h,.455],[h+.055,.455]],brass);
+      for(let j=0;j<8;j++){
+        const angle=j*Math.PI/4;
+        box(faces,base,angle,.4,0,.31,.055,.19,.49,online?ivory:teal);
+        box(faces,base,angle,.436,0,.37,.022,.092,online?.42:.055,signal);
+      }
+    }
+    const counter=[25.65,15.8,height(25.65,15.8)];
+    if(!WorldAssets.placeProp(faces,'ledger',...counter)){
+      box(faces,counter,0,0,0,-.35,.62,1.7,1.25,steel);
+      box(faces,counter,0,0,0,.9,.79,1.85,.1,brass);
+      box(faces,counter,0,-.12,0,1,.43,.63,.04,ivory);
+    }
+    lantern(faces,[25.65,16.47,counter[2]+1.03],.8);
+    for(const y of [14.7,17]){
+      beam(faces,[25.5,y,counter[2]-.4],[25.5,y,counter[2]+2.72],.058,steel);
+      beam(faces,[22,y,counter[2]+2.67],[25.5,y,counter[2]+2.72],.045,steel);
+    }
+    sail(faces,[[22,14.7,counter[2]+2.67],[25.5,14.7,counter[2]+2.72],[25.5,17,counter[2]+2.72],[22,17,counter[2]+2.67]],[brass,ivory,teal]);
+  }
+  function ruins(faces,height,box){
+    const ash=[72,62,57],rust=[134,81,54],sand=[162,129,99];
+    for(const [i,[dx,dy,r]] of houses.entries()){
+      const x=market.x+dx,y=market.y+dy,z=height(x,y);
+      for(let k=0;k<24;k++){
+        const a=k*Math.PI/12,c=Math.cos(a),s=Math.sin(a);
+        const h=.17+Math.pow(.5+.5*Math.sin(a*2+i),2)*1.73+.18*Math.cos(13*a);
+        box(faces,[x,y,z],a,r,0,-1,.25,r*.275,1+h,k%3? sand:ash);
+        if(k%4===0)beam(faces,[x+c*r,y+s*r,z+h],[x+c*(r-.45),y+s*r,z+h+.42],.055,rust);
+      }
+    }
+    const z=height(32,18.3);
+    for(const [x,y,h] of [[30.4,16.6,1.88],[33.7,16.6,.63],[30.4,20,2.77],[33.7,20,1.68]]){
+      beam(faces,[x,y,z-.72],[x-.26,y,z+h],.096,ash);
+      beam(faces,[x-.26,y,z+h],[x-.33,y,z+h+.16],.057,rust);
+    }
+    beam(faces,[30.14,20,z+2.76],[33.44,20,z+1.67],.104,rust);
+    beam(faces,[30.14,20,z+2.76],[30.14,16.6,z+1.88],.085,ash);
+    for(let i=0;i<7;i++){
+      const x=30.15+i*.28,h=z+2.75-i*.091;
+      faces.push({p:[[x,20,h],[x+.279,20,h-.09],[x+.32,19.3,h-.72-(i%3)*.14],[x,19.25,h-.62]],color:i%2?rust:sand});
+    }
+    const tz=height(31,11.3);
+    profile(faces,31,11.3,tz,[[-1,1.46,1.46],[1.4,1.42,1.42],[1.5,1.32,1.32],[1.48,1.24,1.24],[.2,1.24,1.24]],ash,24);
+    for(let h of [.16,.94,1.36])profile(faces,31,11.3,tz,[[h,1.48,1.48],[h+.12,1.47,1.47]],rust,24);
+    for(let i=0;i<100;i++){
+      const x=22+16*(.5+.5*Math.sin(31.45*i)),y=10+10*(.5+.5*Math.cos(i*3.9));
+      box(faces,[x,y,height(x,y)],i*2.3,0,0,-.13,.18+i%6*.12,.13+i%3*.07,.16+i%7*.038,[rust,ash,sand][i%3]);
+    }
+  }
+  return {market,occupied,build,counter,life,model,performers,camp,campLife,ruins};
 })();

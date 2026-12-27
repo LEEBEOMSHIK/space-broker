@@ -62,6 +62,16 @@ const GearHud=(()=>{
       count=Math.round(fill*100);unit='%';supply='전도성 광석 '+k.ore+'개';
       state=!vein?'광맥 탐색':!vein.hp?'완료':k.fx?.vein&&!k.fx.released?'채굴 중':'대기';
     }
+    // A second press pins Vega's moving mass. Keep the input visible while
+    // aiming and in flight, without taking the low-ammo warning's slot.
+    if(personal&&b.mode==='combat'&&b.swarm.crew.major==='well'&&slot===1&&tone==='ready'){
+      const ball=personal.shots?.find(a=>a.kind==='void'&&!a.landed);
+      const lang=Math.max(0,['ko','en','ja','zh-Hans'].indexOf(globalThis.Origin?.settings?.language));
+      const guide=['Space 다시 눌러 고정','Space again to anchor','Space 再入力で固定','再按 Space 固定'][lang];
+      if(ball||b.swarm.clock<9)supply=globalThis.PilotInput?.format?.('wave',guide)??guide;
+      if(ball?.q&&b.enemies?.some(e=>e.hp>0&&Math.hypot(e.x-ball.q.x,e.y-ball.q.y)<=ball.radius))
+        state=['범위 안','In range','範囲内','范围内'][lang];
+    }
     const combo=personal&&b.swarm.sweep;
     if(combo?.name){
       state=combo.last?'마무리':'연계';
@@ -87,7 +97,7 @@ const GearHud=(()=>{
   function linkPrompt(b){
     const s=b?.swarm,w=s?.personal;
     if(!w||b.mode!=='combat'||b.practice)return;
-    const key=text=>globalThis.PilotInput?.pad?PilotInput.waveHint(text):text;
+    const key=text=>globalThis.PilotInput?.format?PilotInput.format('wave',text):globalThis.PilotInput?.pad?PilotInput.waveHint(text):text;
     const crew=FieldCrew.roster[s.crew.major].name;
     const finish=PersonalArms.finishName(b);
     const cue=(type,button,title,left,length)=>({type,button:key(button),title,crew,
@@ -95,10 +105,9 @@ const GearHud=(()=>{
     if(w.finish)return cue('cast','Q',finish,w.finish.len-(b.time-w.finish.start),w.finish.len);
     if(PersonalArms.finishReady(b))return cue('ready','Q',finish,w.readyUntil-b.time,4);
     if(w.coolUntil>b.time)return cue('cool','Q',finish,w.coolUntil-b.time,8);
-    if(!w.open||!PersonalArms.linkReady(b,!w.open.melee))return;
+    const button=PersonalArms.nextLinkInput(b);
+    if(!button)return;
     const shot=w.open.melee;
-    if(shot&&!b.kit.ammo)return;
-    const button=shot?(s.meleeMain?'R → Space':'Space'):'F';
     const action=shot?(['gun','time'].includes(s.crew.major)?'눌렀다 놓기':'사격 적중'):
       (s.crew.major==='well'?'눌렀다 놓기':'근접 적중');
     return cue('next',button,action,w.open.until-b.time,2.4);
@@ -109,7 +118,7 @@ const GearHud=(()=>{
     const personal=b?.swarm?.personal&&b.mode==='combat'&&!b.practice;
     if(personal){
       const pad=globalThis.PilotInput;
-      const hint=pad?.pad?pad.waveHint('F 근접 · R 전환 · H 연계 안내'):'F 근접 · R 전환 · H 연계 안내';
+      const hint=pad?.format?pad.format('wave','F 근접 · R 전환 · H 연계 안내'):pad?.pad?pad.waveHint('F 근접 · R 전환 · H 연계 안내'):'F 근접 · R 전환 · H 연계 안내';
       if(panel.dataset.linkHint!==hint)panel.dataset.linkHint=hint;
     }else if(panel.dataset.linkHint)delete panel.dataset.linkHint;
     const p=linkPrompt(b);
@@ -132,7 +141,8 @@ const GearHud=(()=>{
     if(panel.dataset.tone!==info.tone)panel.dataset.tone=info.tone;
     for(const key of ['name','unit','count','state','supply','alert','melee']){
       const node=el('gear'+key[0].toUpperCase()+key.slice(1));
-      if(node.textContent!==info[key])node.textContent=info[key];
+      const text=['melee','alert'].includes(key)&&globalThis.PilotInput?.format?PilotInput.format(b?'wave':'field',info[key]):info[key];
+      if(node.textContent!==text)node.textContent=text;
       if(node.hidden===!!info[key])node.hidden=!info[key];
     }
     const progress=el('gearProgress'),scale='scaleX('+info.fill.toFixed(3)+')';
@@ -199,7 +209,7 @@ const GearHud=(()=>{
     }
     if(el('waveKeys').hidden)return;
     const melee=!s.meleeMain,aux=FieldKit.equipped(k,melee?0:1);
-    write('auxKey',globalThis.PilotInput?.pad?PilotInput.buttons[melee?2:3]:melee?'F':'R');
+    write('auxKey',globalThis.PilotInput?.binding?.('wave',melee?'F':'R')??(melee?'F':'R'));
     write('auxName',s.personal?PersonalArms.slot(b,melee?0:1):melee?aux.name:BankEvents.names[BankEvents.primary(k)]);
     const shape=el('auxShape');
     if(shape.dataset.item!==aux.assetId){

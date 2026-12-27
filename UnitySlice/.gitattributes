@@ -1,0 +1,10 @@
+# Binary game resources must round-trip unchanged on Windows.
+*.bytes binary
+*.blend binary
+*.png binary
+*.jpg binary
+
+# Unity serializes empty YAML values with a trailing space.
+*.meta text eol=lf whitespace=-blank-at-eol
+*.asset text eol=lf whitespace=-blank-at-eol
+*.unity text eol=lf whitespace=-blank-at-eol

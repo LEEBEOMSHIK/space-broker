@@ -5,6 +5,7 @@ const vm=require('node:vm');
 const code=['navigation','ship-modules','flight-craft','debris','hybrid','route-survey','slo-route']
   .map(name=>fs.readFileSync(require.resolve('../'+name+'.js'),'utf8')).join('\n');
 const {R,H,B,F,S}=vm.runInNewContext(code+';({R:SloRoute,H:HybridFlight,B:DebrisField,F:FlightCraft,S:RouteSurvey})');
+const {lesson}=vm.runInNewContext(fs.readFileSync(require.resolve('../route-chart.js'),'utf8')+';RouteChart');
 const silent=()=>{};
 function fixture(random=()=>0){
   const r=R.create(random),b=new B(),p={x:0,y:85,z:0,a:0,pitch:0,hull:50,vx:0,vy:0,vz:0};
@@ -55,6 +56,51 @@ function fixture(random=()=>0){
   }
   return {r,b,p,step,visit,clear,samples};
 }
+test('overhead gate avoids elevated rocks projected onto the exit and approach lane',()=>{
+  function locate(rock,flat){
+    const {r,b,p}=fixture();
+    const node=r.graph.dock;
+    Object.assign(p,{x:node.x,y:node.y});
+    b.sortie={mode:'route',overhead:flat,kills:0};b.rocks=rock?[rock]:[];
+    r.target='dock';r.mode='travel';
+    assert.ok(R.grant(r,b,p));
+    return r.exit;
+  }
+  const open=locate(null,true),rock={x:open.x,y:open.y,z:165,r:48,vx:-5,vy:0};
+  assert.deepEqual(locate(rock,false),open);
+  const other=locate(rock,true);
+  assert.ok(Math.hypot(other.x-rock.x,other.y-rock.y)>other.radius+rock.r+32);
+});
+test('first flight waits for a real obstacle ahead, then interceptors at the survey',()=>{
+  const {r,b,p,step}=fixture();
+  b.sortie={...H.start(),channel:true,encounter:'inbound'};
+  assert.ok(R.choose(r,'belt'));
+  b.rocks=[{x:99,y:p.y,r:27}];
+  assert.equal(lesson(r,b,p),undefined);
+  p.x=320;p.vx=160;
+  b.rocks.push({x:360,y:p.y+360,r:32});
+  assert.equal(lesson(r,b,p),undefined);
+  b.rocks.push({x:570,y:p.y,r:10});
+  assert.equal(lesson(r,b,p),'debris');
+  p.x=r.graph.belt.x;p.y=r.graph.belt.y;
+  step();
+  assert.equal(lesson(r,b,p),'contact');
+  assert.equal(r.rewards.length,0);
+  p.hull=0;
+  assert.equal(lesson(r,b,p),undefined);
+});
+test('wait for the first reward animation and never teach a gate that was already crossed',()=>{
+  const {r,b,p,clear,step}=fixture();
+  clear('relay');
+  assert.equal(lesson(r,b,p),undefined);
+  b.sortie.after=1;
+  assert.equal(lesson(r,b,p),'gate');
+  p.x=r.exit.x;p.y=r.exit.y;step();
+  assert.equal(lesson(r,b,p),undefined);
+  clear(R.current(r).next[0]);
+  b.sortie.after=0;
+  assert.equal(lesson(r,b,p),undefined);
+});
 test('rewards apply before entry, but only crossing the visible gate unlocks the chart',()=>{
   const {r,b,p,clear,step}=fixture();
   p.vx=140;
@@ -311,4 +357,14 @@ test('new inner stops grant their effects once and do not inflate the first thre
     assert.ok(b.routePower>=power-.1&&b.routeGuard>=guard);
     if(selected.includes('signal'))assert.ok(r.range>=3);
   }
+});
+
+test('a fast pass across the exit counts, a parallel flyby does not',()=>{
+  const r=R.create(()=>0),p={x:130,y:78,hull:60};
+  Object.assign(r,{mode:'exit',exit:{x:0,y:0,radius:76}});
+  R.advance(r,{},p,.05,silent,silent,{x:-130,y:78});
+  assert.equal(r.mode,'exit');
+  R.advance(r,{},p,.05,silent,silent,{x:-130,y:0});
+  assert.equal(r.mode,'map');
+  assert.equal(r.exit,null);
 });

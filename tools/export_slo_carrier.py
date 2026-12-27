@@ -9,7 +9,8 @@ from pathlib import Path
 from mathutils import Matrix
 
 source = Path(bpy.data.filepath)
-out = source.with_name('slo-carrier.glb')
+props = bpy.context.scene.get('asset_family')=='frontier'
+out = source.with_suffix('.glb') if props else source.with_name('slo-carrier.glb')
 basis = Matrix(((1,0,0,0),(0,0,1,0),(0,-1,0,0),(0,0,0,1)))
 graph = bpy.context.evaluated_depsgraph_get()
 blob = bytearray()
@@ -18,6 +19,8 @@ doc = {'asset': {'version':'2.0','generator':'Blender / Slo rigid-slot exporter'
        'bufferViews':[],'accessors':[],'textures':[{'source':0}],
        'images':[{'uri':'../../carrier-materials.jpg'}],'extensionsUsed':['KHR_texture_transform']}
 materials = {}
+if props:
+    for key in ('textures','images','extensionsUsed'):del doc[key]
 
 def accessor(values, fmt, component_type, shape, target):
     while len(blob)%4: blob.append(0)
@@ -45,11 +48,13 @@ def material(m):
         pbr['baseColorFactor']=[1.,1.,1.,1.]
     materials[m.name]=len(doc['materials'])
     doc['materials'].append({'name':m.name,'doubleSided':True,'pbrMetallicRoughness':pbr,'extras':{'rgb':rgb,'surface':surface}})
+    if props and surface==6:doc['materials'][-1]['emissiveFactor']=list(m.diffuse_color[:3])
     return materials[m.name]
 
 def export_slot(anchor):
     positions=[];normals=[];uvs=[];vertices={};batches=defaultdict(list)
-    for child in sorted(anchor.children_recursive,key=lambda o:o.name):
+    parts=([anchor] if anchor.type=='MESH' else [])+list(anchor.children_recursive)
+    for child in sorted(parts,key=lambda o:o.name):
         if child.type not in ('MESH','CURVE') or child.hide_render:continue
         obj=child.evaluated_get(graph)
         mesh=obj.to_mesh(preserve_all_data_layers=True,depsgraph=graph)
@@ -81,6 +86,7 @@ def export_slot(anchor):
 
 # Bake a lower-resolution game mesh in this session. The editable source keeps its subdivision stack.
 for obj in bpy.context.scene.objects:
+    if props:continue
     if obj.parent is None or not obj.parent.get('slot') or obj.parent.get('paired'):continue
     if obj.type=='CURVE':
         obj.data.resolution_u=min(3,obj.data.resolution_u)
@@ -101,7 +107,7 @@ for anchor in sorted(anchors,key=lambda o:bool(o.get('paired'))):
     matrix=basis@anchor.matrix_world@basis.inverted()
     doc['scenes'][0]['nodes'].append(len(doc['nodes']))
     doc['nodes'].append({'name':anchor.name,'mesh':slots[name],'matrix':[matrix[i][j] for j in range(4) for i in range(4)],'extras':{'slot':name}})
-assert len(slots)==10,slots
+assert len(slots)==(bpy.context.scene['part_count'] if props else 10),slots
 doc['buffers']=[{'byteLength':len(blob)}]
 meta=json.dumps(doc,separators=(',',':'),ensure_ascii=True).encode()
 meta+=b' '*(-len(meta)%4);blob+=b'\0'*(-len(blob)%4)

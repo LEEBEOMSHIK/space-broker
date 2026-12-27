@@ -66,7 +66,7 @@ const BankSignals=(()=>{
     if(b.stage<3||b.mode!=='combat'||b.time<s.readyAt)return false;
     if(s.personal)s.personal.parryUntil=b.time+.18;
     s.guardUntil=b.time+.9;s.readyAt=b.time+2.6;
-    if(b.slo?.difficulty==='hard')s.manualGuardUntil=s.guardUntil;
+    if(b.slo?.difficulty==='hard'||b.slo?.difficulty==='normal')s.manualGuardUntil=s.guardUntil;
     b.onGear?.('guard');return true;
   }
   const active=b=>b.time<(b.swarm||b).guardUntil;
@@ -75,10 +75,10 @@ const BankSignals=(()=>{
     const s=b.swarm||b;
     s.blockAt=b.time;
     // Shield attacks can extend the block past a manual guard. Only the
-    // original input window can earn Teo's Hunter recovery, once per press.
-    const hunterWall=b.slo?.difficulty==='hard'&&s.crew?.major==='wall';
-    const windowEnd=hunterWall?s.manualGuardUntil:s.guardUntil;
-    if(hunterWall)s.manualCatch=windowEnd>b.time;
+    // original input window can earn Teo's recovery, once per press.
+    const manualWall=(b.slo?.difficulty==='hard'||b.slo?.difficulty==='normal')&&s.crew?.major==='wall';
+    const windowEnd=manualWall?s.manualGuardUntil:s.guardUntil;
+    if(manualWall)s.manualCatch=windowEnd>b.time;
     if(s.crew&&FieldCrew.has(s.crew,'wall')&&windowEnd>b.time&&s.crew.block!==windowEnd){
       s.crew.block=windowEnd;b.kit.shield=Math.min(100,b.kit.shield+1);
     }
@@ -94,6 +94,12 @@ const BankSignals=(()=>{
     return wait>0?'G 재사용 '+(Math.ceil(wait*10)/10).toFixed(1)+'초':'G 순간 방어';
   }
 
+  function chargeClearance(e,x,y){
+    const line=e.line;
+    const length=line.length-(e.dash?Math.hypot(e.x-line.x,e.y-line.y):0);
+    const d=Math.max(0,Math.min(length,(x-e.x)*line.dx+(y-e.y)*line.dy));
+    return Math.hypot(x-e.x-line.dx*d,y-e.y-line.dy*d)-chiefCharge.radius;
+  }
   const lastExit=new WeakMap();
   // Sample the footprint of the current warning in world space. Do not
   // suggest a turn across the intake, a boulder, or the edge of the field.
@@ -103,9 +109,7 @@ const BankSignals=(()=>{
     function margin(x,y){
       if(e.floor)return clearance(e.floor,x,y);
       if(e.slam)return Math.hypot(x-e.x,y-e.y)-slam.radius;
-      const length=line.length-(e.dash?Math.hypot(e.x-line.x,e.y-line.y):0);
-      const d=Math.max(0,Math.min(length,(x-e.x)*line.dx+(y-e.y)*line.dy));
-      return Math.hypot(x-e.x-line.dx*d,y-e.y-line.dy*d)-chiefCharge.radius;
+      return chargeClearance(e,x,y);
     }
     if(margin(p.x,p.y)>.05)return null;
     const threats=[];
@@ -245,7 +249,7 @@ const BankSignals=(()=>{
       ctx.lineTo(w+3*k,0);ctx.lineTo(w-6*k,12*k);ctx.lineTo(8*k,12*k);ctx.closePath();
       ctx.fillStyle=color===red?'#3e000bf5':'#091221f5';ctx.fill();
       ctx.strokeStyle=color;ctx.lineWidth=1.8*k;ctx.stroke();
-      ctx.fillStyle=color===red?'#ffe6e6':color;ctx.fillText(globalThis.PilotInput?.pad?txt.replace('G ',PilotInput.buttons[1]+' '):txt,25*k,0);
+      ctx.fillStyle=color===red?'#ffe6e6':color;ctx.fillText(globalThis.PilotInput?.format?.('wave',txt)??txt,25*k,0);
       ctx.translate(14*k,0);ctx.scale(k,k);
       if(allowed){
         path([[-6,-5],[0,-7],[6,-5],[5,2],[0,7],[-5,2]],color,1.8,true);
@@ -442,6 +446,6 @@ const BankSignals=(()=>{
     }
     ctx.restore();
   }
-  return {escape,drawExit,kind,contact,surge,charge,chiefCharge,slam,patterns,clearance,guard,active,blocked,status,draw,
+  return {escape,chargeClearance,drawExit,kind,contact,surge,charge,chiefCharge,slam,patterns,clearance,guard,active,blocked,status,draw,
     yellow,red,legend,late,contactLate,laneLate,bearing};
 })();

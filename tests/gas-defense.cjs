@@ -408,6 +408,16 @@ test('only the upgraded suit reaches a five-metre sample; its six-metre edge sti
  }
 });
 
+test('station magnet adds to both the basic and ship-improved collector radius',()=>{
+  for(const level of [0,1])for(const bonus of [0,.5]){
+    const b=game.start(6);b.mode='won';b.magnetLevel=level;b.stationPull=bonus;
+    Object.assign(b.p,{x:23,y:12});
+    b.drops.push({x:23+(level?6.25:3.6),y:12,type:'quartz',amount:2});
+    advance(b,2);
+    assert.equal(b.bag.quartz,bonus?2:0);
+  }
+});
+
 test('landing HUD counts whole shots and charges one cost per volley, including misses',()=>{
   for(const [type,cost] of [['pulse',1],['scatter',2]]){
     const b=swarmFixture([]);b.kit.ranged=type;

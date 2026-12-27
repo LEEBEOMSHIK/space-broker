@@ -53,6 +53,9 @@ function browserData(file) {
   const name = path.basename(file);
   if (name === file) return name === 'Breadcrumbs' || rootFile.test(name);
   const relative = file.split(path.sep).join('/');
+  // Chromium can close between writing this temporary No-Vary-Search
+  // snapshot and replacing snapshot.baf. Match this cache path only.
+  if (relative === 'Default/Cache/No_Vary_Search/snapshot-new.baf') return true;
   if (relative.startsWith('optimization_guide_model_store/')) return modelFile.test(relative);
   if (/^(?:component|extensions)_crx_cache\/metadata\.json$/.test(relative)) return true;
   if (/^Default\/Network\/(TransportSecurity|Network Persistent Stat[e]?)[a-f0-9-]{36}\.tmp$/i.test(relative)) return true;
@@ -136,7 +139,10 @@ function launch(exe, args, options = {}) {
   const fd = fs.openSync(dir + ticket, 'wx', 0o600);
   let child;
   try {
-    child = spawn(exe, [...args, '--user-data-dir=' + dir, '--disk-cache-size=64000000',
+    // Chrome's audio mute does not silence native Windows speech synthesis.
+    // Keep Web Audio available to capture streams without speaker output.
+    const silent = args.filter(arg => !/^--(?:mute-audio|disable-speech-api|enable-speech-api)(?:=|$)/i.test(arg));
+    child = spawn(exe, [...silent, '--mute-audio', '--disable-speech-api', '--user-data-dir=' + dir, '--disk-cache-size=64000000',
       '--media-cache-size=16000000', '--disable-component-update', '--disable-default-apps', '--disable-background-networking', '--disable-gpu-shader-disk-cache'], options);
     owner.browser = child.pid;
     fs.writeFileSync(fd, JSON.stringify(owner));

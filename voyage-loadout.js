@@ -38,16 +38,31 @@ const VoyageLoadout=(()=>{
     return text?text.split('|'):[a.name,a.role,a.skill,...PersonalArms.specs[id].slice(0,2)];
   }
   function draft(v){
-    const craft=FlightCraft.ids.includes(v.craft)?v.craft:Origin.settings.craft;
-    const major=FieldCrew.ids.includes(v.crew?.major)?v.crew.major:'rush';
-    const minor=FieldCrew.ids.includes(v.crew?.minor)&&v.crew.minor!==major?v.crew.minor:major==='gun'?'rush':'gun';
-    return {craft,major,minor};
+    let account;
+    if(v.journey&&!v.difficulty){
+      try{account=StationAccount.read()}catch{account=StationAccount.empty()}
+    }
+    const allowed=id=>!account||StationAccount.unlocked(account,id);
+    const preferred=FlightCraft.ids.includes(v.craft)?v.craft:Origin.settings.craft;
+    const craft=allowed(preferred)?preferred:'C';
+    const major=FieldCrew.ids.includes(v.crew?.major)&&allowed(v.crew.major)?v.crew.major:'rush';
+    const minor=FieldCrew.ids.includes(v.crew?.minor)&&allowed(v.crew.minor)&&v.crew.minor!==major?v.crew.minor:major==='gun'?'rush':'gun';
+    return {craft,major,minor,...(account?{account}:{})};
   }
+  const allowed=(state,id)=>!state.account||StationAccount.unlocked(state.account,id);
+  const valid=state=>state.major!==state.minor&&[state.craft,state.major,state.minor].every(id=>allowed(state,id));
   // Close-ups rendered from the eight ground rigs, four columns per row.
   const portraits=['rush','gun','bot','matter','well','life','wall','time'];
+  let sheet;
   function bust(id){
     const n=portraits.indexOf(id);
-    return '<i aria-hidden="true" class="crew-bust" style="background-position:'+((n%4)*100/3)+'% '+(n<4?0:100)+'%"></i>';
+    if(!sheet){
+      sheet=new Image();
+      sheet.onerror=()=>document.documentElement.classList.add('fallback-crew');
+      sheet.src='assets/eva/crew-manifest.webp?v=silk7';
+    }
+    const badge=CrewArt.portrait(id).replaceAll('(','%28').replaceAll(')','%29');
+    return '<i aria-hidden="true" class="crew-bust" style="--patch:url('+badge+');background-position:'+((n%4)*100/3)+'% '+(n<4?0:100)+'%"></i>';
   }
   const paths={
     melee:'M6 26 23 9l5-5-2 8-15 14M5 18l9 9M4 28l5-5',
@@ -247,7 +262,8 @@ const VoyageLoadout=(()=>{
         zoom.textContent=view[Number(full)];render?.(angle,full);DepartureAudio.cue('tune');
       };
     }
-    const frames=isShip?ids.map(craft=>FlightCraft.frame({craft,sortie:{overhead:true}})):[];
+    const frames=isShip?ids.map(craft=>FlightCraft.frame({craft,sortie:{overhead:true},
+      stationFit:state.account&&StationAccount.fit(state.account,craft)})):[];
     function describe(){
       const id=state[key];
       for(const btn of grid.children)btn.setAttribute('aria-pressed',String(btn.dataset.pick===id));
@@ -256,6 +272,8 @@ const VoyageLoadout=(()=>{
       area.dataset.unit=id;
       const label=isShip?tr('hull'+id):profile(id)[0];
       root.querySelector('output').textContent=t(tier)+'　/　'+(isShip?id+' · '+label:state.craft+'　/　'+label);
+      go.disabled=!allowed(state,id);
+      if(go.disabled)root.querySelector('output').textContent=StationWorks.requirement(id);
       const heading=(tag)=>'<div class="spec-title"><i aria-hidden="true">'+(isShip?id:glyph(CrewArt.paths[id]))+'</i><div><small>'+tag+'</small><h2>'+label+'</h2></div></div>';
       const row=(k,v,detail='')=>'<section><small>'+k+'</small><b>'+v+'</b>'+(detail?'<p>'+detail+'</p>':'')+'</section>';
       if(isShip){
@@ -271,7 +289,10 @@ const VoyageLoadout=(()=>{
       }else{
         const [,role,skill,melee,ranged]=profile(id),ko=document.documentElement.lang==='ko';
         spec.innerHTML=heading(role)+'<section><small>'+t('loadout')+'</small><div class="kit-preview">'+
-          [melee,ranged].map((item,i)=>'<button data-tool="'+i+'">'+glyph(i?paths.ranged:paths.melee)+item+'</button>').join('')+'</div></section>'+
+          [melee,ranged].map((item,i)=>{
+            const rank=state.account&&StationAccount.weaponLevel(state.account,id,i);
+            return '<button data-tool="'+i+'">'+glyph(i?paths.ranged:paths.melee)+item+(rank?' +'+rank:'')+'</button>';
+          }).join('')+'</div></section>'+
           row(t('skill'),skill,ko?FieldCrew.roster[id].desc:'')+
           '<section><small>'+t('secondary')+'</small><button data-minor></button><p></p></section>';
         const minor=spec.querySelector('[data-minor]');
@@ -281,7 +302,7 @@ const VoyageLoadout=(()=>{
           minor.nextElementSibling.textContent=ko?FieldCrew.roster[state.minor].trait:'';
         }
         minor.onclick=()=>{
-          const pool=ids.filter(i=>i!==state.major);
+          const pool=ids.filter(i=>i!==state.major&&allowed(state,i));
           state.minor=pool[(pool.indexOf(state.minor)+1)%pool.length];
           training();DepartureAudio.cue('tune');
         };
@@ -311,12 +332,16 @@ const VoyageLoadout=(()=>{
         b.dataset.pilot=id;b.style.setProperty('--accent',FieldCrew.roster[id].color);
         b.innerHTML=bust(id)+'<b>'+profile(id)[0]+'</b>';
       }
+      if(!allowed(state,id)){
+        b.dataset.locked='true';b.title=StationWorks.requirement(id);
+        b.setAttribute('aria-label',(b.getAttribute('aria-label')||profile(id)[0])+' · '+b.title);
+      }
       b.onclick=()=>{
         if(id!==state[key]){
-          if(!isShip&&state.minor===id)state.minor=state.major;
+          if(!isShip&&state.minor===id)state.minor=allowed(state,state.major)?state.major:ids.find(i=>i!==id&&allowed(state,i));
           state[key]=id;DepartureAudio.cue(isShip?id:'open');describe();
         }
-        go.focus({preventScroll:true});
+        (go.disabled?b:go).focus({preventScroll:true});
       };
       b.onpointerenter=()=>DepartureAudio.cue('tick');grid.append(b);
     }
@@ -339,5 +364,5 @@ const VoyageLoadout=(()=>{
     if(!v.crew||!FieldCrew.ids.includes(v.crew.major))return '';
     return v.craft+' · '+Origin.t('hull'+v.craft)+'　/　'+profile(v.crew.major)[0];
   }
-  return {mount,draft,navigate,summary,previewSize,refineSuit};
+  return {mount,draft,navigate,summary,previewSize,refineSuit,valid,profile,bust};
 })();

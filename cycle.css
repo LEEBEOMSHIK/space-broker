@@ -42,7 +42,6 @@
   background:#9de4ce;color:#0b292b;font-weight:700;min-width:46%;border:0;border-radius:4px
 }
 .cycle #overlay #resume:focus-visible,.cycle-end #overlay #restart:focus-visible {outline:1px solid #9de4ce;outline-offset:3px}
-.cycle #waveMix {margin:10px 5% 0}
 #hangar[hidden],#craftGauge[hidden]{display:none}
 #hangar{margin:12px 0;padding:16px;text-align:left;background:linear-gradient(145deg,#102639f5,#06131df7);border:1px solid #607d8c85;border-radius:8px;box-shadow:0 14px 60px #0004}
 #hangar header{display:flex;justify-content:space-between;align-items:center;font-size:16px;color:#f3f6fa;position:static;gap:6px;height:auto;padding:0;background:none;border:none;flex-wrap:wrap}

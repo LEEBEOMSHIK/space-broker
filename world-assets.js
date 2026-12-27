@@ -3,6 +3,10 @@ const WorldAssets=(()=>{
   const owners=['ruan','heru','carrier','vendor','buyer','fisher'];
   const limbs=['head','thigh','shank','sleeve','forearm','arm','boot','shoe','cuff'];
   const keys={
+    props:['intake','westOn','westOff','filterHead','tapBarrel','pail','shelter','heat','weather',
+      'stock','filterTray','meter','ledger','roofNeve','roofTal','relay','vault','dataLive','dataRead',
+      'surveyMast','cistern','drone','droneDown','satellite','anemometer','bail','lineCoil',
+      'parcel','rotor','rawStone','rawMineral'],
     ship:['hull'], drone:['body','wreck'],
     residents:[...owners,...owners.flatMap(id=>limbs.map(part=>part+'.'+id)),'boot','shoe','cuff','merchant.neve','merchant.tal','gripLeft.carrier','gripRight.carrier'],
     buildings:['house',...Array.from({length:5},(_,i)=>'house'+i),'cistern','counter','counterAwning','arcadeAwning']
@@ -33,11 +37,11 @@ const WorldAssets=(()=>{
     }
     groups=next;revision++;
   }
-  function place(faces,model,x,y,z,yaw=0){
+  function place(faces,model,x,y,z,yaw=0,scale=1){
     const c=Math.cos(yaw),s=Math.sin(yaw);
     const rotate=([a,b,h])=>[a*c-b*s,a*s+b*c,h];
     for(const face of model){
-      const p=face.p.map(vertex=>{const [dx,dy,dz]=rotate(vertex);return [x+dx,y+dy,z+dz]});
+      const p=face.p.map(vertex=>{const [dx,dy,dz]=rotate(vertex);return [x+dx*scale,y+dy*scale,z+dz*scale]});
       faces.push({...face,p,normals:face.normals?.map(rotate)});
     }
   }
@@ -49,8 +53,26 @@ const WorldAssets=(()=>{
     }
     residentDefaults=next;revision++;
   }
+  let frontier,loadingFrontier;
+  function prepareFrontier(){
+    if(typeof SloCarrierModel==='undefined'||typeof fetch!=='function')return;
+    if(!loadingFrontier)loadingFrontier=fetch('assets/frontier/frontier.glb').then(response=>{
+      if(!response.ok)throw Error('HTTP '+response.status);
+      return response.arrayBuffer();
+    }).then(buffer=>{
+      const parts=SloCarrierModel.decode(buffer);
+      for(const key of keys.props)validateMesh(parts[key]);
+      frontier=new Map(Object.entries(parts));revision++;
+    }).catch(error=>console.warn('Frontier scenery:',error));
+    return loadingFrontier;
+  }
   function get(group,name){
-    return groups.get(group)?.get(name)||(group==='residents'?residentDefaults.get(name):undefined);
+    return groups.get(group)?.get(name)||(group==='residents'?residentDefaults.get(name):group==='props'?frontier?.get(name):undefined);
+  }
+  function placeProp(faces,name,x,y,z,yaw=0,scale=1){
+    const model=get('props',name);
+    if(!model)return false;
+    place(faces,model,x,y,z,yaw,scale);return true;
   }
   // Re-upload into the same GPU buffer only when the source geometry changes.
   function meshBuffer(){
@@ -60,5 +82,5 @@ const WorldAssets=(()=>{
       return mesh;
     };
   }
-  return {registerAssets,setResidentDefaults,get,place,meshBuffer,validateMesh,get revision(){return revision}};
+  return {registerAssets,setResidentDefaults,get,place,prepareFrontier,placeProp,meshBuffer,validateMesh,get revision(){return revision}};
 })();

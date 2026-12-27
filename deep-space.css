@@ -1,0 +1,21 @@
+#stationWorks .deepHangar{grid-template-columns:1.18fr 1fr}
+#stationWorks .deepHangar .wsPreview img{position:static;width:100%;height:clamp(120px,22vh,260px);margin:.45em 0}
+#stationWorks .deepHangar .jobList strong{font-size:1.15em}
+#stationWorks .deepHangar .jobList [aria-pressed=true] strong{color:var(--aqua)}
+#stationWorks .deepHangar+footer b{font-family:inherit;font-size:.95em;line-height:1.5;max-width:46em}
+#stationWorks button[data-cmd="develop"]:enabled{background:var(--gold);color:#081424}
+#passage .deepOption{background:linear-gradient(100deg,#163741,#0a172e);border-left:3px solid #7af7fc}
+#game #passage.solarLeg{background:radial-gradient(ellipse at 74% 55%,#20477588,transparent 42%),#050c1b}
+#game #passage.earthView{display:flex;align-items:flex-start;justify-content:space-between;flex-direction:column;overflow:auto;padding:7vh 7vw;background:linear-gradient(15deg,#010612 8%,#060c18ae 55%,#040815 100%),url(assets/orbit/slo-nebula.png) center/cover #020611}
+#game #passage.earthView[hidden]{display:none}
+.earthView header,.earthView small{color:#edcb91;letter-spacing:.14em;font-size:.95em}
+#passage.earthView header{background:none;border:0;padding:0;min-height:0}
+#passage .pass-plan:has(.deepOption){justify-content:safe center}
+#passage .pass-plan:has(.deepOption) .pass-option{padding-block:1vh}
+.earthView .paleDot{position:absolute;left:65%;top:42%;width:.52em;height:.52em;border-radius:50%;background:#c0edff;box-shadow:0 0 .5em .14em #72e1ff,0 0 2.3em .7em #0879d6}
+.paleDot:before{content:"";position:absolute;top:-48vh;left:-4vw;width:10vw;height:102vh;transform:rotate(28deg);background:linear-gradient(90deg,transparent,#60bbdb10,#fde5b30f,transparent);filter:blur(8px)}
+.earthView section{position:relative;z-index:1;max-width:min(40em,54vw);margin-top:20vh}
+#passage.earthView h1{font:600 clamp(32px,4.8vw,84px)/1.25 system-ui;margin:.2em 0;letter-spacing:.2em}
+#passage.earthView p{font-size:1.1em;color:#cddfeb;line-height:1.7;word-break:keep-all}
+#passage.earthView #returnRoute{margin-top:1.4em;padding:.8em 1.6em;color:#9efaff;background:#0d1f32;border:1px solid #4a7f97}
+@media(max-width:680px){#stationWorks .deepHangar{grid-template-columns:1fr}.earthView section{max-width:93%}}

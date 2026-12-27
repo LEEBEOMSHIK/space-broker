@@ -136,7 +136,7 @@ const SloEVA=(()=>{
       fit(list,'pack',ribs);
       fit(list,'harness',waist,ribs,bend,null,null,null,null,1,jacket);
     }
-    for(const {arm,leg,boot,sign,handFrame,relaxed,curl} of rig){
+    for(const {arm,leg,boot,sign,handFrame,relaxed,curl,externalHand} of rig){
       const limb=(f,len,start=0)=>frame(([x,y,z])=>f([x,-sign*y,(-z-start)/len]),world);
       const upper=limb(arm.upper,.295),fore=limb(arm.lower,.255,.295);
       const thigh=limb(leg.upper,.423),shin=limb(leg.lower,.423,.423);
@@ -144,7 +144,7 @@ const SloEVA=(()=>{
       fit(list,'sleeve',upper,fore,z=>smooth((-z-.206)/.178),tint,arm,null,cloth,sign);
       const ankle=frame(([x,y,z])=>boot([x,y*sign,z+.846]),world);
       fit(list,'leg',thigh,shin,z=>smooth((-z-.318)/.21),tint,leg,ankle,cloth,sign);
-      hand(list,world,handFrame,relaxed,curl);
+      if(!externalHand)hand(list,world,handFrame,relaxed,curl);
       fit(list,'boot',frame(([x,y,z])=>boot([x*1.035,y*sign,z]),world));
       if(stage===1){
         fit(list,'patch',upper);

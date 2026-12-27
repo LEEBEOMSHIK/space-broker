@@ -577,8 +577,8 @@ test('Navigator Teo cannot turn a weak floor hit into shield or negative damage'
   assert.equal(b.impact.damage,0);
   assert.equal(b.kit.shield,30);
 });
-test('Hunter Teo keeps shield strikes but reserves full recovery for manual blocks',()=>{
-  for(const [difficulty,manual,gain,refund] of [['normal',false,1,5],['hard',false,0,2],['hard',true,1,5]]){
+test('Broker and Hunter Teo keep shield strikes but reserve full recovery for manual blocks',()=>{
+  for(const [difficulty,manual,gain,refund] of [['easy',false,1,5],['normal',false,0,2],['normal',true,1,5],['hard',false,0,2],['hard',true,1,5]]){
     const b=setup('wall','bot',[]),s=b.swarm,a=arts.data(b),c=s.crew;
     b.slo={difficulty};b.time=1;b.kit.shield=30;c.charge=12;
     if(manual)assert.ok(signals.guard(b));
@@ -590,7 +590,7 @@ test('Hunter Teo keeps shield strikes but reserves full recovery for manual bloc
       arts.block(b,signals.contact,{x:21,y:12},true);
     }
     assert.equal(b.kit.shield,30+gain);
-    if(difficulty==='hard')assert.equal(s.manualCatch,manual);
+    if(difficulty!=='easy')assert.equal(s.manualCatch,manual);
     b.time+=.4;
     arts.hammer(b,b.p,{time:b.time,yaw:0});
     assert.equal(c.charge,6);
@@ -1050,7 +1050,9 @@ test('Hunter Vega trades only crowd recovery, retaining the full surge parry',()
   }
 });
 test('Slo phase equipment only taxes the remaining shield on contact',()=>{
-  for(const [start,left,wear] of [[20,14,0],[5,0,0],[3,0,1],[0,0,4]]){
+  // Four contact damage costs four shield, but only three unshielded
+  // durability in Broker. Phase equipment never spills into wear.
+  for(const [start,left,wear] of [[20,14,0],[5,0,0],[3,0,0],[2,0,1],[0,0,3]]){
     const b=setup('matter','gun',[]);
     patrol.start(b);
     const z=b.slo.zones[0];
@@ -1068,21 +1070,40 @@ test('Hunter Mora counts live support systems, not drone count or recalls',()=>{
   b.slo={difficulty:'hard'};
   assert.equal(crew.droneLoad(b),0);
   c.active={id:'bot',start:b.time,duration:6,master:true};
-  assert.equal(crew.droneLoad(b),2);
+  assert.equal(crew.droneLoad(b),3);
   a.second={until:b.time+5};
-  assert.equal(crew.droneLoad(b),6);
+  assert.equal(crew.droneLoad(b),7);
   a.ult={id:'bot',until:b.time+7,remote:true};
-  assert.equal(crew.droneLoad(b),10);
+  assert.equal(crew.droneLoad(b),11);
   a.ult.remote=false;
-  assert.equal(crew.droneLoad(b),10);
-  b.time+=5;assert.equal(crew.droneLoad(b),6);
-  b.time++;assert.equal(crew.droneLoad(b),2);
+  assert.equal(crew.droneLoad(b),11);
+  b.time+=5;assert.equal(crew.droneLoad(b),7);
+  b.time++;assert.equal(crew.droneLoad(b),3);
   b.time++;assert.equal(crew.droneLoad(b),0);
 });
-test('Mora only shares shield after a real Hunter hit and loses no extra suit durability or impulse',()=>{
+test('Mora shares shield power by tier on every surface and never in practice',()=>{
+  for(const [tier,single,pair,triple] of [['easy',0,2,4],['normal',2,6,10],['hard',3,7,11]]){
+    for(const leg of [0,1,2,3]){
+      const b=setup('bot','gun',[]),c=b.swarm.crew,a=arts.data(b);
+      b.rules={tier};a.second={until:b.time+3};
+      assert.equal(crew.droneLoad(b),0);
+      b.swarm.leg=leg;
+      if(!leg)b.slo={difficulty:tier};
+      assert.equal(crew.droneLoad(b),single);
+      c.active={id:'bot',start:b.time,duration:6,master:true};
+      assert.equal(crew.droneLoad(b),pair);
+      a.ult={id:'bot',until:b.time+5};
+      assert.equal(crew.droneLoad(b),triple);
+      b.time+=3;assert.equal(crew.droneLoad(b),pair);
+      b.time+=2;assert.equal(crew.droneLoad(b),single);
+      b.time++;assert.equal(crew.droneLoad(b),0);
+    }
+  }
+});
+test('Mora only shares shield after a real hit and loses no extra suit durability or impulse',()=>{
   let force;
   for(const [mode,start,drain,wear,guard] of [
-    ['normal',20,0,0],['hard',20,2,0],['hard',5,1,0],['hard',3,0,1],['hard',0,0,4],['hard',20,0,0,true]
+    ['normal',20,2,0],['hard',20,3,0],['hard',5,1,0],['hard',3,0,1],['hard',0,0,4],['hard',20,0,0,true]
   ]){
     const b=setup('bot','gun',[]);
     patrol.start(b,mode);
@@ -1104,6 +1125,92 @@ test('Mora only shares shield after a real Hunter hit and loses no extra suit du
     if(drain)assert.match(patrol.hint(b),/전력 공유/);
   }
 });
+test('Broker Mora shares only emergency sample charge with live support across every planet',()=>{
+  for(const leg of [0,1,2,3]){
+    const b=setup('bot','gun',[]);
+    b.swarm.leg=leg;
+    if(!leg){
+      patrol.start(b,'normal');
+      const z=b.slo.zones[0];
+      Object.assign(b.p,{x:z.x,y:z.y});patrol.walk(b,game.begin);
+    }else b.rules={tier:'normal',damage:1,tell:1,rate:1};
+    b.impact={time:b.time-2};
+    b.kit.shield=10;b.kit.ammo=0;
+    const c=b.swarm.crew;
+    c.active={id:'bot',start:b.time,duration:6,next:5,ticks:0};
+    const progress=()=>leg?b.swarm.recycle:b.slo.active.recycled;
+    const pick=amount=>{
+      b.drops.push({x:b.p.x,y:b.p.y,type:'brine',amount,pull:.3});
+      game.tick(b,idle,1/60);
+    };
+    pick(1);
+    assert.equal(progress(),.5);
+    const saved=voyage.battleSnapshot(b);
+    assert.equal(leg?saved.swarm.recycle:saved.slo.active.recycled,.5);
+    const restored=game.start(6);
+    voyage.resumeBattle(restored,saved);
+    assert.equal(leg?restored.swarm.recycle:restored.slo.active.recycled,.5);
+    pick(5);
+    assert.equal(progress(),3);
+    assert.equal(b.bag.brine,6);
+    assert.equal(b.kit.ammo,5);
+    assert.equal(b.kit.shield,10);
+    const a=arts.data(b);
+    assert.ok(arts.castSecond(b,walk));
+    assert.equal(crew.sampleCharge(b),0);
+    pick(24);
+    assert.equal(progress(),3);
+    assert.equal(b.kit.shield,10);
+    assert.equal(b.bag.brine,30);
+    assert.equal(b.kit.ammo,25);
+    a.second=null;
+    assert.equal(crew.sampleCharge(b),.5);
+    c.active=null;
+    assert.equal(crew.sampleCharge(b),1);
+    pick(leg?7:9);
+    assert.equal(progress(),0);
+    assert.equal(b.kit.shield,13);
+  }
+});
+test('overlapping drones only pause the Broker emergency meter and never apply a negative charge',()=>{
+  for(const tier of ['easy','normal','hard']){
+    const b=setup('bot','gun',[]),c=b.swarm.crew,a=arts.data(b);
+    b.swarm.leg=3;b.rules={tier};
+    const until=b.time+1;
+    c.active={id:'bot',start:b.time,duration:1};
+    a.second={until};a.ult={id:'bot',until};
+    assert.equal(crew.sampleCharge(b),tier==='normal'?0:1);
+    b.time=until;
+    assert.equal(crew.sampleCharge(b),1);
+  }
+});
+test('sample charge is preserved outside Broker, with a robotics minor, and when support expires',()=>{
+  for(const [major,tier,active] of [['bot','easy',true],['bot','hard',true],['gun','normal',true],['bot','normal',false]]){
+    const b=setup(major,major==='bot'?'gun':'bot',[]);
+    b.swarm.leg=1;b.rules={tier,damage:1,tell:1,rate:1};
+    b.kit.shield=10;
+    if(major==='bot')b.swarm.crew.active={id:'bot',start:b.time-6,duration:active?7:6,next:8,ticks:0};
+    b.drops.push({x:b.p.x,y:b.p.y,type:'brine',amount:3,pull:.3});
+    game.tick(b,idle,1/60);
+    assert.equal(b.swarm.recycle,3);
+  }
+});
+test('Mora pays for a live escort after Hunter finale mitigation, never on guard or from the suit',()=>{
+  for(const [shield,guard] of [[80,false],[27,false],[12,false],[80,true]]){
+    const b=setup('bot','gun',[]);
+    b.rules={tier:'hard',damage:1.25,rate:1.15,tell:.95};
+    b.swarm.leg=3;b.swarm.wave=3;b.kit.shield=shield;
+    b.swarm.crew.active={id:'bot',start:b.time,duration:6,next:1,ticks:0};
+    b.surges=[{x:b.p.x-.1,y:b.p.y,dx:1,dy:0,bend:0,length:6,u:0,hit:false,crown:true}];
+    if(guard)assert.ok(signals.guard(b));
+    game.tick(b,idle,1/60);
+    const hit=guard?0:Math.round(27*.82*1.25);
+    const drain=guard?0:Math.min(3,Math.max(0,shield-hit));
+    assert.equal(b.impact?.droneDrain||0,drain);
+    assert.equal(b.kit.shield,Math.max(0,shield-hit-drain));
+    assert.equal(b.kit.durability,100-Math.max(0,hit-shield));
+  }
+});
 test('Slo Raon exposes only the first hit of a committed drive, and never a backward step',()=>{
   const b=setup('rush','gun',[]);
   patrol.start(b);
@@ -1120,9 +1227,11 @@ test('Slo Raon exposes only the first hit of a committed drive, and never a back
   }
   const move={};
   crew.breach(b,move);
-  assert.equal(contact(),6);
+  assert.equal(contact(),5);
+  assert.equal(b.impact.breachBonus,1);
   crew.breach(b,move);
   assert.equal(contact(),4);
+  assert.equal(b.impact.breachBonus,undefined);
   crew.breach(b,{});b.time+=.86;
   assert.equal(contact(),4);
   assert.ok(arts.castSecond(b,walk));
@@ -1186,6 +1295,23 @@ test('Slo Nari needs movement and a link, then sheds one wave without absorbing 
   assert.equal(crew.escapeCombo(b,forward),1);
   assert.equal(c.shell,false);
 });
+test('spore escape sheds guardian overload once and respects the shield transfer delay',()=>{
+  for(const age of [.8,1.5,6.1]){
+    const b=setup('life','gun',[1]),e=b.enemies[0];
+    b.slo={difficulty:'normal'};b.swarm.chief=e;
+    b.kit.shield=41;b.impact={time:b.time-age};
+    Object.assign(e,{flanks:{due:b.time+1},infectedUntil:b.time+4,overload:12,overloadUntil:b.time-age+6});
+    const move={...idle,forward:1};
+    assert.equal(crew.escapeCombo(b,idle),1);
+    assert.equal(e.overload,12);
+    assert.ok(crew.escapeCombo(b,move)>1);
+    assert.ok(e.overloadUntil<=b.time);
+    assert.equal(b.kit.shield,age===1.5?49:41);
+    e.overloadUntil=b.time+4;
+    crew.escapeCombo(b,move);
+    assert.equal(e.overloadUntil,b.time+4);
+  }
+});
 test('Hunter spore reserve survives a lethal hit, requires a threat and only clears small bodies once',()=>{
   const b=setup('life','gun',[1,2,3]),c=b.swarm.crew;
   b.slo={difficulty:'hard'};b.swarm.chief=b.enemies[2];
@@ -1204,21 +1330,64 @@ test('Hunter spore reserve survives a lethal hit, requires a threat and only cle
   c.sporeUntil=b.time+5;b.slo.difficulty='normal';
   assert.equal(crew.escapeCombo(b,move),1);
 });
+test('Max rail step extends to Broker and clears overload only after Sion repositions',()=>{
+  for(const difficulty of ['normal','hard']){
+    const b=setup('gun','rush',[3]),c=b.swarm.crew;
+    b.slo={difficulty};b.stationWeapons={gun:[0,3]};b.g.yaw=0;
+    const chief=b.swarm.chief=b.enemies[0];
+    chief.overloadUntil=b.time+6;chief.overload=12;b.kit.shield=20;
+    crew.railKick(b,0);
+    assert.equal(crew.escapeCombo(b,{...idle,forward:1}),1);
+    assert.equal(b.kit.shield,20);
+    b.time+=1.2;
+    assert.ok(crew.escapeCombo(b,{...idle,side:1})>1);
+    assert.equal(c.slideReady,b.time+2.6);
+    assert.equal(chief.overload,0);assert.equal(b.kit.shield,27);
+    crew.railKick(b,0);b.time+=1;
+    assert.equal(crew.escapeCombo(b,{...idle,side:-1}),1);
+    assert.equal(b.kit.shield,27);
+    b.time+=2;
+    chief.overloadUntil=b.time+6;
+    crew.railKick(b,0);
+    assert.ok(crew.escapeCombo(b,{...idle,side:1})>1);
+    assert.equal(chief.overloadUntil,b.time);
+    assert.equal(b.kit.shield,27,'the first hit only arms the timer');
+  }
+});
 test('Hunter rail step requires a clear flank after firing and respects expiry and cooldown',()=>{
   const b=setup('gun','rush',[3]),c=b.swarm.crew;
   const right={...idle,side:1},forward={...idle,forward:1};
   b.slo={difficulty:'normal'};b.swarm.chief=b.enemies[0];b.g.yaw=0;
   crew.railKick(b,0);assert.equal(c.railStep,undefined);
   b.slo.difficulty='hard';crew.railKick(b,0);
+  const chief=b.swarm.chief;
+  chief.overloadUntil=b.time+6;chief.overload=12;b.kit.shield=20;
   assert.equal(crew.escapeCombo(b,forward),1);
   assert.equal(crew.escapeCombo(b,idle),1);
   b.slo.active={...b.p,r:.22};assert.equal(crew.escapeCombo(b,right),1);
+  assert.equal(chief.overload,12);assert.equal(b.kit.shield,20);
   b.slo.active=null;assert.ok(crew.escapeCombo(b,right)>1);
+  assert.equal(chief.overload,0);assert.equal(chief.overloadUntil,b.time);
+  assert.equal(b.kit.shield,26);
   assert.ok(!c.railStep);
   b.time+=.61;crew.railKick(b,0);
   assert.equal(crew.escapeCombo(b,right),1);
   b.time+=2.1;assert.equal(crew.escapeCombo(b,right),1);
   crew.railKick(b,0);assert.ok(crew.escapeCombo(b,{...idle,forward:-1})>1);
+});
+test('Lumi discharges the guardian chain only on a safe jump in Broker and Hunter',()=>{
+  for(const difficulty of ['easy','normal','hard']){
+    const b=setup('time','gun',[3]),move={...idle,forward:1};
+    b.slo={difficulty};b.g.yaw=0;b.kit.shield=40;
+    const e=b.swarm.chief={floor:{id:'mark',x:20,y:12,due:b.time+.25},overloadUntil:b.time+4,overload:12};
+    crew.escapeCombo(b,move);
+    assert.equal(b.kit.shield,40);assert.equal(e.overload,12);
+    crew.refraction(b,4);
+    crew.escapeCombo(b,move);
+    assert.equal(e.overload,difficulty==='easy'?12:0);
+    assert.equal(b.kit.shield,difficulty==='easy'?44:52);
+    assert.equal(b.hurt,0);
+  }
 });
 test('Slo Lumi moves only on a charged, directed escape with a clear route out of a locked warning',()=>{
   const b=setup('time','gun',[3]),c=b.swarm.crew;
@@ -1243,6 +1412,26 @@ test('Slo Lumi moves only on a charged, directed escape with a clear route out o
   crew.refraction(b,4);
   b.p.x=20;crew.escapeCombo(b,forward);assert.equal(b.p.x,20);
 });
+test('Lumi can cross a charge line on later planets but cannot jump into another warning',()=>{
+  for(const leg of [1,2,3]){
+    const b=setup('time','gun',[]),s=b.swarm;
+    b.g.yaw=0;s.leg=leg;
+    const e=s.chief={x:16,y:12,rush:true,line:{x:16,y:12,dx:1,dy:0,length:7},attack:.4};
+    const move={...idle,side:1};
+    crew.refraction(b,2);
+    crew.escapeCombo(b,move);assert.equal(b.p.y,12);
+    e.attack=.31;
+    e.floor={id:'mark',x:20,y:15,due:b.time+.8};
+    crew.escapeCombo(b,move);assert.equal(b.p.y,12);
+    assert.ok(s.crew.traceUntil>b.time);
+    e.floor=null;
+    crew.escapeCombo(b,{...idle,forward:1});assert.equal(b.p.x,20);
+    crew.escapeCombo(b,move);
+    assert.ok(b.p.y>13.87&&b.p.y<=15);
+    assert.equal(s.crew.traceUntil,0);
+    assert.equal(e.attack,.31);assert.equal(b.hurt,0);
+  }
+});
 test('Slo life link doubles its base transfer after 1.4 seconds free from hits',()=>{
   const b=setup('life','gun',[1,1.5,2,2.5]);
   b.slo={};b.kit.shield=40;b.impact={time:b.time};
@@ -1250,4 +1439,54 @@ test('Slo life link doubles its base transfer after 1.4 seconds free from hits',
   b.time+=.02;assert.ok(crew.cast(b,walk));
   crew.update(b,.016,walk);
   assert.equal(b.kit.shield,44);
+});
+
+test('Hunter drive cost follows commits across planets without breaking an empty shield',()=>{
+  const b=setup('rush','gun',[]),c=b.swarm.crew;
+  b.rules={tier:'hard'};b.swarm.leg=2;b.kit.shield=10;
+  const drive={};
+  crew.breach(b,drive);
+  assert.equal(c.driveReady,2.4);
+  b.time=2.1;crew.breach(b,drive);
+  assert.equal(b.kit.shield,10);
+  const repeat={};
+  crew.breach(b,repeat);crew.breach(b,repeat);
+  assert.equal(b.kit.shield,9);
+  assert.equal(c.exposedUntil,b.time+1.25);
+  b.kit.shield=1;crew.breach(b,{});
+  assert.equal(b.kit.shield,1);
+  b.time=c.driveReady;crew.breach(b,{});
+  assert.equal(c.overextended,false);
+  assert.equal(c.exposedUntil,b.time+.85);
+  const easy=setup('rush','gun',[]);
+  easy.swarm.leg=3;easy.rules={tier:'easy'};
+  crew.breach(easy,{});
+  assert.equal(easy.swarm.crew.exposedUntil,undefined);
+});
+test('Vega stores one heavy impact after repelling two distinct targets on the return escort',()=>{
+  const b=setup('well','gun',[1,1.7]);
+  b.swarm.leg=3;b.rules={tier:'hard',damage:1.25,rate:1.15,tell:.95};
+  const a=arts.data(b);
+  assert.ok(arts.castSecond(b,walk));
+  assert.equal(a.braceUntil,b.time+4);
+  b.enemies.length=0;
+  function hit(){
+    b.hurt=0;
+    b.surges=[{x:b.p.x-.1,y:b.p.y,dx:1,dy:0,bend:0,length:6,u:0,hit:false,crown:true}];
+    game.tick(b,idle,1/60);
+  }
+  hit();
+  assert.equal(b.impact,undefined);
+  assert.ok(a.repeller.deflected);
+  assert.ok(a.braceUntil>b.time);
+  hit();
+  assert.equal(b.impact.braced,9);
+  assert.equal(b.impact.damage,21);
+  hit();
+  assert.equal(b.impact.braced,undefined);
+  assert.equal(b.impact.damage,30);
+  const solo=setup('well','gun',[1]);
+  solo.swarm.leg=2;
+  arts.castSecond(solo,walk);
+  assert.equal(arts.data(solo).braceUntil,undefined);
 });

@@ -145,7 +145,6 @@ const BankEvents=(()=>{
     let def=b.slo?SloPatrol.leader(b.slo,chiefs):chiefs[s.wave];
     // The first landing uses patrol rounds, even when it belongs to a voyage.
     const profile=b.slo||s.leg===undefined?null:Voyage.encounters[s.leg];
-    if(b.slo&&def&&b.rules?.armor>1)def={...def,hp:Math.round(def.hp*b.rules.armor)};
     if(def&&profile){
       const name=def.final?['강둑의 파수꾼','빙정의 파수꾼','고압 쇄파핵','심층의 왕관'][s.leg]:def.name;
       const at=duration(s)-[16,0,49,48][s.wave];
@@ -155,6 +154,21 @@ const BankEvents=(()=>{
     if(!s.initial)s.initial=b.cabin?.primary||primary(b.kit);
     const crossed=t=>s.age>=t&&s.age-dt<t+1e-9;
     if(def&&s.chiefWave!==s.wave&&crossed(s.brief?4:def.at)){
+      // Only equipped station tiers that generate extra attacks reinforce the
+      // guardians. Neither reinforcement timers nor ordinary packs change.
+      if(b.slo){
+        const pair=b.stationWeapons?.[s.crew?.major];
+        const branches=pair?.reduce((sum,n)=>sum+Math.max(0,n-1),0)??0;
+        const budget=def.final?(b.slo.difficulty==='easy'?4:b.slo.difficulty==='hard'?10:7):2;
+        const raised=def.hp+Math.round(branches*budget/4);
+        def={...def,hp:Math.round(raised*(b.rules?.armor??1)),
+          chain:b.slo.difficulty==='normal'&&branches>=3};
+      }
+      if(b.front&&def.final){
+        const w=Frontier.worlds[b.front.port];
+        def={...def,name:w.boss};
+        note(b,w.weather[Number(b.front.storm)]+' · '+w.tip);
+      }
       s.chiefWave=s.wave;
       spawn(b,def.type,b.p.x>23?1:0);
       const e=b.enemies.at(-1);
@@ -391,10 +405,65 @@ const BankEvents=(()=>{
     e.intercepts=(e.intercepts||0)+1;
     b.onCue?.('wave');
   }
+  // Broker reads repeated commitments, not the direction of the next input.
+  // Sample weapon releases rather than damage. A split projectile, delayed
+  // echo or a missed shot behind a guard must not multiply the evidence.
+  function brokerRead(b,e,style){
+    const t=b.time;
+    if(e.readReady>t)return;
+    const key=style==='guard'?'blocks':'streak';
+    const prev=e[key],gap=style==='guard'?6:2.4;
+    if(!prev||prev.style!==style||t-prev.at>gap){
+      e[key]={style,at:t,count:1};
+    }else if(t-prev.at>=.36){
+      prev.count++;prev.at=t;
+    }
+  }
+  function brokerAttack(b,kind){
+    const e=b.swarm.chief;
+    if(!e||b.slo?.difficulty!=='normal')return;
+    const d=distance(b.p,e);
+    if(kind==='sweep'&&d<=4)brokerRead(b,e,'close');
+    else if(kind==='beam'&&d>=4.5)brokerRead(b,e,'range');
+    else e.streak=null;
+  }
+  function answerBroker(b,e,d){
+    const t=b.time,p=b.p;
+    if(e.pursuit||e.repeatWave||e.readReady>t)return false;
+    const guard=e.blocks?.count>=2&&t-e.blocks.at<=4;
+    const fire=e.streak;
+    if(!guard&&!(fire?.count>=3&&t-fire.at<=2.4))return false;
+    const style=guard?'guard':fire.style;
+    if(!guard&&(style==='close'?d>4.1:d<4.5))return false;
+    const yaw=Math.atan2(p.y-e.y,p.x-e.x);
+    if(guard){
+      warn(b,e,'mark',p);
+      e.floor.combo='반복 방어 · 원 밖으로';
+    }else if(style==='close'){
+      warn(b,e,'burst',e);
+      e.floor.combo='근접 견제 · 바깥으로';
+    }else{
+      warn(b,e,'siege',e);
+      e.floor.inner=d-2.4;e.floor.radius=d+2.4;
+      e.floor.combo='사격 견제 · 거리 변경';
+    }
+    // The crests stay tangent to the ring. Both radial exits remain open.
+    if(e.chief.final)pincer(b,e,yaw);
+    e.floor.response='broker-'+style;
+    e.readReady=t+6;
+    e.blocks=e.streak=null;
+    return true;
+  }
   // Evidence belongs to this boss alone. One manual guard can catch a fan.
   function guarded(b){
     const s=b.swarm,e=s.chief;
-    if(b.slo?.difficulty!=='hard'||!e||!(s.manualGuardUntil>b.time))return;
+    if(!e||!(s.manualGuardUntil>b.time))return;
+    if(b.slo?.difficulty==='normal'){
+      if(e.blockWindow===s.manualGuardUntil)return;
+      e.blockWindow=s.manualGuardUntil;
+      return brokerRead(b,e,'guard');
+    }
+    if(b.slo?.difficulty!=='hard')return;
     const m=e.tactics??={};
     if(m.guardWindow===s.manualGuardUntil)return;
     m.guardWindow=s.manualGuardUntil;
@@ -474,7 +543,9 @@ const BankEvents=(()=>{
     const hunter=b.slo?.difficulty==='hard';
     if(hunter)study(b,e,d);
     const repeatMark=hunter&&e.floor?.secondMark;
-    const tide=hunter&&e.floor?.id==='tide';
+    // A broker with both branches evolved and at least one maxed gets
+    // the second beat, but no Hunter tracking or adaptive flank prediction.
+    const tide=(hunter||e.chief.chain)&&e.floor?.id==='tide';
     resolveFloor(b,e,hurt);
     if(b.mode==='lost')return;
     // Reacquire only after the ring has resolved. The second beat gets
@@ -536,7 +607,7 @@ const BankEvents=(()=>{
         if(!e.chief.final)e.dash=0;
       }
       if(!e.dash){
-        if(!e.chief.final&&hunter)hunterCross(b,e,e.yaw,'결정 협공 · 대각선 이탈');
+        if(!e.chief.final&&(hunter||e.chief.chain))hunterCross(b,e,e.yaw,'결정 협공 · 대각선 이탈');
         else if(!e.chief.final)warn(b,e,'cross',p);
         else if(e.pursuit)pursuit(b,e,phase);
         else if(!phase)undertow(b,e);
@@ -584,7 +655,22 @@ const BankEvents=(()=>{
       return;
     }
     if(e.floor||e.flanks||lastStand(b,e))return;
+    if(b.slo?.difficulty==='normal'&&answerBroker(b,e,d))return;
     if(hunter&&answerStyle(b,e,d))return;
+    // A sustained volley into closed plating feeds a counter. Leave existing
+    // warnings and recovery windows intact and lock aim at the new tell.
+    if(b.slo&&e.chief.final&&e.platingLoad>=(hunter?3:4)&&
+        !e.pursuit&&!e.repeatWave&&!(e.returnReady>b.time)){
+      const yaw=Math.atan2(p.y-e.y,p.x-e.x);
+      e.platingLoad=0;e.returnReady=b.time+(hunter?6:10);
+      if(hunter)hunterCross(b,e,yaw,'장갑 반격 · 대각선 이탈');
+      else{
+        warn(b,e,'mark',p);
+        if(e.chief.chain)pincer(b,e,yaw);
+      }
+      e.floor.reflected=true;
+      return;
+    }
     if(b.rules?.crown&&e.hp<=e.chief.hp*.7&&!e.contractPincer){
       e.contractPincer=true;
       pincer(b,e,Math.atan2(p.y-e.y,p.x-e.x));
@@ -594,7 +680,11 @@ const BankEvents=(()=>{
       e.yaw=Math.atan2(p.y-e.y,p.x-e.x);
       e.returnWave=!!e.repeatWave;e.repeatWave=false;
       e.rush=e.chief.final?!e.returnWave&&e.pattern++%2===1:e.type==='quartz';
-      const angles=e.rush?[0]:e.returnWave?[-.34,0,.34]:phase?[-.86,-.43,0,.43,.86]:[-.55,0,.55];
+      const local=e.chief.final&&b.front?.port;
+      if(local==='neve')e.rush=!e.returnWave&&e.pattern%3!==1;
+      if(local==='tal')e.rush=!e.returnWave&&e.pattern%3===0;
+      const angles=e.rush?[0]:local==='tal'&&!e.returnWave?
+        (phase?[-1.17,-.78,-.39,0,.39,.78,1.17]:[-1,-.5,0,.5,1]):e.returnWave?[-.34,0,.34]:phase?[-.86,-.43,0,.43,.86]:[-.55,0,.55];
       e.lanes=angles.map(a=>({x:e.x,y:e.y,dx:Math.cos(e.yaw+a),dy:Math.sin(e.yaw+a),
         length:e.rush?d+(e.chief.final?2.45:2.1):Math.max(d+2.5,9),bend:0,crown:!!e.chief.final,returnWave:e.returnWave}));
       e.line=e.lanes[Math.floor(angles.length/2)];
@@ -603,5 +693,5 @@ const BankEvents=(()=>{
       b.onCue?.(e.rush?'rush':'wave',(b.p.x-e.x)/9);
     }else if(d>3.35)move(e,p.x,p.y,d>10?3.9:2.45,dt);
   }
-  return {prepare,discover,restoreCaches,update,near,cycle,take,duration,fallen,attack,guarded,weaponHit,equip,toggle,isMelee,primary,secondary,names,perks};
+  return {prepare,discover,restoreCaches,update,near,cycle,take,duration,fallen,attack,guarded,brokerAttack,weaponHit,equip,toggle,isMelee,primary,secondary,names,perks};
 })();

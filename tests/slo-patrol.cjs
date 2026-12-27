@@ -9,6 +9,71 @@ function start(difficulty){
   patrol.start(b,difficulty);
   return b;
 }
+test('Retry returns to the sealed site, keeping prior rewards but discarding loot taken after entry',()=>{
+  const b=start(),f=b.slo,z=f.zones[1];
+  f.zones[0].done=true;f.completed=1;
+  b.bag.quartz=13;b.kit.durability=42;
+  b.onZoneEntry=voyage.checkpointZone;
+  Object.assign(b.p,{x:z.x,y:z.y});
+  patrol.walk(b,game.begin);
+  assert.equal(b.zoneEntry.slo.active.id,z.id);
+  b.bag.quartz+=7;b.mode='lost';
+  const failed=start();
+  voyage.resumeBattle(failed,voyage.battleSnapshot(b));
+  const fresh=start();
+  assert.ok(voyage.retryZone(fresh,failed));
+  assert.equal(fresh.slo.completed,1);
+  assert.equal(fresh.slo.active,fresh.slo.zones[1]);
+  assert.equal(fresh.mode,'combat');
+  assert.equal(fresh.kit.durability,75);
+  assert.equal(fresh.bag.quartz,13);
+  assert.equal(voyage.retryZone(start(),fresh),false);
+  fresh.mode='lost';fresh.bag.quartz=50;
+  const again=start();
+  assert.ok(voyage.retryZone(again,fresh));
+  assert.equal(again.bag.quartz,13);
+  assert.equal(again.zoneEntry.zoneEntry,undefined);
+});
+test('oxygen loss on a return from a cleared site keeps only the banked reward',()=>{
+  for(const difficulty of ['easy','normal','hard']){
+    const b=start(difficulty),f=b.slo;
+    b.mode='reward';f.active=f.zones[0];b.swarm.run={cleared:0};
+    b.bag.quartz=11;b.kit.air=3;
+    patrol.release(b);
+    voyage.checkpointZone(b);
+    b.bag.quartz+=9;b.kit.air=0;b.kit.health=.01;
+    game.tick(b,idle,.01);
+    assert.equal(b.mode,'lost');
+    assert.match(game.lossText(b),/산소 고갈.*마지막 보상/);
+    const failed=start(),fresh=start();
+    voyage.resumeBattle(failed,voyage.battleSnapshot(b));
+    assert.ok(voyage.retryZone(fresh,failed));
+    assert.equal(fresh.mode,'roam');
+    assert.equal(fresh.slo.completed,1);
+    assert.ok(fresh.slo.zones[0].done);
+    assert.equal(fresh.bag.quartz,11);
+    assert.equal(fresh.kit.air,189);
+    assert.equal(fresh.rules.tier,difficulty);
+    assert.ok(!fresh.loss);
+    failed.slo.completed++;
+    assert.equal(voyage.retryZone(start(),failed),false);
+  }
+});
+test('the gather lesson follows the same interaction as harvesting on foot',()=>{
+  const b=start(),node=b.slo.nodes[0];
+  b.p.x=node.x+2.26;b.p.y=node.y;
+  assert.equal(patrol.gatherTarget(b),undefined);
+  b.p.x=node.x;
+  assert.equal(patrol.gatherTarget(b),node);
+  b.g.trike.riding=true;
+  assert.equal(patrol.gatherTarget(b),undefined);
+  b.g.trike.riding=false;
+  b.mode='combat';
+  assert.equal(patrol.gatherTarget(b),undefined);
+  b.mode='roam';
+  assert.equal(patrol.interact(b),'gather');
+  assert.equal(patrol.gatherTarget(b),undefined);
+});
 test('approaching a patrol gives away no radius, waypoint or distance before the seal closes',()=>{
   const b=start(),z=b.slo.zones[0];
   const rings=[];
@@ -182,7 +247,8 @@ test('all patrol tiers use the same packs, reinforcement windows and actual cont
     b.swarm.leg=0;
     assert.equal(b.rules.tier,difficulty);
     assert.equal(b.rules.tell,1);
-    assert.equal(b.rules.damage,difficulty==='easy'?.6:1);
+    assert.equal(b.rules.damage,{easy:.52,normal:.76,hard:1}[difficulty]);
+    assert.equal(b.rules.shieldDamage,{easy:.8,normal:.9,hard:1}[difficulty]);
     assert.deepEqual(Array.from(patrol.packs,w=>[w.group,w.cap,w.gap,...w.seconds]),[
       [7,12,3.5,15,18],[10,18,3,18,21],[14,24,2.5,17,20,23]]);
     const site=b.slo.zones[0];
@@ -204,6 +270,98 @@ test('all patrol tiers use the same packs, reinforcement windows and actual cont
     assert.equal(b.swarm.chief.hp,26);
   }
 });
+test('Only equipped +2/+3 branches reinforce Slo bosses, keeping spawn budgets and tell times intact',()=>{
+  for(const difficulty of ['easy','normal','hard']){
+    for(const [pair,extra] of [[[0,1],0],[[2,2],2],[[1,3],2],[[3,2],3],[[3,3],4]]){
+      for(const completed of [1,2]){
+        const b=start(difficulty),s=b.swarm,f=b.slo;
+        f.completed=completed;
+        Object.assign(b.p,{x:27,y:39});
+        patrol.walk(b,game.begin);
+        s.crew={major:'well'};
+        b.stationWeapons={well:pair,bot:[3,3]};
+        f.round=f.rounds-1;
+        const at=completed===1?8:12;
+        s.age=at-.1;
+        events.update(b,1/60,game.spawn);
+        assert.ok(!s.chief);
+        const before=b.enemies.length;
+        s.age=at;
+        events.update(b,1/60,game.spawn);
+        assert.equal(b.enemies.length,before+1);
+        const boost=completed===1?2:{easy:4,normal:7,hard:10}[difficulty];
+        assert.equal(s.chief.hp,(completed===1?13:26)+Math.round(extra*boost/4));
+        assert.equal(s.chief.hp,s.chief.chief.hp);
+        assert.equal(s.chief.chief.chain,difficulty==='normal'&&extra>=3);
+        assert.equal(b.rules.tell,1);
+        assert.equal(signals.contact.windup,1);
+        assert.equal(signals.surge.windup,1.08);
+        assert.equal(signals.slam.windup,1.6);
+        assert.equal(signals.charge.windup,1.22);
+      }
+    }
+  }
+});
+test('A charged plating counter waits for an opening then locks the standard full-length tells',()=>{
+  for(const tier of ['normal','hard']){
+    const {b,e,tick}=chargePractice(tier);
+    Object.assign(e,{platingLoad:tier==='hard'?3:4,recover:.35,wait:20});
+    tick(.1);
+    assert.ok(!e.floor);
+    e.recover=0;tick(.01);
+    assert.ok(e.floor.reflected);
+    assert.equal(e.platingLoad,0);
+    assert.equal(e.floor.id,tier==='hard'?'cross':'mark');
+    const {x,y,due,id}=e.floor;
+    assert.ok(Math.abs(due-b.time-signals.patterns[id].windup)<1e-8);
+    if(tier==='hard')assert.ok(Math.abs(e.flanks.due-b.time-signals.surge.windup)<1e-8);
+    else assert.ok(!e.flanks);
+    b.p.x+=3;tick(.2);
+    assert.equal(e.floor.x,x);assert.equal(e.floor.y,y);
+    assert.equal(e.floor.due,due);
+  }
+});
+test('unguarded hits during a guardian fight load only the shield, with a six-second reset',()=>{
+  for(const level of ['easy','normal','hard']){
+    const {b,e}=chargePractice(level);
+    e.wait=100;
+    const strike=(after,shield=100)=>{
+      b.time+=after;b.hurt=Math.max(0,b.hurt-after);b.kit.shield=shield;
+      b.enemies=[e];game.spawn(b,'steam',0);
+      Object.assign(b.enemies.at(-1),{age:2,x:b.p.x-.6,y:b.p.y,dash:.28,dx:8,dy:0});
+      const prev=b.impact;
+      game.tick(b,idle,1/60);
+      if(after===.1)assert.equal(b.impact,prev);
+      else assert.notEqual(b.impact,prev);
+      return b.impact;
+    };
+    const first=strike(0);
+    assert.equal(first.absorbed,{easy:6,normal:7,hard:8}[level]);
+    assert.equal(first.wear,0);
+    const until=e.overloadUntil;
+    strike(.1);
+    assert.equal(e.overloadUntil,until);
+    const second=strike(1);
+    assert.equal(second.overload,12);
+    assert.equal(second.force,first.force);
+    assert.equal(strike(1).overload,24);
+    assert.equal(strike(1).overload,24);
+    assert.equal(strike(6).overload,undefined);
+    const spill=strike(1,1);
+    assert.equal(spill.absorbed,1);
+    assert.equal(spill.wear,{easy:3,normal:5,hard:7}[level]);
+    assert.equal(b.kit.shield,0);
+  }
+});
+test('field repairs stop at 75 and never reduce a healthy suit',()=>{
+  for(const value of [74,75,91,100]){
+    const b=start('easy');
+    b.mode='reward';b.slo.active=b.slo.zones[0];b.swarm.run={cleared:0};
+    b.kit.durability=value;
+    patrol.release(b);
+    assert.equal(b.hp,Math.max(75,value));
+  }
+});
 test('a voyage cannot bank an incomplete patrol or leave without the water survey',()=>{
   for(const difficulty of ['easy','normal','hard']){
     const b=start(difficulty),f=b.slo,s=b.swarm;
@@ -213,8 +371,8 @@ test('a voyage cannot bank an incomplete patrol or leave without the water surve
     f.completed=2;f.active=f.zones[2];s.run={cleared:2};b.mode='reward';
     b.kit.shield=15;b.kit.durability=30;
     patrol.release(b);
-    assert.equal(b.kit.durability,difficulty==='easy'?40:35);
-    assert.equal(b.kit.shield,difficulty==='easy'?35:25);
+    assert.equal(b.kit.durability,difficulty==='easy'?36:35);
+    assert.equal(b.kit.shield,difficulty==='easy'?27:25);
     assert.equal(patrol.interact(b),undefined);
     s.intel={keys:['slo/liquid']};
     assert.equal(patrol.interact(b),'board');
@@ -446,14 +604,71 @@ test('sustained ranged fire draws inward waves, a single volley or broken distan
   assert.ok(e.flanks.lines.every(l=>l.dx<0&&l.x>b.p.x));
   assert.ok(signals.clearance(e.floor,28,39)>0);
 });
-test('normal ignores all three Hunter responses',()=>{
+test('Broker keeps Hunter tactics separate and lets the player break a streak by switching weapons',()=>{
   const {b,e,tick}=tacticPractice('normal');
   for(let i=0;i<2;i++){
-    signals.guard(b);events.guarded(b);
-    b.p.x=27;events.weaponHit(b,e,'sweep');b.p.x=31;tick(.5);
-    events.weaponHit(b,e,'beam');tick(.8);events.weaponHit(b,e,'beam');tick(1.5);
+    b.p.x=27;events.brokerAttack(b,'sweep');b.p.x=31;tick(.5);
+    events.brokerAttack(b,'beam');tick(.8);events.brokerAttack(b,'beam');tick(1.5);
   }
   assert.ok(!e.tactics&&!e.floor&&!e.flanks);
+});
+test('Broker recognises close and ranged streaks with separate fully warned, fixed footprints',()=>{
+  for(const [kind,range,pattern,style] of [['sweep',2,'burst','close'],['beam',7,'siege','range']]){
+    const {b,e,tick}=tacticPractice('normal');
+    b.p.x=e.x+range;
+    for(let i=0;i<2;i++){
+      events.brokerAttack(b,kind);
+      for(let j=0;j<6;j++)events.weaponHit(b,e,kind);
+      tick(.5);
+      assert.ok(!e.floor);
+    }
+    e.recover=.25;
+    events.brokerAttack(b,kind);tick(.25);
+    assert.ok(!e.floor);
+    tick(.01);
+    const f=e.floor;
+    assert.equal(f.id,pattern);
+    assert.equal(f.response,'broker-'+style);
+    assert.ok(Math.abs(f.due-b.time-signals.patterns[pattern].windup)<1e-6);
+    assert.ok(Math.abs(e.flanks.due-b.time-signals.surge.windup)<1e-6);
+    assert.ok(signals.clearance(f,b.p.x,b.p.y)<0);
+    const snapshot=JSON.stringify([f,e.flanks]);
+    b.p.x=e.x+(range===2?6:3);
+    assert.ok(signals.clearance(f,b.p.x,b.p.y)>0);
+    tick(.5);
+    assert.equal(JSON.stringify([e.floor,e.flanks]),snapshot);
+    events.brokerAttack(b,kind);
+    assert.equal(e.streak,null);
+  }
+});
+test('Broker needs two separate successful manual guards and ignores shield swings',()=>{
+  const {b,e,tick}=tacticPractice('normal');
+  b.swarm.guardUntil=b.time+1;
+  events.guarded(b);
+  assert.equal(e.blocks,undefined);
+  for(let i=0;i<2;i++){
+    b.time+=3;
+    assert.ok(signals.guard(b));
+    events.guarded(b);events.guarded(b);
+    tick(.01);
+    if(i===0)assert.ok(!e.floor);
+  }
+  assert.equal(e.floor.response,'broker-guard');
+  assert.equal(e.floor.id,'mark');
+  assert.ok(Math.abs(e.floor.due-b.time-1.22)<1e-6);
+  assert.ok(!e.floor.secondMark);
+});
+test('Idle gaps and changing distance defeat Broker reads. Navigator never builds them',()=>{
+  for(const tier of ['easy','normal']){
+    const {b,e,tick}=tacticPractice(tier);
+    for(let i=0;i<2;i++){events.brokerAttack(b,'sweep');tick(.45)}
+    tick(2.5);events.brokerAttack(b,'sweep');tick(.4);
+    assert.ok(!e.floor);
+    if(tier==='easy')assert.equal(e.streak,undefined);
+    else assert.equal(e.streak.count,1);
+    for(let i=0;i<3;i++){b.p.x=31;events.brokerAttack(b,'beam');b.p.x=26;tick(.5)}
+    assert.ok(!e.floor);
+  }
 });
 test('Hunter predicts two matching sidesteps relative to the lane and locks its full tell',()=>{
   for(const side of [-1,1]){
@@ -541,6 +756,27 @@ test('Hunter midbosses pair waves and ground attacks without final boss damage f
     assert.equal(e.flanks.lines.length,2);
     assert.ok(e.flanks.lines.every(l=>l.flank&&!l.crown));
     assert.ok(Math.abs(e.floor.due-b.time-signals.patterns[e.floor.id].windup)<1e-6);
+  }
+});
+test('A reinforced Broker ring resolves before the second full warning with no Hunter tracking',()=>{
+  for(const chain of [false,true]){
+    const {b,e,tick}=chargePractice('normal');
+    e.chief={...e.chief,chain};
+    Object.assign(e,{hp:9,slamUsed:true,slam:.1,wait:20});
+    tick(.1);
+    assert.equal(e.floor.id,'tide');
+    b.p.y+=2;
+    tick(signals.patterns.tide.windup);
+    if(!chain){
+      assert.ok(!e.floor);
+      continue;
+    }
+    const locked=b.p.y;
+    assert.equal(e.floor.id,'cross');
+    assert.ok(Math.abs(e.floor.due-b.time-signals.patterns.cross.windup)<1e-6);
+    b.p.y+=1;tick(.2);
+    assert.equal(e.floor.y,locked);
+    assert.ok(!e.pursuit);
   }
 });
 test('Hunter locks the follow-up on ring resolution before starting the last stand',()=>{

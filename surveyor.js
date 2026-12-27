@@ -138,7 +138,7 @@ const Surveyor=(()=>{
     const hips=action?.hips??loadCurve(t,.28,.54),shoulders=action?.shoulders??loadCurve(t,.37,.62);
     const drive=action?.drive??ease((t-.29)/.28)*(1-ease((t-.69)/.31));
     const age=fx?.tool===1?Math.max(0,(fx.duration??.24)-fx.life):0;
-    const major=g.gasBattle?.swarm?.crew?.major;
+    const major=g.gasBattle?.swarm?.crew?.major??g.fieldCrew?.major;
     const style=major==='rush'?1:major==='gun'?-1:0;
     const weaponMotion=dedicated&&rifle?PersonalRig.firingPose(dedicated,g.gasBattle.swarm.personal,g.gasBattle.time):null;
     const pattern=fx?.pattern&&CrewStroke.set[fx.pattern];
@@ -161,7 +161,7 @@ const Surveyor=(()=>{
     const kick=pattern?recoilAt(.034,.117):heavy?1.12*ease((age-.032)/.063)*(1-ease((age-.115)/.16)):rifle&&fx?.tool===1?impulse*ease(age/.042)*(1-ease((age-.042)/.195)):0;
     const absorb=weaponMotion?0:pattern?recoilAt(.072,.158):heavy?1.18*ease((age-.056)/.083)*(1-ease((age-.16)/.33)):rifle&&fx?.tool===1?impulse*ease(age/.083)*(1-ease((age-.083)/.157)):0;
     const brace=rifle?1:0,runTime=fx?.runTime??0;
-    const load=fx?.vein?ease(runTime/.065)*ease(fx.life/.12):0;
+    const load=fx?.vein?ease(runTime/(usesBorer(k) ? .17 : .065))*ease(fx.life/.12):0;
     const hammer=load*(.34*Math.sin(runTime*77)+.19*Math.sin(runTime*43)+
       (fx?.broken?1.15*Math.sin(fx.vein.cut.age*38)*Math.exp(-fx.vein.cut.age*14):0));
     const shift=action?.shift??[-.115*hips-(heavy?.016:.048)*absorb+.105*load-.035*hammer,.155*hips+.029*absorb,-.10*Math.abs(hips)-.045*brace-.038*absorb-.105*load];
@@ -1040,6 +1040,38 @@ const Surveyor=(()=>{
     if(tool===0)return batonMount(g,pose);
     const kick=pose.kick;
     const walking=pose.profile?.loco?0:g.surfaceStep?.wave??(Math.sin(g.stride||0)*Math.min(1,(g.speed||0)/4));
+    if(tool===3&&typeof CollectorAsset!=='undefined'&&usesBorer(kit)){
+      const pressure=SloBorer.sampling(kit);
+      const {load,kick,buzz,force,fill}=pressure,water=kit.module==='water';
+      const weight=water?fill:0;
+      const grip=[.408+.044*load-.012*kick,.27-.027*load+.002*buzz,
+        1.277+.014*walking-.025*weight+.007*kick+.002*buzz+load*(water?-.047:.04)];
+      const pitch=-.18+load*(water?-.24:.14)-weight*.045+.016*kick-.012*force;
+      const dir=unit([Math.cos(pitch),-.18,Math.sin(pitch)]);
+      const right=unit(cross([0,0,1],dir)),up=cross(dir,right);
+      const at=(f,s=0,z=0)=>grip.map((v,i)=>v+dir[i]*f+right[i]*s+up[i]*z);
+      return {at,grip,kick:0,borer:pressure};
+    }
+    if(tool===2&&usesBorer(kit)){
+      const rest=[.416,.292,1.29+.014*walking],load=pose.load;
+      // Extend first, then let the arms lean into the anchored cutter.
+      const reach=fx?.vein?ease(fx.runTime/.095)*ease(fx.life/.12):0;
+      const pressure=SloBorer.response(kit);
+      const {kick,buzz,torque}=pressure;
+      const grip=between(rest,pose.upper([.374-.012*pose.hammer,.295,1.254]),load);
+      grip[0]-=.031*kick+.003*buzz;
+      grip[1]+=.0024*torque;
+      grip[2]+=.006*kick+.0015*buzz;
+      const pitch=-(g.tilt||0)+.025*walking;
+      const idle=unit([Math.cos(pitch),-.18,Math.sin(pitch)]);
+      const delta=fx?.socketTarget?.map((v,i)=>v-grip[i]);
+      const dir=delta?unit(between(idle,unit(delta),reach)):idle;
+      const right=unit(cross([0,0,1],dir)),up=cross(dir,right);
+      const at=(f,s=0,z=0)=>grip.map((v,i)=>v+dir[i]*f+right[i]*s+up[i]*z);
+      const length=delta ? .82+(Math.hypot(...delta)-.82)*reach : .82;
+      if(length<.62)for(let i=0;i<3;i++)grip[i]-=dir[i]*(.62-length);
+      return {at,grip,kick:0,borer:pressure,drillLength:Math.max(.62,length)};
+    }
     if(tool===2&&fx?.socketTarget){
       const grip=pose.upper([.33-.085*pose.hammer,.19,1.22+.015*walking]);
       const delta=fx.socketTarget.map((v,i)=>v-grip[i]),dir=unit(delta);
@@ -1111,6 +1143,9 @@ const Surveyor=(()=>{
     }
     assets={character:pack.character,equipment};assetRevision++;
   }
+  function usesBorer(k){
+    return typeof SloBorer!=='undefined'&&!equipmentAsset(k);
+  }
   function equipmentAsset(k){
     const items=assets.equipment;
     if(!items?.size)return;
@@ -1132,13 +1167,15 @@ const Surveyor=(()=>{
     return mount(g,k).at(...(equipmentAsset(k)?.tip??(k.fx?.variant==='moon'?[1.38,.21,0]:k.fx?.variant==='gravity'?[.97,0,0]:[.85,0,0])));
   }
   function collectorNozzle(g,k){
-    return mount(g,k).at(...(equipmentAsset(k)?.nozzle??[.52,0,0]));
+    const pose=mount(g,k);
+    return pose.at(...(equipmentAsset(k)?.nozzle??[pose.borer?.nozzle??.52,0,0]));
   }
   const bars=(v,count)=>Math.max(0,Math.min(count,Math.ceil(v*count)));
   const airBars=k=>bars((k?.air??FieldKit.airCapacity)/FieldKit.airCapacity,6);
   const sampleBars=k=>bars(k.module==='water'?(k.liquidLitres||0)/4:(k.gasFill||0),8);
   function instrumentState(k){
-    return [airBars(k),k?.mods?.cryo,k?.tool===3&&sampleBars(k),k?.tool===3&&k.signatureReader,
+    return [airBars(k),k?.mods?.cryo,k?.tool===2&&k.drillAngle,k?.tool===3&&sampleBars(k),k?.tool===3&&k.signatureReader,
+      k?.tool===3&&k.rotor,k?.tool===3&&k.valve,
       k?.tool===1&&Math.min(5,FieldKit.availableShots(k))].join('/');
   }
   function boneFrame(origin,end){
@@ -1585,11 +1622,28 @@ const Surveyor=(()=>{
       }
     }
     joint=null;
-    const tool=k?.tool??-1,{at,other,arm,support,free,drillLength=.76}=mount(g,k,pose);
+    const tool=k?.tool??-1,{at,other,arm,support,free,borer,drillLength=.76}=mount(g,k,pose);
     function otherArm(sign){
       if(sign===-1&&support?.grasp)return support;
       if(sign===-1&&free)return free;
       const shoulder=pose.socket(plus(chest,[0,sign*.26,.095]),sign);
+      if(borer){
+        const [x,y,z]=SloBorer.grip(sign);
+        const palmHeel=at(x-.068,y+.039*sign,z);
+        const brace=sign<0?1:.7;
+        const wrist=at(x-.108-.009*borer.wrist*brace,
+          y+sign*(.049+.006*borer.wrist*brace),z-.009-.007*borer.wrist+.0014*borer.torque);
+        const chain=restArm(shoulder,palmHeel,sign,pose,false,false,wrist);
+        // Rotate the elbow pole around the shoulder-wrist axis. Neither
+        // segment length nor the contact frame changes during recoil.
+        const axis=unit(wrist.map((v,i)=>v-shoulder[i]));
+        const bend=chain.elbow.map((v,i)=>v-shoulder[i]);
+        const a=sign*brace*(.125*borer.elbow+.006*borer.buzz);
+        const dot=bend.reduce((sum,v,i)=>sum+v*axis[i],0);
+        const turn=cross(axis,bend);
+        chain.elbow=shoulder.map((v,i)=>v+dot*axis[i]+(bend[i]-dot*axis[i])*Math.cos(a)+turn[i]*Math.sin(a));
+        return {shoulder,palmHeel,...chain};
+      }
       if(g.fitting||(g.surfaceStep&&(tool<0||tool===0&&sign<0))){
         shoulder[2]+=.009;
         shoulder[1]+=sign*.012;
@@ -1639,9 +1693,19 @@ const Surveyor=(()=>{
     }
     for(const sign of [-1,1]){
       const chain=sign===1&&arm?arm:otherArm(sign);
-      const {shoulder,elbow,wrist:hand,palmHeel,frame}=suit&&!chain.grasp?CrewSuit.gesture(fit,chain,sign):chain;
+      const {shoulder,elbow,wrist:hand,palmHeel,frame}=suit&&!chain.grasp&&!borer?CrewSuit.gesture(fit,chain,sign):chain;
+      if(borer&&armsOnly){
+        SloBorer.cuff(elbow,hand,g.borerParts,mesh);
+        continue;
+      }
+      if(borer){
+        tube(hand,palmHeel,.056,.038,seal,leather,16);
+        tube(between(elbow,hand,.90),hand,.064,.060,seal,leather,20);
+        tube(between(elbow,hand,.924),between(elbow,hand,.961),.065,.065,metal,alloy,20);
+      }
       if(suit){
         suit.sleeve(sign,shoulder,elbow,hand);
+        if(borer)continue;
         if(chain.grasp){
           PersonalRig.glove(chain,tube,skin,sweep,world,fit.id,pose.kick,list,sign);
           continue;
@@ -1658,6 +1722,7 @@ const Surveyor=(()=>{
         const side=sign===1?'Right':'Left';
         mesh(character['upperArm'+side],boneFrame(shoulder,elbow));
         mesh(character['forearm'+side],boneFrame(elbow,hand));
+        if(borer)continue;
         // Glove frames include a grip shear. Use an orthonormal wrist basis for authored geometry.
         if(character['hand'+side]){
           const fingers=unit(frame(.05,0,0).map((v,i)=>v-frame(0,0,0)[i]));
@@ -1691,6 +1756,10 @@ const Surveyor=(()=>{
         for(const i of [-1,0,1])tube(plus(cap,[i*.022-.007,.12*sign,-.014]),plus(cap,[i*.022+.007,.12*sign,.025]),.005,.005,ice,enamel,5);
       }
       if(!bones)limb(shoulder,elbow,hand,.110,chalk,armsOnly);
+      if(borer){
+        if(tailored)rig[sign===-1?0:1].externalHand=true;
+        continue;
+      }
       tube(between(elbow,hand,.79),between(elbow,hand,.88),.081,.076,seal,leather,12);
       tube(between(elbow,hand,.88),between(elbow,hand,.93),.078,.073,metal,alloy,12);
       sweep([hand,between(hand,palmHeel,.36),between(hand,palmHeel,.65),palmHeel],
@@ -1764,6 +1833,10 @@ const Surveyor=(()=>{
         skin(spiral.map(row=>row.slice(1,3)),ice,alloy,false);
       }
       barrel(drillLength-.037,drillLength,.039,.008,shell,alloy);
+    }
+    if(borer){
+      SloBorer.model(at,drillLength,k.drillAngle||0,g.borerParts,mesh,borer);
+      return;
     }
     const item=equipmentAsset(k);
     if(item){

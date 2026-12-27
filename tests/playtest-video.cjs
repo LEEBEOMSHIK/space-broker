@@ -72,6 +72,8 @@ test('playback-verified MP4 and report survive, only this capture is removed', m
   };
   const result = await rec.finishBrowser(evaluate, 30, { done: true });
   assert.equal(result.cleaned, true);
+  assert.equal(result.retention, 'review');
+  assert.equal(JSON.parse(fs.readFileSync(stem + '-1x.json')).retention, 'review');
   assert.equal(fs.existsSync(rec.dir), false);
   assert.equal(result.duration, 1);
   assert.ok(result.audioPeakDb > -90 && result.frames === 30);

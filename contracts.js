@@ -47,7 +47,7 @@ const Contracts=(()=>{
   function quote(v,item,price){
     if(!v?.difficulty)return price;
     const leg=item.assay?v.fights.findIndex(f=>f.reports?.includes(item.assay.key)):
-      item.sold==='convoySold'?3:0;
+      item.sold==='convoySold'||item.sold==='ruinSold'?3:0;
     if(!v.contracts?.[leg])return price;
     return Math.round(price*(100+rules(v,leg).pay)/100);
   }

@@ -21,6 +21,9 @@ const Origin = (() => {
     return template.replace(/\{(\w+)\}/g,(token,name)=>values[name]??token);
   }
   const time=seconds=>Math.floor(seconds/60)+':'+String(Math.floor(seconds%60)).padStart(2,'0');
+  function setLanguage(value){
+    language=settings.language=resolveLanguage(value);translate();
+  }
   function translate() {
     document.documentElement.lang=language;
     document.title=t('game')+' · '+t('role');
@@ -30,16 +33,6 @@ const Origin = (() => {
     $('originFilm').setAttribute('aria-label',t('radio'));
     $('originLanguage').value=language;
     for(const btn of $('originMenu').children)btn.textContent=t(btn.dataset.open);
-    for(const id of ['introVisibility','pauseVisibility']){
-      const button=$(id);
-      const update=()=>button.querySelector('b').textContent=t('visibility_'+settings.visibility);
-      update();
-      button.onclick=()=>{
-        settings.visibility=visibilityModes[(visibilityModes.indexOf(settings.visibility)+1)%visibilityModes.length];
-        save();update();
-        if(settings.sound)DepartureAudio.cue('course');
-      };
-    }
     if(title)return;
     document.querySelector('.brand strong').textContent=t('game');
     $('overlay').setAttribute('aria-label',t('menu'));
@@ -48,10 +41,9 @@ const Origin = (() => {
     $('cycleMain').textContent=t('voyage')+'　↗';
     $('resumeDock').textContent=t('dock');
     document.querySelector('.pause-console>h2').textContent=t('pause');
-    $('waveMix').querySelector('legend').textContent=t('sound');
-    $('waveFx').parentElement.firstChild.textContent=t('fx')+' ';
-    $('waveBgm').parentElement.firstChild.textContent=t('bgm')+' ';
     $('pause').textContent='Ⅱ '+t('pause');
+    $('resume').textContent=t('resume');
+    $('restart').textContent=t('retry');
     $('sound').textContent=t('sound')+' '+t('off');
     for (const [i,step] of Array.from($('cycleSteps').children).entries()) {
       step.querySelector('b').textContent=t('step'+i);
@@ -60,6 +52,18 @@ const Origin = (() => {
   }
   const visibilityModes=['fade','tint','off'];
   const settings = {
+    bindings:typeof PilotInput==='undefined'?{}:PilotInput.configure(saved.bindings),
+    quality:[.5,.75,1].includes(saved.quality)?saved.quality:1,
+    shake:volume(saved.shake,100),
+    hudScale:[85,100,115].includes(saved.hudScale)?saved.hudScale:100,
+    colorMode:['protan','deutan','tritan'].includes(saved.colorMode)?saved.colorMode:'none',
+    subtitles:saved.subtitles!==false,captionSize:[85,100,125,150].includes(saved.captionSize)?saved.captionSize:100,
+    captionBG:saved.captionBG===true,
+    autoGather:saved.autoGather===true,
+    sensitivity:Number.isFinite(saved.sensitivity)?Math.max(25,Math.min(200,saved.sensitivity)):100,
+    invertY:saved.invertY===true,
+    scale:[.5,.75,1].includes(saved.scale)?saved.scale:1,
+    fps:saved.fps===true,
     visibility:visibilityModes.includes(saved.visibility)?saved.visibility:'fade',
     language,
     craft:/^[ABCDFGHIJKL]$/.test(saved.craft)?saved.craft:'C',
@@ -69,7 +73,7 @@ const Origin = (() => {
     fx: volume(saved.fx, 84), bgm: volume(saved.bgm, 55)
   };
   function save() {
-    try { localStorage.setItem(prefsKey, JSON.stringify(settings)) } catch { /* private session */ }
+    try { localStorage.setItem(prefsKey, JSON.stringify(settings));return true } catch { return false }
   }
 
   function dust(signal) {
@@ -102,6 +106,43 @@ const Origin = (() => {
     return refresh;
   }
 
+  // Claim the whole read/modify/write session before retiring a completed
+  // voyage. A competing tab must not even open a second station workshop.
+  let opening=false,owner=false;
+  function exclusive(start){
+    if(owner||!navigator.locks?.request){start();return}
+    if(opening)return;
+    opening=true;
+    const denied=()=>{
+      opening=false;
+      const message={
+        ko:'다른 창에서 항해 중이거나 저장소를 사용할 수 없습니다. 다른 창에서 저장 후 타이틀로 돌아와 주세요.',
+        en:'Voyage busy or storage unavailable. Save and return to the title in the other tab.',
+        ja:'他の画面で航行中か、保存先を使用できません。先に保存してタイトルへ戻ってください。',
+        'zh-Hans':'其他窗口正在航行或储存不可用。请先在其他窗口保存并返回标题。'
+      }[language];
+      if(title){
+        $('originHint').textContent=message;
+        $('originHint').setAttribute('role','alert');
+      }else{
+        const home=document.createElement('a');
+        home.href='?';home.textContent=t('home');
+        const main=document.createElement('main');
+        main.style.cssText='position:fixed;inset:0;z-index:9999;background:#06101e;color:white;display:grid;place-content:center;padding:6vw;gap:1rem';
+        home.style.color='#ffdb90';main.append(message,home);document.body.append(main);home.focus();
+      }
+    };
+    navigator.locks.request('origin-orbit.expedition.writer',{ifAvailable:true},lock=>{
+      if(!lock)return denied();
+      owner=true;
+      const held=new Promise(release=>addEventListener('pagehide',()=>{
+        owner=false;opening=false;release();
+        addEventListener('pageshow',e=>{if(e.persisted)location.reload()},{once:true});
+      },{once:true}));
+      start();
+      return held;
+    }).catch(error=>{if(owner)throw error;denied()});
+  }
   function show(enterRoute) {
     const listeners=new AbortController(),{signal}=listeners;
     const stage=$('origin'), menu=$('originMenu'), panel=$('originPanel'), film=$('originFilm');
@@ -131,14 +172,22 @@ const Origin = (() => {
       }
     }
     for(const event of ['pointerdown','keydown'])addEventListener(event,unlock,{capture:true,signal});
-    DepartureAudio.bind(()=>$('introSound').click());
+    DepartureAudio.bind(()=>{
+      settings.sound=!settings.sound;save();options();unlock();
+    });
     DepartureAudio.mount(stage.querySelector('.language'));
     function progress() {
+      const main=menu.querySelector('[data-open=cycle]'),log=menu.querySelector('[data-open=receipt]');
+      const saved=read(Expedition.slot).voyage,live=saved?.journey&&!saved.completed;
+      main.dataset.saved=live?'yes':'no';
+      main.textContent=Expedition.text(live?'resume':saved?.completed?'again':'start');
+      main.titleText=live?(saved.freePort?Expedition.text('free'):t('leg'+saved.leg))+'　/　'+time(saved.seconds):t('cycleHint');
+      log.hidden=!saved?.receipt;log.textContent=log.titleText=Expedition.text('log');
       for (const mode of ['cycle','voyage']) {
         const record=read('origin-orbit.'+mode+'.v1'), v=Voyage.restore(record.voyage);
         const hasSave=!!(v.difficulty || v.seconds || v.dock || v.completed || v.leg);
-        const btn=menu.querySelector('[data-open="'+mode+'"]');
-        btn.textContent=t(mode);
+        const btn=$('training').querySelector('[data-go="'+mode+'"]');
+        btn.textContent=t(mode)+' · '+t('training');
         btn.dataset.saved=hasSave?'yes':'no';
         if (hasSave) {
           btn.textContent+='  ·  '+t(v.completed?'results':'cont');
@@ -153,26 +202,8 @@ const Origin = (() => {
       $('originHint').textContent=btn.titleText || t(btn.dataset.open==='radio'?'line0':btn.dataset.open+'Hint');
     }
     function options() {
-      for (const key of ['sound','motion']) {
-        const btn=$(key==='sound'?'introSound':'introMotion');
-        btn.setAttribute('aria-pressed',settings[key]);
-        btn.querySelector('b').textContent=t(settings[key]?'on':'off');
-      }
       stage.classList.toggle('still',!settings.motion);
       syncSound();refresh();
-    }
-    for (const [id,key] of [['introFx','fx'],['introBgm','bgm']]) {
-      const input=$(id);
-      input.value=settings[key];input.nextElementSibling.value=input.value;
-      input.oninput=()=>{settings[key]=Number(input.value);input.nextElementSibling.value=input.value;save();syncSound()};
-      if(key==='fx')input.onchange=()=>DepartureAudio.cue('course');
-    }
-    for (const [id,key] of [['introSound','sound'],['introMotion','motion']]) {
-      $(id).onclick=()=>{
-        settings[key]=!settings[key];save();options();
-        if(!audio)unlock();
-        else DepartureAudio.cue(key==='motion'?'course':'wake');
-      };
     }
     function home() {
       clearTimeout(timer);
@@ -180,9 +211,15 @@ const Origin = (() => {
       stage.dataset.page='home';
       progress();select(selected);options();selected.focus({preventScroll:true});
     }
-    function go(scene) {
+    function go(scene){
+      if(scene==='expedition')exclusive(()=>enter(scene));else enter(scene);
+    }
+    function enter(scene) {
       clearTimeout(timer);
-      if(scene==='slo-route'||scene==='cycle'||scene==='voyage'){
+      if(scene==='expedition'&&read(Expedition.slot).voyage?.completed){
+        try{StationAccount.retire()}catch{location.assign('?scene=expedition');return}
+      }
+      if(scene==='expedition'||scene==='slo-route'||scene==='cycle'||scene==='voyage'){
         // Keep the live score and its musical position across the hangar doors.
         DepartureAudio.cue('board');
         history.pushState(null,'','?scene='+scene);
@@ -190,20 +227,19 @@ const Origin = (() => {
         listeners.abort();
         title=false;stage.hidden=film.hidden=true;delete stage.dataset.page;$('game').inert=false;
         document.documentElement.classList.remove('in-title');
-        enterRoute(audio);
+        enterRoute(audio,true);
         return;
       }
       location.assign('?scene='+scene);
     }
     $('originLanguage').onchange=e=>{
-      language=settings.language=resolveLanguage(e.target.value);
-      save();translate();progress();select(selected);options();
+      setLanguage(e.target.value);save();progress();select(selected);options();
       if (!panel.hidden) $('panelName').textContent=selected.textContent;
       else selected.focus({preventScroll:true});
     };
     function transmit(i) {
       clearTimeout(timer);
-      if (i===4) {go('cycle');return}
+      if (i===4) {go('expedition');return}
       line=i;
       const text=t('line'+i);
       $('transcript').textContent=text;
@@ -220,6 +256,19 @@ const Origin = (() => {
     function open(btn) {
       const page=btn.dataset.open;
       select(btn);
+      if(page==='receipt'){location.assign('?scene=expedition');return}
+      if(page==='cycle'&&btn.dataset.saved==='yes'){go('expedition');return}
+      if(page==='cycle'&&btn.dataset.saved!=='yes'){
+        FirstVoyage.opening(()=>go('expedition'),home);return;
+      }
+      if(page==='options'){
+        SettingsMenu.open(btn,key=>{
+          if(key==='language'){progress();select(selected)}
+          if(key==='sound')unlock();
+          if(key==='motion')options();else syncSound();
+        });
+        return;
+      }
       if (page==='sloRoute') {go('slo-route');return}
       if (page==='voyage'||page==='cycle') {go(page);return}
       stage.dataset.page=page==='radio'?'cycle':page;
@@ -228,7 +277,7 @@ const Origin = (() => {
       } else {
         refresh();DepartureAudio.cue('advance');
         panel.hidden=false;$('panelName').textContent=btn.textContent;
-        $('options').hidden=page!=='options';$('training').hidden=page!=='training';
+        $('training').hidden=page!=='training';
         $(page).querySelector('button').focus({preventScroll:true});
       }
     }
@@ -239,18 +288,18 @@ const Origin = (() => {
     }
     for (const btn of $('training').children) btn.onclick=()=>go(btn.dataset.go);
     $('signalNext').onclick=()=>transmit(line+1);
-    $('skipSignal').onclick=()=>go('cycle');
+    $('skipSignal').onclick=()=>go('expedition');
     $('leaveSignal').onclick=$('toOrigin').onclick=()=>{DepartureAudio.cue('back');home()};
     addEventListener('keydown',e=>{
       if (e.altKey||e.metaKey||e.ctrlKey||e.target===$('originLanguage')) return;
       if (e.key==='Escape') {e.preventDefault();if(stage.dataset.page!=='home')DepartureAudio.cue('back');home();return}
       if (!film.hidden) {
-        if (e.key===' ') {e.preventDefault();if(!e.repeat)go('cycle')}
+        if (e.key===' ') {e.preventDefault();if(!e.repeat)go('expedition')}
         return;
       }
       if (e.key!=='ArrowUp'&&e.key!=='ArrowDown') return;
       e.preventDefault();
-      const list=panel.hidden?[...menu.children]:[...panel.querySelectorAll('button,input')].filter(b=>b.getClientRects().length);
+      const list=panel.hidden?[...menu.children].filter(b=>!b.hidden):[...panel.querySelectorAll('button,input')].filter(b=>b.getClientRects().length);
       const pos=list.indexOf(panel.hidden?selected:document.activeElement);
       list[(pos+list.length+(e.key==='ArrowUp'?-1:1))%list.length].focus();
       DepartureAudio.cue('tick');
@@ -262,6 +311,8 @@ const Origin = (() => {
     },{signal});
     addEventListener('pageshow',e=>{if(e.persisted)home()},{signal});
     home();
+    if(new URLSearchParams(location.search).get('launch')==='next'&&read(Expedition.slot).voyage?.completed)
+      go('expedition');
   }
-  return {get title(){return title},show,settings,save,translate,t,time,resolveLanguage};
+  return {get title(){return title},exclusive,show,settings,save,setLanguage,translate,t,time,resolveLanguage};
 })();
